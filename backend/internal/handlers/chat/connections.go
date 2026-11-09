@@ -194,6 +194,23 @@ func (h *ChatHandler) applyProviderProxyStrategy(provider string, connData *Conn
 	if strategy.ProxyPoolID != "" && strategy.ProxyPoolID != "__none__" {
 		connData.ProxyPoolID = strategy.ProxyPoolID
 	}
+	if (connData.ProxyPoolID == "" || connData.ProxyPoolID == "__none__") && (provider == "opencode" || provider == "oc") {
+		pools, err := h.Repo.GetProxyPools()
+		if err == nil {
+			var activeIDs []string
+			for _, p := range pools {
+				if p != nil && p.IsActive != 0 {
+					pool, poolErr := h.Repo.GetProxyPool(p.ID)
+					if poolErr == nil && pool != nil && (pool.Type == "vercel" || pool.Type == "cloudflare" || pool.Type == "deno") && len(pool.URLs) > 0 {
+						activeIDs = append(activeIDs, p.ID)
+					}
+				}
+			}
+			if len(activeIDs) > 0 {
+				connData.ProxyPoolID = h.pickRotatedProxyPool(provider, activeIDs, "round-robin")
+			}
+		}
+	}
 }
 
 func (h *ChatHandler) getProviderStrategy(provider string) (db.ProviderStrategy, bool) {

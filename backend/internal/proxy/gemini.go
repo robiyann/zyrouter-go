@@ -87,10 +87,16 @@ func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.Prov
 		requestURL = fmt.Sprintf("%s/v1beta/models/%s:%s", baseURL, modelName, action)
 	}
 
+	ua := "antigravity/ide/2.11.0 darwin/arm64"
+	mLower := strings.ToLower(modelName)
+	if strings.Contains(mLower, "argon") || strings.Contains(mLower, "5-5") {
+		ua = "antigravity/hub/2.19.1 (aidev_client; os_type=linux; arch=amd64; cl=991101027)"
+	}
+
 	headers := map[string]string{
 		"Content-Type":      "application/json",
 		"Authorization":     "Bearer " + apiKey,
-		"User-Agent":        "antigravity/hub/2.15.1 (aidev_client; os_type=darwin; arch=arm64; cl=963137146)",
+		"User-Agent":        ua,
 		"X-Goog-Api-Client": "gl-node/18.18.2 gccl/0.1.0-antigravity",
 		"X-Client-Version":  "0.1.28",
 	}

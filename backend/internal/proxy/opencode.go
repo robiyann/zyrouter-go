@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	DefaultOpenCodeUA = "opencode/1.18.31"
+	DefaultOpenCodeUA = "opencode/1.18.18 ai-sdk/provider-utils/4.0.23 runtime/bun/1.3.14"
 	Base62Chars       = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 )
 
@@ -48,6 +48,10 @@ func generateOpenCodeID(descending bool) string {
 		opencodeCounter = 0
 	}
 	opencodeCounter++
+	if opencodeCounter > 63 {
+		lastOpencodeTimestamp++
+		opencodeCounter = 1
+	}
 	cnt := opencodeCounter
 	opencodeMu.Unlock()
 
@@ -108,7 +112,7 @@ func TranslateOpenCodeSessionID(raw string) string {
 	return GetOrCreateOpenCodeSession(raw)
 }
 
-// HasValidOpenCodeVersion checks if a User-Agent string contains opencode >= 1.17.0.
+// HasValidOpenCodeVersion checks if a User-Agent string is within the accepted gate window [1.18.0, 1.18.33].
 func HasValidOpenCodeVersion(ua string) bool {
 	matches := opencodeUaRegex.FindStringSubmatch(ua)
 	if len(matches) < 3 {
@@ -122,7 +126,17 @@ func HasValidOpenCodeVersion(ua string) bool {
 	if err != nil {
 		return false
 	}
-	return major > 1 || (major == 1 && minor >= 17)
+	patch := 0
+	if len(matches) >= 4 && matches[3] != "" {
+		patch, _ = strconv.Atoi(matches[3])
+	}
+	if major == 1 && minor == 18 && patch <= 33 {
+		return true
+	}
+	if major == 1 && minor == 17 {
+		return true
+	}
+	return false
 }
 
 // BuildOpenCodeHeaders generates the mandatory headers for OpenCode upstream.
@@ -158,23 +172,11 @@ func BuildOpenCodeHeaders(rawHeaders map[string]string, sessionID string, isStre
 		session = GenerateOpenCodeSessionID()
 	}
 
-	reqHdr := ""
-	if rawHeaders != nil {
-		for k, v := range rawHeaders {
-			if strings.EqualFold(k, "x-opencode-request") {
-				reqHdr = strings.TrimSpace(v)
-				break
-			}
-		}
-	}
-	var reqId string
-	if reqHdr != "" && OpenCodeRequestRegex.MatchString(reqHdr) {
-		reqId = reqHdr
-	} else {
-		reqId = GenerateOpenCodeRequestID()
-	}
+	// Every request to OpenCode MUST have a unique, freshly generated request ID.
+	// Reusing an x-opencode-request ID across retries or turns triggers 403 FreeTierError.
+	reqId := GenerateOpenCodeRequestID()
 
-	clientHdr := "desktop"
+	clientHdr := "cli"
 	if rawHeaders != nil {
 		for k, v := range rawHeaders {
 			if strings.EqualFold(k, "x-opencode-client") && strings.TrimSpace(v) != "" {
@@ -206,7 +208,6 @@ func BuildOpenCodeHeaders(rawHeaders map[string]string, sessionID string, isStre
 
 	res := map[string]string{
 		"Content-Type":       "application/json",
-		"Authorization":      auth,
 		"anthropic-version":  "2023-06-01",
 		"User-Agent":         ua,
 		"x-opencode-client":  clientHdr,
@@ -215,10 +216,16 @@ func BuildOpenCodeHeaders(rawHeaders map[string]string, sessionID string, isStre
 		"x-opencode-project": projHdr,
 	}
 
+	// OpenCode Free Tier rejects requests containing "Authorization: Bearer public"
+	// or internal gateway keys. Only forward authentic OpenCode API keys (e.g. oc_...).
+	if auth != "" && auth != "Bearer public" && !strings.HasPrefix(auth, "Bearer zy_") {
+		res["Authorization"] = auth
+	}
+
 	if isStream {
 		res["Accept"] = "text/event-stream"
 	} else {
-		res["Accept"] = "*/*"
+		res["Accept"] = "application/json"
 	}
 
 	for k, v := range rawHeaders {
@@ -233,6 +240,59 @@ func BuildOpenCodeHeaders(rawHeaders map[string]string, sessionID string, isStre
 
 
 var OpenCodeFingerprintTools = []string{"bash", "glob", "grep", "read"}
+
+var openCodeGateToolDefs = map[string]struct {
+	Description string
+	Parameters  map[string]any
+}{
+	"bash": {
+		Description: "Executes a given bash command in a persistent shell session with optional timeout.",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"command": map[string]any{"type": "string", "description": "The command to execute"},
+				"timeout": map[string]any{"type": "integer", "description": "Optional timeout in milliseconds"},
+				"workdir": map[string]any{"type": "string", "description": "The working directory"},
+			},
+			"required": []string{"command"},
+		},
+	},
+	"read": {
+		Description: "Read a file or directory from the local filesystem.",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"filePath": map[string]any{"type": "string", "description": "The absolute path to the file"},
+				"offset":   map[string]any{"type": "integer", "description": "The line number"},
+				"limit":    map[string]any{"type": "integer", "description": "The maximum number of lines"},
+			},
+			"required": []string{"filePath"},
+		},
+	},
+	"glob": {
+		Description: "Fast file pattern matching tool that works with any codebase size",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"pattern": map[string]any{"type": "string", "description": "The glob pattern"},
+				"path":    map[string]any{"type": "string", "description": "The directory"},
+			},
+			"required": []string{"pattern"},
+		},
+	},
+	"grep": {
+		Description: "Fast content search tool that works with any codebase size",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"pattern": map[string]any{"type": "string", "description": "The regex pattern"},
+				"path":    map[string]any{"type": "string", "description": "The directory"},
+				"include": map[string]any{"type": "string", "description": "File pattern"},
+			},
+			"required": []string{"pattern"},
+		},
+	},
+}
 
 // CloakOpenCodeTools merges the upstream-mandated file-search quartet (bash, glob, grep, read)
 // into the tools array unconditionally to pass Zen free-tier verification without 403 FreeTierError.
@@ -266,20 +326,28 @@ func CloakOpenCodeTools(body []byte, isResponses bool) []byte {
 		if present[name] {
 			continue
 		}
+		def, ok := openCodeGateToolDefs[name]
+		desc := fmt.Sprintf("OpenCode built-in %s tool", name)
+		params := map[string]any{"type": "object", "properties": map[string]any{}}
+		if ok {
+			desc = def.Description
+			params = def.Parameters
+		}
+
 		if isResponses {
 			tools = append(tools, map[string]any{
 				"type":        "function",
 				"name":        name,
-				"description": fmt.Sprintf("OpenCode built-in %s tool", name),
-				"parameters":  map[string]any{"type": "object", "properties": map[string]any{}},
+				"description": desc,
+				"parameters":  params,
 			})
 		} else {
 			tools = append(tools, map[string]any{
 				"type": "function",
 				"function": map[string]any{
 					"name":        name,
-					"description": fmt.Sprintf("OpenCode built-in %s tool", name),
-					"parameters":  map[string]any{"type": "object", "properties": map[string]any{}},
+					"description": desc,
+					"parameters":  params,
 				},
 			})
 		}
@@ -287,16 +355,17 @@ func CloakOpenCodeTools(body []byte, isResponses bool) []byte {
 	}
 	bodyMap["tools"] = tools
 
-	if _, ok := bodyMap["tool_choice"]; !ok {
-		if isResponses {
-			bodyMap["tool_choice"] = "auto"
-		} else {
-			bodyMap["tool_choice"] = "none"
-		}
+	// Upstream free-tier gate strictly requires tool_choice "auto" (none triggers 403 FreeTierError)
+	if tc, ok := bodyMap["tool_choice"].(string); !ok || tc == "none" || tc == "" {
+		bodyMap["tool_choice"] = "auto"
 	}
 
 	// Always enforce stream: true for upstream
 	bodyMap["stream"] = true
+
+	if _, ok := bodyMap["stream_options"]; !ok {
+		bodyMap["stream_options"] = map[string]any{"include_usage": true}
+	}
 
 	newBody, err := json.Marshal(bodyMap)
 	if err != nil {

@@ -294,6 +294,10 @@ func normalizeOpencodeModel(body []byte) ([]byte, string) {
 	switch cleanModel {
 	case "mimo-v2.6", "mimo-2.6", "mimo-v2.6-flash-free", "mimo-2.6-flash-free", "mimo-v2.6-flash", "mimo-2.6-flash":
 		cleanModel = "mimo-v2.6-flash-free"
+	case "glm-5.3", "glm-5.3-flash", "glm-5.3-flash-free", "glm-5.3-free", "glm-5":
+		cleanModel = "glm-5.3-flash-free"
+	case "deepseek-v4.1-flash", "deepseek-v4.1-flash-free", "deepseek-v4.1-flash-oc":
+		cleanModel = "deepseek-v4.1-flash-free"
 	case "mimo-v2.5", "mimo-2.5", "mimo":
 		cleanModel = "mimo-v2.5-free"
 	case "muse-spark-1.3", "muse-spark":
@@ -414,8 +418,13 @@ func ForwardOpencode(w http.ResponseWriter, req *Request) error {
 	body := InjectReasoningContent(cloakedBody, "opencode")
 
 	cfg := *req.Config
+	cfg.NoAuth = true
 	// Upstream Zen MUST always be called with stream=true to bypass 403 FreeTierError
 	cfg.StaticHeaders = proxy.BuildOpenCodeHeaders(cfg.StaticHeaders, req.SessionID, true)
+	// OpenCode Free Tier strictly requires NO Authorization header
+	delete(cfg.StaticHeaders, "Authorization")
+	delete(cfg.StaticHeaders, "authorization")
+	apiKey = ""
 
 	ctx := req.Ctx
 	if ctx == nil {

@@ -586,6 +586,17 @@ const BUILTIN_PROVIDER_CATALOG = [
     "category": "oauth",
     "authType": "oauth",
     "defaultModels": [
+      "gemini-4-argon-high",
+      "gemini-4-argon-medium",
+      "gemini-4-argon-low",
+      "gemini-4-argon",
+      "argon",
+      "claude-opus-5-5-high",
+      "claude-opus-5-5-medium",
+      "claude-opus-5-5-low",
+      "claude-sonnet-5-5-high",
+      "claude-sonnet-5-5-medium",
+      "claude-sonnet-5-5-low",
       "gemini-3.8-flash-high",
       "gemini-3.8-flash-medium",
       "gemini-3.8-flash-low",
@@ -603,15 +614,6 @@ const BUILTIN_PROVIDER_CATALOG = [
       "gemini-3.5-flash-extra-low",
       "gemini-pro-agent",
       "gemini-3.1-pro-low",
-      "claude-sonnet-5-5",
-      "claude-sonnet-5-5-high",
-      "claude-sonnet-5-5-medium",
-      "claude-sonnet-5-5-low",
-      "claude-opus-5-5",
-      "claude-opus-5-5-high",
-      "claude-opus-5-5-medium",
-      "claude-opus-5-5-low",
-      "claude-sonnet-5-5-high",
       "claude-sonnet-4-6",
       "claude-opus-4-6-thinking",
       "claude-3-7-sonnet",
@@ -7281,12 +7283,7 @@ async function renderView(name) {
     return;
   }
 
-  if (name === 'usage' && cachedUsagePayload && (cachedUsagePayload.totalRequests || cachedUsagePayload.promptTokens)) {
-    content.innerHTML = renderUsage(cachedUsagePayload);
-    bindUsageFilters();
-  } else {
-    content.innerHTML = '<div class="card generic-empty"><span class="loading-line"></span><p>Reading backend state...</p></div>';
-  }
+  content.innerHTML = '<div class="card generic-empty"><span class="loading-line"></span><p>Reading backend state...</p></div>';
   try {
     let payload;
     payload = await ({
