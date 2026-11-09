@@ -370,3 +370,122 @@ func TestThoughtSignatureBackfill(t *testing.T) {
 		t.Errorf("must emit camelCase thoughtSignature, got: %s", geminiBytes)
 	}
 }
+
+func TestTranslateOpenAIToGemini_DeveloperRoleAndMultiSystem(t *testing.T) {
+	reqJSON := `{
+		"model": "gemini-3.8-flash-medium",
+		"messages": [
+			{"role": "system", "content": "You are a senior security researcher."},
+			{"role": "developer", "content": "Always respond concisely in Indonesian."},
+			{"role": "user", "content": "Halo"}
+		]
+	}`
+	geminiBytes, err := TranslateOpenAIToGemini([]byte(reqJSON))
+	if err != nil {
+		t.Fatalf("TranslateOpenAIToGemini failed: %v", err)
+	}
+	var req GeminiRequest
+	if err := json.Unmarshal(geminiBytes, &req); err != nil {
+		t.Fatalf("unmarshal translated request failed: %v", err)
+	}
+	if req.SystemInstruction == nil {
+		t.Fatalf("expected SystemInstruction to be non-nil")
+	}
+	if len(req.SystemInstruction.Parts) != 2 {
+		t.Fatalf("expected 2 parts in SystemInstruction, got %d", len(req.SystemInstruction.Parts))
+	}
+	if req.SystemInstruction.Parts[0].Text != "You are a senior security researcher." {
+		t.Errorf("part 0 mismatch: %s", req.SystemInstruction.Parts[0].Text)
+	}
+	if req.SystemInstruction.Parts[1].Text != "Always respond concisely in Indonesian." {
+		t.Errorf("part 1 mismatch: %s", req.SystemInstruction.Parts[1].Text)
+	}
+}
+
+func TestTranslateOpenAIToGemini_ConsecutiveToolResponsesMerged(t *testing.T) {
+	reqJSON := `{
+		"model": "gemini-3.8-flash-medium",
+		"messages": [
+			{"role": "user", "content": "Run checks"},
+			{
+				"role": "assistant",
+				"content": null,
+				"tool_calls": [
+					{"id": "call_tool1_1", "type": "function", "function": {"name": "tool1", "arguments": "{}"}},
+					{"id": "call_tool2_2", "type": "function", "function": {"name": "tool2", "arguments": "{}"}}
+				]
+			},
+			{"role": "tool", "tool_call_id": "call_tool1_1", "content": "result 1"},
+			{"role": "tool", "tool_call_id": "call_tool2_2", "content": "result 2"}
+		]
+	}`
+	geminiBytes, err := TranslateOpenAIToGemini([]byte(reqJSON))
+	if err != nil {
+		t.Fatalf("TranslateOpenAIToGemini failed: %v", err)
+	}
+	var req GeminiRequest
+	if err := json.Unmarshal(geminiBytes, &req); err != nil {
+		t.Fatalf("unmarshal translated request failed: %v", err)
+	}
+	// Expected contents: [user, model, user (with 2 function responses)]
+	if len(req.Contents) != 3 {
+		t.Fatalf("expected 3 contents (user, model, user), got %d", len(req.Contents))
+	}
+	lastContent := req.Contents[2]
+	if lastContent.Role != "user" {
+		t.Errorf("expected role user, got %s", lastContent.Role)
+	}
+	if len(lastContent.Parts) != 2 {
+		t.Fatalf("expected 2 functionResponse parts merged in single user turn, got %d", len(lastContent.Parts))
+	}
+	if lastContent.Parts[0].FunctionResponse == nil || lastContent.Parts[0].FunctionResponse.Name != "tool1" {
+		t.Errorf("part 0 expected tool1 functionResponse")
+	}
+	if lastContent.Parts[1].FunctionResponse == nil || lastContent.Parts[1].FunctionResponse.Name != "tool2" {
+		t.Errorf("part 1 expected tool2 functionResponse")
+	}
+}
+
+func TestTranslateGeminiChunkToOpenAI_StreamingToolCallIndexIncrements(t *testing.T) {
+	state := &GeminiStreamState{}
+	chunk1 := `{"candidates":[{"content":{"parts":[{"functionCall":{"name":"toolA","args":{"x":1}}}]}}]}`
+	chunk2 := `{"candidates":[{"content":{"parts":[{"functionCall":{"name":"toolB","args":{"y":2}}}]}}]}`
+
+	c1Bytes, err := TranslateGeminiChunkToOpenAI([]byte(chunk1), state)
+	if err != nil {
+		t.Fatalf("chunk 1 failed: %v", err)
+	}
+	c2Bytes, err := TranslateGeminiChunkToOpenAI([]byte(chunk2), state)
+	if err != nil {
+		t.Fatalf("chunk 2 failed: %v", err)
+	}
+
+	extractToolIndex := func(raw []byte) int {
+		for _, line := range strings.Split(string(raw), "\n\n") {
+			line = strings.TrimSpace(line)
+			if !strings.HasPrefix(line, "data: ") || !strings.Contains(line, "tool_calls") {
+				continue
+			}
+			var p map[string]any
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &p); err == nil {
+				if choices, ok := p["choices"].([]any); ok && len(choices) > 0 {
+					if delta, ok := choices[0].(map[string]any)["delta"].(map[string]any); ok {
+						if tcs, ok := delta["tool_calls"].([]any); ok && len(tcs) > 0 {
+							if idx, ok := tcs[0].(map[string]any)["index"].(float64); ok {
+								return int(idx)
+							}
+						}
+					}
+				}
+			}
+		}
+		return -1
+	}
+
+	if idx1 := extractToolIndex(c1Bytes); idx1 != 0 {
+		t.Errorf("expected tool call 1 index 0, got %d", idx1)
+	}
+	if idx2 := extractToolIndex(c2Bytes); idx2 != 1 {
+		t.Errorf("expected tool call 2 index 1, got %d", idx2)
+	}
+}

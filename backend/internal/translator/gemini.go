@@ -17,6 +17,7 @@ type GeminiStreamState struct {
 	Model            string
 	Usage            *OpenAIUsage
 	FinishReason     string
+	ToolCallIndex    int
 }
 
 // GeminiFileData represents remote or uploaded files referenced by URI.
@@ -189,11 +190,16 @@ func TranslateOpenAIToGemini(openaiBody []byte) ([]byte, error) {
 
 	for _, msg := range msgs {
 		switch msg.Role {
-		case "system":
+		case "system", "developer":
 			content := extractContentString(msg.Content)
 			if content != "" {
-				req.SystemInstruction = &GeminiContent{
-					Parts: []GeminiPart{{Text: content}},
+				if req.SystemInstruction == nil {
+					req.SystemInstruction = &GeminiContent{
+						Role:  "user",
+						Parts: []GeminiPart{{Text: content}},
+					}
+				} else {
+					req.SystemInstruction.Parts = append(req.SystemInstruction.Parts, GeminiPart{Text: content})
 				}
 			}
 
@@ -273,13 +279,18 @@ func TranslateOpenAIToGemini(openaiBody []byte) ([]byte, error) {
 				// Wrap plain text as a JSON object
 				resultValue = map[string]string{"output": content}
 			}
-			parts := []GeminiPart{{
+			frPart := GeminiPart{
 				FunctionResponse: &GeminiFunctionResp{
 					Name:     name,
 					Response: &GeminiFuncResp{Result: resultValue},
 				},
-			}}
-			req.Contents = append(req.Contents, GeminiContent{Role: "user", Parts: parts})
+			}
+			lastIdx := len(req.Contents) - 1
+			if lastIdx >= 0 && req.Contents[lastIdx].Role == "user" && len(req.Contents[lastIdx].Parts) > 0 && req.Contents[lastIdx].Parts[0].FunctionResponse != nil {
+				req.Contents[lastIdx].Parts = append(req.Contents[lastIdx].Parts, frPart)
+			} else {
+				req.Contents = append(req.Contents, GeminiContent{Role: "user", Parts: []GeminiPart{frPart}})
+			}
 		}
 	}
 
@@ -565,9 +576,11 @@ func TranslateGeminiChunkToOpenAI(chunk []byte, state *GeminiStreamState) ([]byt
 					if part.ThoughtSignature != "" {
 						id += "__ts__" + part.ThoughtSignature
 					}
+					tcIdx := state.ToolCallIndex
+					state.ToolCallIndex++
 					delta["tool_calls"] = []map[string]interface{}{
 						{
-							"index": 0,
+							"index": tcIdx,
 							"id":    id,
 							"type":  "function",
 							"function": map[string]interface{}{
