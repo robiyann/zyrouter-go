@@ -94,7 +94,7 @@ func jevSystemOneURL(baseURL string) string {
 	if strings.HasSuffix(baseURL, "/systemone") {
 		return baseURL
 	}
-	return "https://opencode.ai/zen/v1/systemone"
+	return "https://opencode.ai/inference/v1/systemone"
 }
 
 func jevSystemOnePath(path string) string {
@@ -108,7 +108,7 @@ func jevSystemOnePath(path string) string {
 	if strings.HasSuffix(path, "/systemone") {
 		return path
 	}
-	return "/zen/v1/systemone"
+	return "/inference/v1/systemone"
 }
 
 func jevGoSystemOneURL(baseURL string) string {

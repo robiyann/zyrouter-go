@@ -65,8 +65,8 @@ func TestConfigureEnabledAllowlist(t *testing.T) {
 
 func TestKnownProviders_StaticHeaders(t *testing.T) {
 	cfg := KnownProviders["opencode"]
-	if cfg.StaticHeaders["x-opencode-client"] != "desktop" {
-		t.Errorf("opencode expected static header x-opencode-client=desktop, got %q", cfg.StaticHeaders["x-opencode-client"])
+	if cfg.StaticHeaders["x-opencode-client"] != "cli" {
+		t.Errorf("opencode expected static header x-opencode-client=cli, got %q", cfg.StaticHeaders["x-opencode-client"])
 	}
 }
 

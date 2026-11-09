@@ -72,9 +72,32 @@ func (h *ChatHandler) handleAccountFallback(
 	allConns, err := h.Repo.GetProviderConnections(provider, true)
 	if err != nil || len(allConns) == 0 {
 		if cfg, ok := providers.KnownProviders[provider]; ok && (cfg.NoAuth || cfg.DefaultAPIKey != "") {
-			connObj, connData, gErr := h.getBestConnection(provider, "", nil, model)
-			if gErr == nil && connObj != nil && connData != nil {
-				return h.tryForwardWithConnection(ctx, w, provider, model, connObj.ID, connData, body, isStream, translateResponse, endpoint)
+			var lastNoAuthErr error
+			for attempt := 0; attempt < 8; attempt++ {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				connObj, connData, gErr := h.getBestConnection(provider, "", nil, model)
+				if gErr != nil || connObj == nil || connData == nil {
+					break
+				}
+				lastNoAuthErr = h.tryForwardWithConnection(ctx, w, provider, model, connObj.ID, connData, body, isStream, translateResponse, endpoint)
+				if lastNoAuthErr == nil {
+					return nil
+				}
+				var ue *upstreamError
+				if errors.As(lastNoAuthErr, &ue) && ue != nil && (ue.StatusCode == 403 || ue.StatusCode == 429 || ue.StatusCode >= 500) {
+					if connData != nil && connData.ProxyPoolID != "" {
+						h.Repo.RecordProxyFailure(connData.ProxyPoolID, fmt.Sprintf("HTTP %d", ue.StatusCode))
+					}
+					log.Warn("fallback", "no-auth proxy failed, retrying next proxy", "provider", provider, "model", model, "status", ue.StatusCode, "attempt", attempt+1)
+					time.Sleep(100 * time.Millisecond)
+					continue
+				}
+				return lastNoAuthErr
+			}
+			if lastNoAuthErr != nil {
+				return lastNoAuthErr
 			}
 			apiKey := cfg.DefaultAPIKey
 			if apiKey == "" {

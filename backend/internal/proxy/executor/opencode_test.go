@@ -37,11 +37,11 @@ func TestInjectReasoningContent(t *testing.T) {
 
 func TestForwardOpencode(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer public" {
-			t.Errorf("expected Bearer public, got %s", r.Header.Get("Authorization"))
+		if r.Header.Get("Authorization") != "" {
+			t.Errorf("expected no Authorization header for opencode free, got %s", r.Header.Get("Authorization"))
 		}
-		if r.Header.Get("x-opencode-client") != "desktop" {
-			t.Errorf("expected desktop client header, got %s", r.Header.Get("x-opencode-client"))
+		if r.Header.Get("x-opencode-client") != "cli" {
+			t.Errorf("expected cli client header, got %s", r.Header.Get("x-opencode-client"))
 		}
 		if r.Header.Get("x-opencode-project") != "global" {
 			t.Errorf("expected x-opencode-project global, got %s", r.Header.Get("x-opencode-project"))

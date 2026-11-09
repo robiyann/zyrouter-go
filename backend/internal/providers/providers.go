@@ -86,12 +86,12 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthScheme: "bearer",
 	},
 	"opencode": {
-		BaseURL:       "https://opencode.ai/zen/v1/chat/completions",
+		BaseURL:       "https://opencode.ai/inference/v1/chat/completions",
 		AuthHeader:    "Authorization",
 		AuthScheme:    "bearer",
 		DefaultAPIKey: "public",
 		NoAuth:        true,
-		StaticHeaders: map[string]string{"x-opencode-client": "desktop"},
+		StaticHeaders: map[string]string{"x-opencode-client": "cli"},
 	},
 	"gemini": {
 		BaseURL:    "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",

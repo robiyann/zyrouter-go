@@ -28,3 +28,4 @@ backend/antigravity-quota-bot
 
 # PM2 process config (env-specific, use ecosystem.config.cjs.example as template)
 ecosystem.config.cjs
+backend/zyrouter.bak*
