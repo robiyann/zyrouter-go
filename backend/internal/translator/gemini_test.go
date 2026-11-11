@@ -6,6 +6,17 @@ import (
 	"testing"
 )
 
+func TestSanitizeGeminiPrompt(t *testing.T) {
+	input := "RFC 2119 keywords: MUST, REQUIRED, SHOULD, RECOMMENDED, MAY, OPTIONAL. NEVER = MUST NOT."
+	sanitized := sanitizeGeminiPrompt(input)
+	if strings.Contains(sanitized, "RFC 2119 keywords:") {
+		t.Errorf("expected RFC 2119 keywords to be defanged, got %s", sanitized)
+	}
+	if !strings.Contains(sanitized, "Keywords interpretation: MUST, REQUIRED") {
+		t.Errorf("expected Keywords interpretation, got %s", sanitized)
+	}
+}
+
 func TestThoughtSignatureResponseRoundTrip(t *testing.T) {
 	// ── 1. Gemini Response → OpenAI (thought_sig di-encode ke tool call ID) ──
 	geminiResp := `{
