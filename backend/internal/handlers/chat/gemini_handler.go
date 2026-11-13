@@ -90,6 +90,7 @@ func (h *ChatHandler) forwardGeminiNativeRequest(
 	if projectID == "" {
 		if provider == "antigravity" {
 			projectID = generateAntigravityFallbackProjectID(connectionID)
+			h.storeAntigravityProjectID(connectionID, projectID)
 			log.Info("gemini", "generated fallback projectID for antigravity", "conn", connectionID, "projectID", projectID)
 		} else {
 			log.Info("gemini", "no projectID, fallback to OpenAI", "provider", provider)
