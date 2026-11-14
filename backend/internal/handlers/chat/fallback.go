@@ -111,6 +111,8 @@ func (h *ChatHandler) handleAccountFallback(
 	var excludeIDs []string
 	var lastErr error
 	attempts := 0
+	var consecutive429Count int
+	var first429ConnID string
 	// Resolve the account once through the normal selector. This is important
 	// for provider-level round-robin: the old loop pinned every attempt to the
 	// priority-ordered account list, so successful requests stayed on account 1.
@@ -187,6 +189,29 @@ func (h *ChatHandler) handleAccountFallback(
 				statusCode = ue.StatusCode
 				errorText = extractErrorText(ue.Body)
 			}
+
+			// Circuit breaker: detect consecutive 429 errors across accounts for the same request
+			if statusCode == http.StatusTooManyRequests {
+				consecutive429Count++
+				if consecutive429Count == 1 {
+					first429ConnID = connObj.ID
+				} else if consecutive429Count >= 2 && attempts < len(orderedConns) {
+					// Multiple consecutive accounts returned 429 on the exact same request payload
+					// while more accounts remain in the pool. This indicates an upstream prompt-driven filter
+					// (e.g. Google Cloud Code Assist WAF) rather than genuine per-account rate limits.
+					// Abort fallback immediately to protect the remaining account pool from cascade lockout.
+					log.Warn("fallback", "circuit breaker tripped: prompt rejected by upstream across multiple accounts (429), aborting failover to protect account pool",
+						"provider", providerLabel, "model", modelLabel, "attempts", attempts, "remaining_accounts", len(orderedConns)-attempts)
+					if first429ConnID != "" {
+						_ = h.Repo.UnlockConnectionModel(first429ConnID, model)
+					}
+					// Do not lock this second connection, break out of failover loop
+					break
+				}
+			} else {
+				consecutive429Count = 0
+			}
+
 			// Get current backoff level from this connection
 			currentBackoffLevel := h.Repo.GetConnectionBackoffLevel(connObj.ID)
 			// Classify error to get dynamic cooldown

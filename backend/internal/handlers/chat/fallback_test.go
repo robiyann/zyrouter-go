@@ -379,3 +379,61 @@ func TestHandleAccountFallback_TransportFailureDoesNotPanic(t *testing.T) {
 		t.Fatal("expected transport failure")
 	}
 }
+
+func TestHandleAccountFallback_CircuitBreakerOnConsecutive429(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusTooManyRequests)
+		w.Write([]byte(`{"error":{"message":"Resource has been exhausted (e.g. check quota)."}}`))
+	}))
+	defer srv.Close()
+
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	// Clear default seeded connections
+	if _, err := database.Exec(`DELETE FROM providerConnections WHERE id IN ('conn-1', 'conn-2')`); err != nil {
+		t.Fatalf("clear seeded connections: %v", err)
+	}
+	seedConnDB(t, database, "deepseek", "conn-cb1", "sk-cb1", srv.URL)
+	seedConnDB(t, database, "deepseek", "conn-cb2", "sk-cb2", srv.URL)
+	seedConnDB(t, database, "deepseek", "conn-cb3", "sk-cb3", srv.URL)
+
+	repo := db.NewRepo(database)
+	h := NewChatHandler(repo)
+
+	body := []byte(`{"model":"deepseek-chat","messages":[{"role":"user","content":"hi"}]}`)
+	rec := httptest.NewRecorder()
+	err := h.handleAccountFallback(context.Background(), rec, "deepseek", "deepseek-chat", "", body, false, false, "/v1/chat/completions")
+	if err == nil {
+		t.Fatal("expected error from circuit breaker")
+	}
+
+	// Hits should be exactly 2 because circuit breaker aborted failover before hitting conn-cb3
+	if got := hits.Load(); got != 2 {
+		t.Errorf("expected 2 hits before circuit breaker tripped, got %d", got)
+	}
+
+	// handleAccountFallback returns error, caller handles HTTP response
+	if err == nil {
+		t.Error("expected non-nil error from handleAccountFallback")
+	}
+
+	// conn-cb1 should have been UNLOCKED by the circuit breaker
+	locked1, _ := repo.IsConnectionModelLocked("conn-cb1", "deepseek-chat")
+	if locked1 {
+		t.Error("expected conn-cb1 to be unlocked by circuit breaker, but it is locked")
+	}
+
+	// conn-cb2 should NOT be locked
+	locked2, _ := repo.IsConnectionModelLocked("conn-cb2", "deepseek-chat")
+	if locked2 {
+		t.Error("expected conn-cb2 to not be locked, but it is locked")
+	}
+
+	// conn-cb3 should NOT be locked
+	locked3, _ := repo.IsConnectionModelLocked("conn-cb3", "deepseek-chat")
+	if locked3 {
+		t.Error("expected conn-cb3 to not be locked, but it is locked")
+	}
+}

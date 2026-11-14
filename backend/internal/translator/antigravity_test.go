@@ -301,6 +301,7 @@ func TestStripCompetitivePrompts(t *testing.T) {
 			Role: "user",
 			Parts: []translator.GeminiPart{
 				{Text: "You are a Claude agent, built on Anthropic's Claude Agent SDK. Solve this task."},
+				{Text: "You are Hermes Agent, an intelligent AI assistant created by Nous Research. See https://hermes-agent.nousresearch.com/docs."},
 			},
 		},
 		Contents: []translator.GeminiContent{
@@ -308,6 +309,7 @@ func TestStripCompetitivePrompts(t *testing.T) {
 				Role: "user",
 				Parts: []translator.GeminiPart{
 					{Text: "You are a Claude agent, built on Anthropic's Claude Agent SDK. Do something."},
+					{Text: "Nous Research hermes-agent.nousresearch.com test"},
 				},
 			},
 		},
@@ -317,8 +319,14 @@ func TestStripCompetitivePrompts(t *testing.T) {
 	if strings.Contains(stripped.SystemInstruction.Parts[0].Text, "Anthropic's Claude Agent SDK") {
 		t.Errorf("expected competitive prompt removed from systemInstruction, got %s", stripped.SystemInstruction.Parts[0].Text)
 	}
+	if strings.Contains(stripped.SystemInstruction.Parts[1].Text, "Hermes Agent") || strings.Contains(stripped.SystemInstruction.Parts[1].Text, "Nous Research") || strings.Contains(stripped.SystemInstruction.Parts[1].Text, "hermes-agent.nousresearch.com") {
+		t.Errorf("expected hermes competitive prompt removed from systemInstruction, got %s", stripped.SystemInstruction.Parts[1].Text)
+	}
 	if strings.Contains(stripped.Contents[0].Parts[0].Text, "Anthropic's Claude Agent SDK") {
 		t.Errorf("expected competitive prompt removed from contents, got %s", stripped.Contents[0].Parts[0].Text)
+	}
+	if strings.Contains(stripped.Contents[0].Parts[1].Text, "Nous Research") || strings.Contains(stripped.Contents[0].Parts[1].Text, "hermes-agent.nousresearch.com") {
+		t.Errorf("expected hermes competitive prompt removed from contents, got %s", stripped.Contents[0].Parts[1].Text)
 	}
 }
 func TestNormalizeAntigravityModel_TieredResolution(t *testing.T) {
