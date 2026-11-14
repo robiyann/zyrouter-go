@@ -259,6 +259,30 @@ func NormalizeAntigravityModel(model string) (backendModel string, thinkingLevel
 		}
 	}
 
+	// gemini-4-hydrogen models: map hydrogen or gemini-4-hydrogen variants to upstream gemini-4-hydrogen-{level}
+	if strings.Contains(m, "hydrogen") {
+		switch thinkingLevel {
+		case "low":
+			return "gemini-4-hydrogen-low", thinkingLevel
+		case "medium":
+			return "gemini-4-hydrogen-medium", thinkingLevel
+		default:
+			return "gemini-4-hydrogen-high", thinkingLevel
+		}
+	}
+
+	// gemini-4-carbon models: map carbon or gemini-4-carbon variants to upstream gemini-4-carbon-{level}
+	if strings.Contains(m, "carbon") {
+		switch thinkingLevel {
+		case "low":
+			return "gemini-4-carbon-low", thinkingLevel
+		case "medium":
+			return "gemini-4-carbon-medium", thinkingLevel
+		default:
+			return "gemini-4-carbon-high", thinkingLevel
+		}
+	}
+
 	// claude 5.5 models: preserve exact model name
 	if strings.HasPrefix(m, "claude-sonnet-5-5") || strings.HasPrefix(m, "claude-opus-5-5") {
 		return m, thinkingLevel
@@ -309,7 +333,7 @@ func WrapForAntigravity(geminiBody []byte, projectID, rawModelName string) ([]by
 		geminiBody = cleanedBytes
 
 		// Inject thinkingConfig for tiered/thinking models if not already set (100% 9router parity)
-		if backendModel == "gemini-3.6-flash-tiered" || backendModel == "gemini-3.7-flash-tiered" || strings.HasPrefix(backendModel, "gemini-3.8-flash") || strings.HasPrefix(backendModel, "gemini-4-argon") {
+		if backendModel == "gemini-3.6-flash-tiered" || backendModel == "gemini-3.7-flash-tiered" || strings.HasPrefix(backendModel, "gemini-3.8-flash") || strings.HasPrefix(backendModel, "gemini-4-argon") || strings.HasPrefix(backendModel, "gemini-4-hydrogen") || strings.HasPrefix(backendModel, "gemini-4-carbon") {
 			var rawMap map[string]any
 			if json.Unmarshal(cleanedBytes, &rawMap) == nil && rawMap != nil {
 				genConfig, ok := rawMap["generationConfig"].(map[string]any)
@@ -317,7 +341,7 @@ func WrapForAntigravity(geminiBody []byte, projectID, rawModelName string) ([]by
 					genConfig = make(map[string]any)
 				}
 				tLevel := thinkingLevel
-				if strings.HasPrefix(backendModel, "gemini-3.8-flash") || strings.HasPrefix(backendModel, "gemini-4-argon") {
+				if strings.HasPrefix(backendModel, "gemini-3.8-flash") || strings.HasPrefix(backendModel, "gemini-4-argon") || strings.HasPrefix(backendModel, "gemini-4-hydrogen") || strings.HasPrefix(backendModel, "gemini-4-carbon") {
 					tLevel = strings.ToUpper(thinkingLevel)
 				}
 				genConfig["thinkingConfig"] = map[string]any{
@@ -333,7 +357,7 @@ func WrapForAntigravity(geminiBody []byte, projectID, rawModelName string) ([]by
 	}
 
 	reqType := "agent"
-	if strings.HasPrefix(backendModel, "gemini-4-argon") {
+	if strings.HasPrefix(backendModel, "gemini-4-argon") || strings.HasPrefix(backendModel, "gemini-4-hydrogen") || strings.HasPrefix(backendModel, "gemini-4-carbon") {
 		reqType = "checkpoint"
 	}
 	wrapper := AntigravityRequest{

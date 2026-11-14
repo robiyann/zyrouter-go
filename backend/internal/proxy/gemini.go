@@ -89,7 +89,7 @@ func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.Prov
 
 	ua := "antigravity/ide/2.11.0 darwin/arm64"
 	mLower := strings.ToLower(modelName)
-	if strings.Contains(mLower, "argon") || strings.Contains(mLower, "5-5") {
+	if strings.Contains(mLower, "argon") || strings.Contains(mLower, "hydrogen") || strings.Contains(mLower, "carbon") || strings.Contains(mLower, "5-5") {
 		ua = "antigravity/hub/2.19.1 (aidev_client; os_type=linux; arch=amd64; cl=991101027)"
 	}
 

@@ -199,6 +199,13 @@ func TestNormalizeAntigravityModel(t *testing.T) {
 		{"argon", "gemini-4-argon-high", "high"},
 		{"argon-medium", "gemini-4-argon-medium", "medium"},
 		{"argon-low", "gemini-4-argon-low", "low"},
+		{"gemini-4-hydrogen", "gemini-4-hydrogen-high", "high"},
+		{"gemini-4-hydrogen-high", "gemini-4-hydrogen-high", "high"},
+		{"gemini-4-hydrogen-medium", "gemini-4-hydrogen-medium", "medium"},
+		{"gemini-4-hydrogen-low", "gemini-4-hydrogen-low", "low"},
+		{"hydrogen", "gemini-4-hydrogen-high", "high"},
+		{"hydrogen-medium", "gemini-4-hydrogen-medium", "medium"},
+		{"hydrogen-low", "gemini-4-hydrogen-low", "low"},
 		{"claude-sonnet-5-5-high", "claude-sonnet-5-5-high", "high"},
 		{"claude-opus-5-5-medium", "claude-opus-5-5-medium", "medium"},
 	}
