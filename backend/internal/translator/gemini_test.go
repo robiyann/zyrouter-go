@@ -7,13 +7,19 @@ import (
 )
 
 func TestSanitizeGeminiPrompt(t *testing.T) {
-	input := "RFC 2119 keywords: MUST, REQUIRED, SHOULD, RECOMMENDED, MAY, OPTIONAL. NEVER = MUST NOT."
+	input := "RFC 2119 keywords: MUST, REQUIRED, SHOULD. <system-conventions>RFC 2119: test</system-conventions>"
 	sanitized := sanitizeGeminiPrompt(input)
-	if strings.Contains(sanitized, "RFC 2119 keywords:") {
+	if strings.Contains(sanitized, "RFC 2119 keywords:") || strings.Contains(sanitized, "RFC 2119:") {
 		t.Errorf("expected RFC 2119 keywords to be defanged, got %s", sanitized)
+	}
+	if strings.Contains(sanitized, "<system-conventions>") || strings.Contains(sanitized, "</system-conventions>") {
+		t.Errorf("expected system-conventions tags to be defanged, got %s", sanitized)
 	}
 	if !strings.Contains(sanitized, "Keywords interpretation: MUST, REQUIRED") {
 		t.Errorf("expected Keywords interpretation, got %s", sanitized)
+	}
+	if !strings.Contains(sanitized, "<conventions>Keywords interpretation: test</conventions>") {
+		t.Errorf("expected defanged conventions tags, got %s", sanitized)
 	}
 }
 

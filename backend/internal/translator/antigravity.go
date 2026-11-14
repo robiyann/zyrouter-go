@@ -193,6 +193,16 @@ var competitivePromptBlacklist = []string{
 	"You are a Claude agent, built on Anthropic's Claude Agent SDK.",
 	"You are a Claude agent, built on Anthropic's Claude Agent SDK",
 	"Anthropic's Claude Agent SDK",
+	"You are Hermes Agent, an intelligent AI assistant created by Nous Research.",
+	"You are Hermes Agent, built by Nous Research.",
+	"You run on Hermes Agent (by Nous Research).",
+	"https://hermes-agent.nousresearch.com/docs",
+	"https://hermes-agent.nousresearch.com",
+	"http://hermes-agent.nousresearch.com",
+	"hermes-agent.nousresearch.com",
+	"You are Hermes Agent",
+	"Hermes Agent",
+	"Nous Research",
 }
 
 // StripCompetitivePrompts removes competitor identity strings from system instruction and contents.

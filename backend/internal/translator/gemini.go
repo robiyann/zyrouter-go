@@ -709,6 +709,15 @@ func sanitizeGeminiPrompt(text string) string {
 	if strings.Contains(text, "RFC 2119 keywords:") {
 		text = strings.ReplaceAll(text, "RFC 2119 keywords:", "Keywords interpretation:")
 	}
+	if strings.Contains(text, "RFC 2119:") {
+		text = strings.ReplaceAll(text, "RFC 2119:", "Keywords interpretation:")
+	}
+	if strings.Contains(text, "<system-conventions>") {
+		text = strings.ReplaceAll(text, "<system-conventions>", "<conventions>")
+	}
+	if strings.Contains(text, "</system-conventions>") {
+		text = strings.ReplaceAll(text, "</system-conventions>", "</conventions>")
+	}
 	return text
 }
 
