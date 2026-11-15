@@ -3499,32 +3499,80 @@ function providerConnectionModal(presetProviderId = 'antigravity', customNodeMet
 
       <!-- 12.1. ZCODE OAUTH DEVICE FLOW -->
       ${meta.id === 'zcode' ? `
-        <div class="notice-box" style="border-left: 3px solid #6366f1; background: #0c1020; padding: 14px 16px; border-radius: 6px; margin-bottom: 16px;">
-          <strong style="color: #818cf8; font-size: 13px; display: block; margin-bottom: 6px;">⚡ ZCode (Z.ai) OAuth Device Login</strong>
-          <p style="margin: 0 0 10px; font-size: 11.5px; color: #a9bfd3; line-height: 1.5;">
-            Login akun Z.ai via Device Flow (Start Plan &amp; Weekend Build). Klik tombol <strong>Mulai Device Login</strong> di bawah, lalu buka tautan verifikasi dan setujui di browser Anda. Akun akan tersimpan secara otomatis setelah disetujui.
-          </p>
+        <div class="mode-tabs" style="margin-bottom: 14px;">
+          <button type="button" class="mode-tab active" data-tab="zcode-device">🚀 Auto Device Flow (Salin Link)</button>
+          <button type="button" class="mode-tab" data-tab="zcode-manual">🔑 Manual Token / Plan JWT</button>
         </div>
-        <div style="display:flex; flex-direction:column; gap:12px; margin-bottom:16px;">
-          <button type="button" class="solid-button" id="btn-start-zcode-device" style="padding: 10px 18px; font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 8px;">
-            <span>🚀</span> Mulai Device Login ZCode
-          </button>
-          <div id="zcode-device-details" class="notice-box hidden" style="padding: 14px; background: #0e1526; border: 1px solid #233154; border-radius: 6px;">
-            <p id="zcode-device-status" style="font-size: 12px; margin: 0 0 10px; color: var(--lime); font-weight: 500;">Menunggu inisialisasi...</p>
-            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-              <button type="button" class="secondary-button" id="btn-open-zcode-device" style="font-size: 12px; padding: 8px 14px;">🌐 Buka Halaman Verifikasi Z.ai</button>
+
+        <div id="tab-pane-zcode-device" class="tab-pane active">
+          <div class="notice-box" style="border-left: 3px solid #6366f1; background: #0c1020; padding: 14px 16px; border-radius: 6px; margin-bottom: 14px;">
+            <strong style="color: #818cf8; font-size: 13px; display: block; margin-bottom: 4px;">⚡ ZCode (Z.ai) Device Authorization</strong>
+            <p style="margin: 0; font-size: 11.5px; color: #a9bfd3; line-height: 1.5;">
+              Link verifikasi digenerate secara otomatis. Salin link di bawah lalu buka di browser mana saja yang sudah login akun Z.ai.
+            </p>
+          </div>
+
+          <div id="zcode-device-details" class="notice-box" style="padding: 14px; background: #0e1526; border: 1px solid #233154; border-radius: 6px; margin-bottom: 14px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+              <span id="zcode-status-pill" style="font-size: 11px; font-weight: 600; color: var(--lime);">⏳ Menyiapkan link verifikasi...</span>
+              <button type="button" class="secondary-button" id="btn-start-zcode-device" style="font-size: 11px; padding: 4px 10px;">
+                🔄 Generate Ulang Link
+              </button>
+            </div>
+
+            <div style="margin: 8px 0;">
+              <label style="font-size:10px; color:var(--muted); margin-bottom:4px; display:block;">Link Verifikasi Z.ai (Tinggal Salin & Buka di Browser Lain):</label>
+              <div style="display:flex; gap:8px;">
+                <input type="text" readonly id="zcode-verification-url-input" value="Menghubungkan ke Z.ai..." style="flex:1; font-family:var(--mono); font-size:11px; padding:8px 10px; background:#080d14; border:1px solid #1f2d3d; border-radius:5px; color:#818cf8;" onclick="this.select()" />
+                <button type="button" class="solid-button" id="btn-copy-zcode-url" style="white-space:nowrap; padding:8px 14px; font-size:12px; font-weight:600; background:#6366f1; color:#fff;" disabled>
+                  📋 Salin Link
+                </button>
+              </div>
+            </div>
+
+            <div style="display:flex; gap:10px; align-items:center; margin-top:10px; flex-wrap:wrap;">
+              <a href="#" target="_blank" rel="noopener noreferrer" id="zcode-direct-link" class="secondary-button" style="display:none; text-decoration:none; font-size:12px; padding:6px 12px;">
+                🌐 Buka di Tab Baru &rarr;
+              </a>
+              <span id="zcode-poll-live-indicator" style="font-size: 11px; color: #818cf8;">
+                Menunggu otorisasi...
+              </span>
             </div>
           </div>
+
+          <div class="form-grid-2">
+            <label>
+              Account Name (Optional)
+              <input name="name" value="ZCode Account" placeholder="Auto-generated dari email Z.ai" />
+            </label>
+            <label>
+              Priority (1 = Highest)
+              <input type="number" name="priority" value="10" min="1" max="100" />
+            </label>
+          </div>
         </div>
-        <div class="form-grid-2">
+
+        <div id="tab-pane-zcode-manual" class="tab-pane hidden">
+          <div class="notice-box" style="border-left: 3px solid #6366f1; background: #0c1020; padding: 12px 14px; border-radius: 6px; margin-bottom: 14px;">
+            <strong style="color: #818cf8;">🔑 Manual ZCode Plan JWT / Token</strong>
+            <p style="margin: 4px 0 0; font-size: 11px; color: #a9bfd3;">Jika Anda sudah memiliki Plan JWT atau Token dari Z.ai CLI / DevTools, paste langsung di bawah.</p>
+          </div>
+
           <label>
-            Account Name (Optional)
-            <input name="name" value="ZCode Account" placeholder="Auto-generated dari Z.ai email" />
+            ZCode Plan JWT / Access Token
+            <textarea name="zcodeManualToken" id="zcode-manual-token-input" rows="4" placeholder="Paste Plan JWT (eyJ...) atau auth JSON..." style="font-family: var(--mono); font-size: 11px;"></textarea>
           </label>
-          <label>
-            Priority (1 = Highest)
-            <input type="number" name="priority" value="10" min="1" max="100" />
-          </label>
+
+          <div class="form-grid-2">
+            <label>
+              Account Name
+              <input name="manualName" value="ZCode Account" />
+            </label>
+            <label>
+              Priority (1 = Highest)
+              <input type="number" name="manualPriority" value="10" min="1" max="100" />
+            </label>
+          </div>
         </div>
       ` : ''}
 
@@ -3689,6 +3737,19 @@ async function openProviderModal(provId = 'antigravity') {
       tab.classList.add('active');
       const tabName = tab.dataset.tab;
       
+      if (tabName === 'zcode-device' || tabName === 'zcode-manual') {
+        const isDevice = tabName === 'zcode-device';
+        form.querySelector('#tab-pane-zcode-device')?.classList.toggle('hidden', !isDevice);
+        form.querySelector('#tab-pane-zcode-manual')?.classList.toggle('hidden', isDevice);
+        const submitBtn = form.querySelector('button[type="submit"]');
+        if (submitBtn) {
+          submitBtn.style.display = isDevice ? 'none' : 'inline-flex';
+          submitBtn.disabled = isDevice;
+          submitBtn.textContent = isDevice ? 'Complete OAuth Above' : '💾 Simpan Token ZCode';
+        }
+        return;
+      }
+
       const isSingle = tabName === 'single' || tabName === 'import-token';
       const pane1 = form.querySelector('#tab-single-key-content') || form.querySelector('#tab-pane-import-token');
       const pane2 = form.querySelector('#tab-bulk-key-content') || form.querySelector('#tab-pane-oauth-flow');
@@ -4183,28 +4244,36 @@ async function openProviderModal(provId = 'antigravity') {
   // ZCode OAuth device-code flow.
   const btnStartZcode = form.querySelector('#btn-start-zcode-device');
   if (btnStartZcode) {
-    const detailEl = form.querySelector('#zcode-device-details');
-    const statusEl = form.querySelector('#zcode-device-status');
-    const openBtn = form.querySelector('#btn-open-zcode-device');
+    const copyBtn = form.querySelector('#btn-copy-zcode-url');
+    const urlInput = form.querySelector('#zcode-verification-url-input');
+    const statusPill = form.querySelector('#zcode-status-pill');
+    const pollIndicator = form.querySelector('#zcode-poll-live-indicator');
+    const directLink = form.querySelector('#zcode-direct-link');
     let verificationUrl = '';
     let polling = false;
-    btnStartZcode.onclick = async () => {
+
+    const startZCodeFlow = async (isAuto = false) => {
       if (polling) return;
       polling = true;
       btnStartZcode.disabled = true;
-      btnStartZcode.textContent = 'Meminta flow ZCode...';
-      detailEl.classList.remove('hidden');
-      statusEl.style.color = 'var(--lime)';
-      statusEl.textContent = 'Menghubungkan ke server Z.ai...';
+      btnStartZcode.textContent = 'Meminta link...';
+      if (statusPill) statusPill.textContent = '⏳ Menghubungkan ke Z.ai...';
+      if (urlInput) urlInput.value = 'Menghubungkan ke server Z.ai...';
+      if (copyBtn) {
+        copyBtn.disabled = true;
+        copyBtn.textContent = '📋 Salin Link';
+      }
 
-      // Pre-open tab synchronously on user click so browser popup blocker does not block it
+      // Pre-open tab synchronously ONLY when explicitly clicked by user, not on auto-init
       let popup = null;
-      try {
-        popup = window.open('', '_blank');
-        if (popup && popup.document) {
-          popup.document.write('<!DOCTYPE html><html><head><title>Otorisasi ZCode...</title><style>body{background:#0a0e17;color:#e2e8f0;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;}p{font-size:15px;}</style></head><body><p>⏳ Menghubungkan ke Z.ai, mohon tunggu...</p></body></html>');
-        }
-      } catch {}
+      if (!isAuto) {
+        try {
+          popup = window.open('', '_blank');
+          if (popup && popup.document) {
+            popup.document.write('<!DOCTYPE html><html><head><title>Otorisasi ZCode...</title><style>body{background:#0a0e17;color:#e2e8f0;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;}p{font-size:15px;}</style></head><body><p>⏳ Menghubungkan ke Z.ai, mohon tunggu...</p></body></html>');
+          }
+        } catch {}
+      }
 
       try {
         const startResponse = await fetch(`${apiBase}/api/oauth/zcode/device-code`, { headers });
@@ -4217,55 +4286,40 @@ async function openProviderModal(provId = 'antigravity') {
         
         if (popup && !popup.closed && verificationUrl) {
           popup.location.href = verificationUrl;
-        } else if (verificationUrl) {
-          try { window.open(verificationUrl, '_blank', 'noopener,noreferrer'); } catch {}
         }
 
-        statusEl.style.color = '#a9bfd3';
-        statusEl.innerHTML = `
-          <div style="margin-bottom: 8px;">
-            <span style="color: var(--lime); font-weight: 600;">✓ Flow Device Berhasil Dibuat</span>
-            <p style="margin: 4px 0 0; font-size: 11px; color: #9bb0c1;">Buka langsung di tab baru atau salin link untuk dibuka di browser lain:</p>
-          </div>
-          <div style="display:flex; gap:8px; flex-wrap:wrap; margin: 10px 0;">
-            <a href="${escapeHtml(verificationUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-flex; align-items:center; gap:6px; background:#6366f1; color:#fff; text-decoration:none; padding:8px 16px; border-radius:6px; font-weight:600; font-size:12px;">
-              🌐 Buka di Tab Baru &rarr;
-            </a>
-            <button type="button" class="secondary-button" id="btn-copy-zcode-url" style="font-size:12px; padding:8px 14px;">
-              📋 Salin Link Verifikasi
-            </button>
-          </div>
-          <div style="margin: 8px 0;">
-            <input type="text" readonly value="${escapeHtml(verificationUrl)}" id="zcode-verification-url-input" style="width:100%; font-family:var(--mono); font-size:11px; padding:6px 10px; background:#080d14; border:1px solid #1f2d3d; border-radius:5px; color:#818cf8;" onclick="this.select()" title="Klik untuk seleksi semua" />
-          </div>
-          <div id="zcode-poll-live-indicator" style="font-size: 11px; color: #818cf8; margin-top: 6px;">
-            ⏳ Menunggu persetujuan di browser Z.ai...
-          </div>
-        `;
-
-        const copyBtn = form.querySelector('#btn-copy-zcode-url');
-        if (copyBtn) {
+        if (urlInput && verificationUrl) {
+          urlInput.value = verificationUrl;
+        }
+        if (statusPill) {
+          statusPill.textContent = '✓ Link Siap Disalin!';
+          statusPill.style.color = 'var(--lime)';
+        }
+        if (pollIndicator) {
+          pollIndicator.textContent = '⏳ Menunggu persetujuan di browser Z.ai...';
+        }
+        if (directLink && verificationUrl) {
+          directLink.href = verificationUrl;
+          directLink.style.display = 'inline-flex';
+        }
+        if (copyBtn && verificationUrl) {
+          copyBtn.disabled = false;
           copyBtn.onclick = async () => {
             try {
               await copyText(verificationUrl);
-              copyBtn.textContent = '✓ Link Tersalin!';
-              setTimeout(() => { copyBtn.textContent = '📋 Salin Link Verifikasi'; }, 2000);
+              copyBtn.textContent = '✓ Tersalin!';
+              setTimeout(() => { copyBtn.textContent = '📋 Salin Link'; }, 2000);
               showToast('Link verifikasi ZCode berhasil disalin!', 'success');
             } catch {
-              const urlInput = form.querySelector('#zcode-verification-url-input');
               if (urlInput) {
                 urlInput.select();
                 document.execCommand('copy');
-                copyBtn.textContent = '✓ Link Tersalin!';
-                setTimeout(() => { copyBtn.textContent = '📋 Salin Link Verifikasi'; }, 2000);
+                copyBtn.textContent = '✓ Tersalin!';
+                setTimeout(() => { copyBtn.textContent = '📋 Salin Link'; }, 2000);
                 showToast('Link verifikasi ZCode berhasil disalin!', 'success');
               }
             }
           };
-        }
-
-        if (openBtn) {
-          openBtn.classList.add('hidden');
         }
 
         const deadline = Date.now() + ((Number(device.expires_in) > 0 ? Number(device.expires_in) : 300) * 1000);
@@ -4281,7 +4335,6 @@ async function openProviderModal(provId = 'antigravity') {
             })
           });
           const result = await pollResponse.json();
-          const pollIndicator = form.querySelector('#zcode-poll-live-indicator');
           if (result.success) {
             if (pollIndicator) {
               pollIndicator.style.color = 'var(--lime)';
@@ -4304,14 +4357,21 @@ async function openProviderModal(provId = 'antigravity') {
         throw new Error('Device login timeout');
       } catch (err) {
         if (popup && !popup.closed) popup.close();
-        statusEl.style.color = '#ff8787';
-        statusEl.textContent = `Gagal: ${err.message}`;
+        if (statusPill) {
+          statusPill.style.color = '#ff8787';
+          statusPill.textContent = `Gagal: ${err.message}`;
+        }
+        if (urlInput) urlInput.value = `Gagal: ${err.message}`;
       } finally {
         polling = false;
         btnStartZcode.disabled = false;
-        btnStartZcode.textContent = '🚀 Coba Device Login ZCode Lagi';
+        btnStartZcode.textContent = '🔄 Generate Ulang Link';
       }
     };
+
+    btnStartZcode.onclick = () => startZCodeFlow(false);
+    // Auto-initiate immediately upon modal open!
+    startZCodeFlow(true);
   }
 
   const cancelBtn = form.querySelector('#btn-cancel-provider-modal');
@@ -4321,7 +4381,7 @@ async function openProviderModal(provId = 'antigravity') {
   // Dedicated OAuth flows persist through their exchange/device actions.
   const dedicatedOAuthProvider = provId === 'cline' || provId === 'clinepass' || provId === 'grok-cli' || provId === 'zcode';
   if (provId === 'zcode' && submitBtn) {
-    submitBtn.style.display = 'none'; // Dedicated action handled by #btn-start-zcode-device
+    submitBtn.style.display = 'none'; // Dedicated action handled by auto-device flow or manual tab
   } else if (provId === 'deepseek-web' && submitBtn) {
     submitBtn.textContent = '💾 Hubungkan DeepSeek Web';
   } else if (dedicatedOAuthProvider && submitBtn) {
@@ -4338,12 +4398,16 @@ async function openProviderModal(provId = 'antigravity') {
   form.onsubmit = async (event) => {
     event.preventDefault();
     if (dedicatedOAuthProvider) {
-      let flowBtn = null;
-      if (provId === 'grok-cli') flowBtn = form.querySelector('#btn-start-grok-device');
-      else if (provId === 'zcode') flowBtn = form.querySelector('#btn-start-zcode-device');
-      else flowBtn = form.querySelector('#btn-exchange-cline-code');
-      if (flowBtn && !flowBtn.disabled) flowBtn.click();
-      return;
+      if (provId === 'zcode') {
+        const isManual = form.querySelector('.mode-tab[data-tab="zcode-manual"]')?.classList.contains('active');
+        if (!isManual) return; // In device mode, polling auto-saves
+      } else {
+        let flowBtn = null;
+        if (provId === 'grok-cli') flowBtn = form.querySelector('#btn-start-grok-device');
+        else flowBtn = form.querySelector('#btn-exchange-cline-code');
+        if (flowBtn && !flowBtn.disabled) flowBtn.click();
+        return;
+      }
     }
     if (isSavingProvider) return; // Anti-spam lock
 
@@ -4489,6 +4553,21 @@ async function openProviderModal(provId = 'antigravity') {
         dataObj.cookie = cookie;
         dataObj.sessionCookie = cookie;
       }
+    } else if (selectedProv === 'zcode') {
+      authTypeToSave = 'oauth';
+      let manualToken = (values.zcodeManualToken || values.apiKey || '').trim();
+      if (!manualToken) {
+        form.querySelector('.form-error').textContent = 'Harap masukkan Plan JWT atau Access Token ZCode';
+        isSavingProvider = false;
+        submitBtn.disabled = false;
+        submitBtn.innerHTML = originalBtnHtml;
+        cancelBtn.disabled = false;
+        return;
+      }
+      dataObj.apiKey = manualToken;
+      dataObj.accessToken = manualToken;
+      if (values.manualName) values.name = values.manualName;
+      if (values.manualPriority) values.priority = values.manualPriority;
     } else if (authType === 'cookie') {
       authTypeToSave = 'cookie';
       dataObj.sessionCookie = values.sessionCookie;
