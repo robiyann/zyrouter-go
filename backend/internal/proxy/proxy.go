@@ -14,6 +14,16 @@ import (
 type UpstreamError struct {
 	StatusCode int
 	Body       []byte
+	Header     http.Header
+	ReadErr    error
+}
+
+// UpstreamFailure builds an error that an unusable or failed upstream response is reported as.
+func UpstreamFailure(code int, message string) error {
+	return &UpstreamError{
+		StatusCode: code,
+		Body:       []byte(fmt.Sprintf(`{"error":{"message":%q,"type":"upstream_error","code":%d}}`, message, code)),
+	}
 }
 
 func (e *UpstreamError) Error() string {

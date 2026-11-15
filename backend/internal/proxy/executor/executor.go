@@ -18,15 +18,31 @@ type Request struct {
 	APIKey         string
 	Body           []byte
 	IsStream       bool
+	ClaudeClient   bool // /v1/messages client: downstream expects Claude Messages
 	TranslateResp  bool
 	ConnectionID   string    // for OAuth refresh by fallback
-	SessionID      string    // client session / conversation id
-	ProjectID      string    // for gemini-native (antigravity)
-	ModelName      string    // extracted model name
-	Endpoint       string    // custom URL override (azure)
-	ResponseBuf    io.Writer // writer to capture response text for token estimation & logging
-	StartTime      time.Time // request start time for TTFT tracking
-	TTFT           *int64    // pointer to TTFT metric (ms to first chunk)
+	SessionID      string            // client session / conversation id
+	ProjectID      string            // for gemini-native (antigravity)
+	ConnData       map[string]any    // connection providerSpecificData
+	ModelName      string            // extracted model name
+	Endpoint       string            // custom URL override (azure)
+	ResponseBuf    io.Writer         // writer to capture response text for token estimation & logging
+	StartTime      time.Time         // request start time for TTFT tracking
+	TTFT           *int64            // pointer to TTFT metric (ms to first chunk)
+}
+
+// markTTFT stamps the time-to-first-token on the first emitted chunk, once.
+func markTTFT(req *Request, startTime time.Time) {
+	if req == nil || req.TTFT == nil || *req.TTFT != 0 {
+		return
+	}
+	if startTime.IsZero() {
+		startTime = req.StartTime
+	}
+	if startTime.IsZero() {
+		startTime = time.Now()
+	}
+	*req.TTFT = time.Since(startTime).Milliseconds()
 }
 
 // Executor forwards a request upstream and writes the response.

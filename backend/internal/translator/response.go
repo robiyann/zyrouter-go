@@ -27,6 +27,60 @@ func formatSSE(event map[string]any) string {
 	return fmt.Sprintf("event: %s\ndata: %s\n\n", eventType, string(payload))
 }
 
+// CachedTokensFromJSON reads cached prompt tokens from every persisted and
+// provider-facing compatibility shape. It returns the first explicit numeric
+// value in precedence order and never treats JSON null as a value.
+func CachedTokensFromJSON(raw []byte) int {
+	if len(raw) == 0 {
+		return 0
+	}
+	var usage struct {
+		CachedTokens         *float64 `json:"cached_tokens"`
+		CacheReadInputTokens *float64 `json:"cache_read_input_tokens"`
+		PromptEvalCachedCount *float64 `json:"prompt_eval_cached_count"`
+		PromptTokensDetails   *struct {
+			CachedTokens *float64 `json:"cached_tokens"`
+		} `json:"prompt_tokens_details"`
+		InputTokensDetails *struct {
+			CachedTokens *float64 `json:"cached_tokens"`
+		} `json:"input_tokens_details"`
+	}
+	if json.Unmarshal(raw, &usage) != nil {
+		return 0
+	}
+	var promptCached *float64
+	if usage.PromptTokensDetails != nil {
+		promptCached = usage.PromptTokensDetails.CachedTokens
+	}
+	var inputCached *float64
+	if usage.InputTokensDetails != nil {
+		inputCached = usage.InputTokensDetails.CachedTokens
+	}
+	for _, candidate := range []*float64{
+		usage.CachedTokens,
+		usage.CacheReadInputTokens,
+		promptCached,
+		inputCached,
+		usage.PromptEvalCachedCount,
+	} {
+		if candidate != nil && *candidate >= 0 {
+			return int(*candidate)
+		}
+	}
+	return 0
+}
+
+// NormalizeClaudeUsage converts a fresh Claude usage record to the canonical
+// OpenAI shape. The source marker makes repeated calls safe.
+func NormalizeClaudeUsage(usage *OpenAIUsage) *OpenAIUsage {
+	if usage == nil || usage.PromptCacheIncluded {
+		return usage
+	}
+	usage.PromptTokens += usage.GetCachedTokens() + usage.CacheCreationInputTokens
+	usage.PromptCacheIncluded = true
+	return usage
+}
+
 // ParseClaudeUsage extracts usage from a Claude-format response body. Maps
 // Claude's input_tokens/output_tokens/cache_read_input_tokens to OpenAIUsage.
 // Returns nil when the body has no Claude usage (e.g. OpenAI format or error),
@@ -38,9 +92,6 @@ func ParseClaudeUsage(body []byte) *OpenAIUsage {
 	if json.Unmarshal(body, &raw) != nil || len(raw.Usage) == 0 || string(raw.Usage) == "null" {
 		return nil
 	}
-	// Only treat it as Claude usage when the defining Claude key is present.
-	// An OpenAI-format body (prompt_tokens/completion_tokens) must yield nil,
-	// not an all-zero usage.
 	var keys map[string]json.RawMessage
 	if json.Unmarshal(raw.Usage, &keys) != nil {
 		return nil
@@ -49,20 +100,66 @@ func ParseClaudeUsage(body []byte) *OpenAIUsage {
 		return nil
 	}
 	var u struct {
-		InputTokens              int `json:"input_tokens"`
-		OutputTokens             int `json:"output_tokens"`
-		CacheReadInputTokens     int `json:"cache_read_input_tokens"`
-		CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
+		InputTokens              int                  `json:"input_tokens"`
+		OutputTokens             int                  `json:"output_tokens"`
+		CacheCreationInputTokens int                  `json:"cache_creation_input_tokens"`
+		CacheCreation            *claudeCacheCreation `json:"cache_creation"`
 	}
 	if err := json.Unmarshal(raw.Usage, &u); err != nil {
 		return nil
 	}
-	return &OpenAIUsage{
+	usage := &OpenAIUsage{
 		PromptTokens:             u.InputTokens,
 		CompletionTokens:         u.OutputTokens,
-		CachedTokens:             u.CacheReadInputTokens,
+		CachedTokens:             CachedTokensFromJSON(raw.Usage),
 		CacheCreationInputTokens: u.CacheCreationInputTokens,
 	}
+	u.CacheCreation.apply(usage)
+	return usage
+}
+
+// AccumulateClaudeStreamUsage parses usage from Claude SSE chunks (message_start, message_delta).
+func AccumulateClaudeStreamUsage(curr *OpenAIUsage, chunk []byte) *OpenAIUsage {
+	var raw struct {
+		Type    string `json:"type"`
+		Message *struct {
+			Usage *struct {
+				InputTokens              int                  `json:"input_tokens"`
+				CacheCreationInputTokens int                  `json:"cache_creation_input_tokens"`
+				CacheReadInputTokens     int                  `json:"cache_read_input_tokens"`
+				CacheCreation            *claudeCacheCreation `json:"cache_creation"`
+			} `json:"usage"`
+		} `json:"message"`
+		Usage *struct {
+			OutputTokens int `json:"output_tokens"`
+		} `json:"usage"`
+	}
+	if json.Unmarshal(chunk, &raw) != nil {
+		return curr
+	}
+	if raw.Type != "message_start" && raw.Type != "message_delta" {
+		return curr
+	}
+	next := OpenAIUsage{PromptCacheIncluded: true}
+	if curr != nil {
+		next = *curr
+		next.PromptCacheIncluded = true
+	}
+	switch raw.Type {
+	case "message_start":
+		if raw.Message != nil && raw.Message.Usage != nil {
+			u := raw.Message.Usage
+			next.CachedTokens = u.CacheReadInputTokens
+			next.CacheCreationInputTokens = u.CacheCreationInputTokens
+			next.PromptTokens = u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens
+			u.CacheCreation.apply(&next)
+		}
+	case "message_delta":
+		if raw.Usage != nil {
+			next.CompletionTokens = raw.Usage.OutputTokens
+		}
+	}
+	return &next
 }
 
 // ParseResponseUsage extracts usage from a response body in either OpenAI or

@@ -62,5 +62,6 @@ const (
 
 // Buffer Sizes
 const (
-	StreamReadBuffer = 4096 // 4 KB read buffer for streaming
+	StreamReadBuffer     = 4096 // 4 KB read buffer for streaming
+	MaxUpstreamBodyBytes = 10 << 20 // 10MB cap for upstream response reads
 )

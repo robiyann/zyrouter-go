@@ -36,8 +36,26 @@ type OpenAIUsage struct {
 	CompletionTokens         int                      `json:"completion_tokens"`
 	CachedTokens             int                      `json:"cached_tokens"`
 	CacheCreationInputTokens int                      `json:"cache_creation_input_tokens"`
+	CacheCreation5mInputTokens int                    `json:"cache_creation_5m_input_tokens,omitempty"`
+	CacheCreation1hInputTokens int                    `json:"cache_creation_1h_input_tokens,omitempty"`
 	PromptTokensDetails      *PromptTokensDetails     `json:"prompt_tokens_details,omitempty"`
 	CompletionTokensDetails  *CompletionTokensDetails `json:"completion_tokens_details,omitempty"`
+	PromptCacheIncluded        bool                   `json:"-"`
+}
+
+// claudeCacheCreation is Anthropic's per-window split of a cache write.
+type claudeCacheCreation struct {
+	Ephemeral5m int `json:"ephemeral_5m_input_tokens"`
+	Ephemeral1h int `json:"ephemeral_1h_input_tokens"`
+}
+
+// apply copies the split onto u. It is safe on a nil receiver so a caller can chain it.
+func (cc *claudeCacheCreation) apply(u *OpenAIUsage) {
+	if cc == nil || u == nil {
+		return
+	}
+	u.CacheCreation5mInputTokens = cc.Ephemeral5m
+	u.CacheCreation1hInputTokens = cc.Ephemeral1h
 }
 
 type PromptTokensDetails struct {
