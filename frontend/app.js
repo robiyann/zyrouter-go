@@ -4194,15 +4194,50 @@ async function openProviderModal(provId = 'antigravity') {
       btnStartZcode.disabled = true;
       btnStartZcode.textContent = 'Meminta flow ZCode...';
       detailEl.classList.remove('hidden');
+      statusEl.style.color = 'var(--lime)';
+      statusEl.textContent = 'Menghubungkan ke server Z.ai...';
+
+      // Pre-open tab synchronously on user click so browser popup blocker does not block it
+      let popup = null;
+      try {
+        popup = window.open('', '_blank');
+        if (popup && popup.document) {
+          popup.document.write('<!DOCTYPE html><html><head><title>Otorisasi ZCode...</title><style>body{background:#0a0e17;color:#e2e8f0;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;}p{font-size:15px;}</style></head><body><p>⏳ Menghubungkan ke Z.ai, mohon tunggu...</p></body></html>');
+        }
+      } catch {}
+
       try {
         const startResponse = await fetch(`${apiBase}/api/oauth/zcode/device-code`, { headers });
         const device = await startResponse.json();
-        if (!startResponse.ok || !device.device_code) throw new Error(device.error || 'Flow ZCode gagal dibuat');
+        if (!startResponse.ok || !device.device_code) {
+          if (popup && !popup.closed) popup.close();
+          throw new Error(device.error || 'Flow ZCode gagal dibuat (pastikan backend VPS sudah di-rebuild)');
+        }
         verificationUrl = device.verification_uri_complete || device.verification_uri || '';
-        statusEl.textContent = verificationUrl ? 'Silakan setujui login Z.ai di halaman verifikasi.' : 'Menunggu otorisasi...';
-        if (verificationUrl) window.open(verificationUrl, '_blank', 'noopener,noreferrer');
+        
+        if (popup && !popup.closed && verificationUrl) {
+          popup.location.href = verificationUrl;
+        } else if (verificationUrl) {
+          try { window.open(verificationUrl, '_blank', 'noopener,noreferrer'); } catch {}
+        }
+
+        statusEl.style.color = '#a9bfd3';
+        statusEl.innerHTML = `
+          <div style="margin-bottom: 8px;">
+            <span style="color: var(--lime); font-weight: 600;">✓ Flow Device Berhasil Dibuat</span>
+            <p style="margin: 4px 0 0; font-size: 11px; color: #9bb0c1;">Jika tab verifikasi tidak terbuka otomatis (karena popup blocker browser), klik tombol di bawah:</p>
+          </div>
+          <div style="margin: 10px 0;">
+            <a href="${verificationUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-flex; align-items:center; gap:6px; background:#6366f1; color:#fff; text-decoration:none; padding:8px 16px; border-radius:6px; font-weight:600; font-size:12px;">
+              🌐 Buka Halaman Verifikasi Z.ai &rarr;
+            </a>
+          </div>
+          <div id="zcode-poll-live-indicator" style="font-size: 11px; color: #818cf8; margin-top: 6px;">
+            ⏳ Menunggu persetujuan di browser Z.ai...
+          </div>
+        `;
         if (openBtn) {
-          openBtn.classList.toggle('hidden', !verificationUrl);
+          openBtn.classList.remove('hidden');
           openBtn.onclick = () => window.open(verificationUrl, '_blank', 'noopener,noreferrer');
         }
 
@@ -4219,19 +4254,29 @@ async function openProviderModal(provId = 'antigravity') {
             })
           });
           const result = await pollResponse.json();
+          const pollIndicator = form.querySelector('#zcode-poll-live-indicator');
           if (result.success) {
-            statusEl.textContent = `Berhasil terhubung${result.email ? ` sebagai ${result.email}` : ''}!`;
+            if (pollIndicator) {
+              pollIndicator.style.color = 'var(--lime)';
+              pollIndicator.textContent = `✓ Berhasil terhubung${result.email ? ` sebagai ${result.email}` : ''}!`;
+            }
+            showToast('ZCode berhasil terhubung!', 'success');
             setTimeout(async () => {
               form.remove();
-              await renderProviderDetail('zcode');
+              if (window.location.hash.startsWith('#provider/')) {
+                await renderProviderDetail('zcode');
+              } else {
+                await renderView('providers');
+              }
             }, 800);
             return;
           }
           if (!result.pending) throw new Error(result.error || 'Device login ZCode gagal');
-          statusEl.textContent = 'Menunggu persetujuan di browser Z.ai...';
+          if (pollIndicator) pollIndicator.textContent = 'Menunggu persetujuan di browser Z.ai...';
         }
         throw new Error('Device login timeout');
       } catch (err) {
+        if (popup && !popup.closed) popup.close();
         statusEl.style.color = '#ff8787';
         statusEl.textContent = `Gagal: ${err.message}`;
       } finally {
