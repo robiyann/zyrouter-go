@@ -500,6 +500,15 @@ func (h *OAuthHandler) HandleOAuthExchange(w http.ResponseWriter, r *http.Reques
 // GET /api/oauth/{provider}/device-code
 func (h *OAuthHandler) HandleOAuthDeviceCode(w http.ResponseWriter, r *http.Request) {
 	provider := r.PathValue("provider")
+	if provider == "zcode" {
+		data, err := zcodeStartContext(r.Context(), provider)
+		if err != nil {
+			handlerutil.WriteJSONError(w, http.StatusBadGateway, fmt.Sprintf("ZCode device authorization failed: %v", err))
+			return
+		}
+		handlerutil.WriteJSON(w, http.StatusOK, data)
+		return
+	}
 	if provider != "grok-cli" {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, fmt.Sprintf("device-code OAuth not configured for %s", provider))
 		return
@@ -551,6 +560,73 @@ func (h *OAuthHandler) HandleOAuthDeviceCode(w http.ResponseWriter, r *http.Requ
 // POST /api/oauth/{provider}/poll
 func (h *OAuthHandler) HandleOAuthDevicePoll(w http.ResponseWriter, r *http.Request) {
 	provider := r.PathValue("provider")
+	if provider == "zcode" {
+		var body struct {
+			DeviceCode string         `json:"deviceCode"`
+			Devicecode string         `json:"device_code"`
+			Session    map[string]any `json:"session"`
+			Name       string         `json:"name,omitempty"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid request body")
+			return
+		}
+		code := body.DeviceCode
+		if code == "" {
+			code = body.Devicecode
+		}
+		if code == "" {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing deviceCode")
+			return
+		}
+		if body.Session == nil {
+			body.Session = map[string]any{}
+		}
+		tokens, err := zcodePollContext(r.Context(), provider, code, body.Session)
+		if err != nil {
+			msg := err.Error()
+			if strings.Contains(msg, "authorization_pending") || strings.Contains(msg, "slow_down") || strings.Contains(msg, "pending") {
+				handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+					"success": false,
+					"pending": true,
+					"status":  "pending",
+				})
+				return
+			}
+			handlerutil.WriteJSONError(w, http.StatusBadGateway, msg)
+			return
+		}
+		if tokens.access == "" {
+			handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+				"success": false,
+				"pending": true,
+				"status":  "pending",
+			})
+			return
+		}
+
+		tokenData := map[string]any{
+			"access_token":  tokens.access,
+			"refresh_token": tokens.refresh,
+			"email":         tokens.email,
+		}
+		for k, v := range tokens.extra {
+			tokenData[k] = v
+		}
+		if err := h.saveZcodeConnection(tokens.email, body.Name, tokenData); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+			"success":    true,
+			"status":     "authorized",
+			"provider":   provider,
+			"email":      tokens.email,
+			"name":       stringValue(tokenData, "name"),
+			"connection": stringValue(tokenData, "connection"),
+		})
+		return
+	}
 	if provider != "grok-cli" {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, fmt.Sprintf("device-code OAuth not configured for %s", provider))
 		return
@@ -825,6 +901,85 @@ func (h *OAuthHandler) saveOAuthConnection(provider, requestedName string, token
 	}
 	// Older test fixtures and installations may not expose an email column;
 	// keep the credential JSON authoritative and update the column best-effort.
+	if email != "" {
+		_, _ = h.Repo.RawDB().Exec(`UPDATE providerConnections SET email = ? WHERE id = ?`, email, connID)
+	}
+	tokenData["name"] = name
+	tokenData["email"] = email
+	tokenData["connection"] = connID
+	return nil
+}
+
+func (h *OAuthHandler) saveZcodeConnection(email, requestedName string, tokenData map[string]any) error {
+	if h == nil || h.Repo == nil {
+		return fmt.Errorf("OAuth repository is not initialized")
+	}
+	accessToken := stringValue(tokenData, "access_token")
+	if accessToken == "" {
+		return fmt.Errorf("OAuth response has no access token")
+	}
+	name := strings.TrimSpace(requestedName)
+	if name == "" && email != "" {
+		name = fmt.Sprintf("ZCode (%s)", email)
+	}
+	if name == "" {
+		name = "ZCode Account"
+	}
+
+	dataMap := map[string]any{
+		"apiKey":      accessToken,
+		"accessToken": accessToken,
+	}
+	if email != "" {
+		dataMap["email"] = email
+	}
+	if refreshToken := stringValue(tokenData, "refresh_token"); refreshToken != "" {
+		dataMap["refreshToken"] = refreshToken
+	}
+	dataMap["expiresAt"] = nil
+
+	psd := map[string]any{"authMethod": "device"}
+	for _, key := range []string{"deviceId", "sessionSeed", "accountUUID"} {
+		if val, ok := tokenData[key]; ok {
+			psd[key] = val
+		}
+	}
+
+	connID := "zcode-oauth-" + randomString(12)
+	if h.Repo.RawDB() != nil && email != "" {
+		if prevID, prevPSD := zcodeExistingIdentity(context.Background(), h.Repo.RawDB(), email); prevID != "" {
+			connID = prevID
+			for _, key := range []string{"deviceId", "sessionSeed", "accountUUID"} {
+				if v, ok := prevPSD[key].(string); ok && v != "" {
+					psd[key] = v
+				}
+			}
+		}
+	}
+	dataMap["providerSpecificData"] = psd
+
+	encoded, err := json.Marshal(dataMap)
+	if err != nil {
+		return fmt.Errorf("marshal OAuth connection: %w", err)
+	}
+	now := currentTimestamp()
+
+	var existing string
+	err = h.Repo.RawDB().QueryRow("SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&existing)
+	if err == nil && existing != "" {
+		_, err = h.Repo.RawDB().Exec(
+			"UPDATE providerConnections SET name = ?, data = ?, updatedAt = ? WHERE id = ?",
+			name, string(encoded), now, connID,
+		)
+	} else {
+		_, err = h.Repo.RawDB().Exec(
+			"INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, 'zcode', 'oauth', ?, 1, ?, ?, ?)",
+			connID, name, string(encoded), now, now,
+		)
+	}
+	if err != nil {
+		return fmt.Errorf("save ZCode OAuth connection: %w", err)
+	}
 	if email != "" {
 		_, _ = h.Repo.RawDB().Exec(`UPDATE providerConnections SET email = ? WHERE id = ?`, email, connID)
 	}
@@ -1261,6 +1416,8 @@ func titleProvider(p string) string {
 		return "Cursor"
 	case "kiro":
 		return "Kiro"
+	case "zcode":
+		return "ZCode"
 	default:
 		if len(p) > 0 {
 			return strings.ToUpper(p[:1]) + p[1:]

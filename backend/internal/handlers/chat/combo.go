@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"zyrouter/backend/internal/db"
 	"zyrouter/backend/internal/handlerutil"
 	"zyrouter/backend/internal/log"
 	"zyrouter/backend/internal/providers"
@@ -394,11 +395,13 @@ func (h *ChatHandler) handleComboFallback(ctx context.Context, w http.ResponseWr
 				var connID string
 				var connData *ConnectionData
 				var isKnownNoAuth bool
+				var pickedData string
 				if cfg, ok := providers.KnownProviders[modelInfo.Provider]; ok && (cfg.NoAuth || cfg.DefaultAPIKey != "") {
 					isKnownNoAuth = true
 					if connObj, cData, gErr := h.getBestConnection(modelInfo.Provider, "", nil, modelInfo.Model); gErr == nil && connObj != nil && cData != nil {
 						connID = connObj.ID
 						connData = cData
+						pickedData = connObj.Data
 					} else {
 						connData = &ConnectionData{
 							APIKey: cfg.DefaultAPIKey,
@@ -411,10 +414,11 @@ func (h *ChatHandler) handleComboFallback(ctx context.Context, w http.ResponseWr
 					}
 					connID = conn.ID
 					connData = cData
+					pickedData = conn.Data
 				}
-				// Skip a connection that is already locked for this model
-				if connID != "" {
-					if locked, _ := h.Repo.IsConnectionModelLocked(connID, modelInfo.Model); locked {
+				// Skip a connection that is already locked for this model (using in-memory data)
+				if pickedData != "" {
+					if db.ConnectionModelLockedData(pickedData, modelInfo.Model) {
 						log.Warn("combo", "skip locked connection", "provider", modelInfo.Provider, "model", modelInfo.Model, "conn", connID)
 						excludeIDs = append(excludeIDs, connID)
 						continue

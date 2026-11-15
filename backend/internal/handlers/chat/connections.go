@@ -105,7 +105,7 @@ func (h *ChatHandler) getBestConnection(provider string, connectionID string, ex
 			}
 			// Skip connections that have an active per-connection model lock
 			if model != "" {
-				if locked, _ := h.Repo.IsConnectionModelLocked(c.ID, model); locked {
+				if db.ConnectionModelLockedData(c.Data, model) {
 					continue
 				}
 			}

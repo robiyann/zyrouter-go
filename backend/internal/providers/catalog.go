@@ -338,6 +338,20 @@ var OfficialProviderModels = map[string][]string{
 		"deepseek-chat",
 		"deepseek-reasoner",
 	},
+	"deepseek-web": {
+		"deepseek-chat",
+		"deepseek-reasoner",
+		"DeepSeek-R1",
+		"DeepSeek-R1-Search",
+		"DeepSeek-V3.2",
+		"DeepSeek-Search",
+		"deepseek-v4-pro",
+		"deepseek-v4-pro-think",
+		"deepseek-v4-pro-search",
+		"deepseek-v4-flash",
+		"deepseek-v4-flash-think",
+		"deepseek-v4-flash-search",
+	},
 	"devin-cli": {
 		"swe-1.6-fast",
 		"swe-1.6",
@@ -991,6 +1005,10 @@ var OfficialProviderModels = map[string][]string{
 		"mimo-v2.5-tts",
 		"mimo-v2.5-tts-voiceclone",
 		"mimo-v2.5-tts-voicedesign",
+	},
+	"zcode": {
+		"glm-5.3",
+		"glm-5.3-flash",
 	},
 }
 

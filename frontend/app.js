@@ -776,6 +776,34 @@ const BUILTIN_PROVIDER_CATALOG = [
     "alias": "qd"
   },
   {
+    "id": "zcode",
+    "name": "ZCode (Z.ai)",
+    "desc": "Z.ai Start Plan / Weekend Build via OAuth device flow",
+    "icon": "⚡",
+    "category": "oauth",
+    "authType": "oauth",
+    "defaultModels": [
+      "glm-5.3",
+      "glm-5.3-flash"
+    ],
+    "alias": "zc"
+  },
+  {
+    "id": "deepseek-web",
+    "name": "DeepSeek Web",
+    "desc": "DeepSeek Web Session via token/cookie with built-in PoW",
+    "icon": "🐳",
+    "category": "oauth",
+    "authType": "deepseek-web",
+    "defaultModels": [
+      "deepseek-chat",
+      "deepseek-reasoner",
+      "DeepSeek-R1",
+      "DeepSeek-V3.2"
+    ],
+    "alias": "ds-web"
+  },
+  {
     "id": "cursor",
     "name": "Cursor IDE",
     "desc": "Cursor Workos token & local state.vscdb session import",
@@ -1845,7 +1873,27 @@ const ENABLED_PROVIDER_IDS = new Set([
   'custom-embedding',
   'antigravity',
   'codex',
-  'opencode'
+  'opencode',
+  'zcode',
+  'deepseek-web',
+  'github',
+  'claude',
+  'grok-cli',
+  'grok-web',
+  'cursor',
+  'windsurf',
+  'kiro',
+  'qoder',
+  'iflow',
+  'openai',
+  'anthropic',
+  'deepseek',
+  'gemini',
+  'groq',
+  'openrouter',
+  'mistral',
+  'xai',
+  'ollama-local'
 ]);
 const KNOWN_PROVIDER_CATALOG = BUILTIN_PROVIDER_CATALOG.filter((provider) => ENABLED_PROVIDER_IDS.has(provider.id));
 
@@ -3047,12 +3095,12 @@ function providerConnectionModal(presetProviderId = 'antigravity', customNodeMet
             <h2>${isCustomNode ? `Add API Key for ${escapeHtml(meta.name)}` : `Connect ${escapeHtml(meta.name)}`}</h2>
           </div>
         </div>
-        ${authType === 'apikey' ? `
+        ${(authType === 'apikey' && meta.id !== 'deepseek-web') ? `
           <div class="mode-tabs">
             <button type="button" class="mode-tab active" data-tab="single">Single Key</button>
             <button type="button" class="mode-tab" data-tab="bulk">Bulk Import</button>
           </div>
-        ` : authType === 'oauth' ? `
+        ` : (authType === 'oauth' && meta.id !== 'grok-cli' && meta.id !== 'zcode' && meta.id !== 'cursor' && meta.id !== 'cline' && meta.id !== 'clinepass') ? `
           <div class="mode-tabs">
             <button type="button" class="mode-tab active" data-tab="import-token">Token / Auth JSON</button>
             <button type="button" class="mode-tab" data-tab="oauth-flow">OAuth Device Flow</button>
@@ -3449,8 +3497,39 @@ function providerConnectionModal(presetProviderId = 'antigravity', customNodeMet
         </div>
       ` : ''}
 
+      <!-- 12.1. ZCODE OAUTH DEVICE FLOW -->
+      ${meta.id === 'zcode' ? `
+        <div class="notice-box" style="border-left: 3px solid #6366f1; background: #0c1020; padding: 14px 16px; border-radius: 6px; margin-bottom: 16px;">
+          <strong style="color: #818cf8; font-size: 13px; display: block; margin-bottom: 6px;">⚡ ZCode (Z.ai) OAuth Device Login</strong>
+          <p style="margin: 0 0 10px; font-size: 11.5px; color: #a9bfd3; line-height: 1.5;">
+            Login akun Z.ai via Device Flow (Start Plan &amp; Weekend Build). Klik tombol <strong>Mulai Device Login</strong> di bawah, lalu buka tautan verifikasi dan setujui di browser Anda. Akun akan tersimpan secara otomatis setelah disetujui.
+          </p>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:12px; margin-bottom:16px;">
+          <button type="button" class="solid-button" id="btn-start-zcode-device" style="padding: 10px 18px; font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 8px;">
+            <span>🚀</span> Mulai Device Login ZCode
+          </button>
+          <div id="zcode-device-details" class="notice-box hidden" style="padding: 14px; background: #0e1526; border: 1px solid #233154; border-radius: 6px;">
+            <p id="zcode-device-status" style="font-size: 12px; margin: 0 0 10px; color: var(--lime); font-weight: 500;">Menunggu inisialisasi...</p>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <button type="button" class="secondary-button" id="btn-open-zcode-device" style="font-size: 12px; padding: 8px 14px;">🌐 Buka Halaman Verifikasi Z.ai</button>
+            </div>
+          </div>
+        </div>
+        <div class="form-grid-2">
+          <label>
+            Account Name (Optional)
+            <input name="name" value="ZCode Account" placeholder="Auto-generated dari Z.ai email" />
+          </label>
+          <label>
+            Priority (1 = Highest)
+            <input type="number" name="priority" value="10" min="1" max="100" />
+          </label>
+        </div>
+      ` : ''}
+
       <!-- 13. OTHER OAUTH PROVIDERS (Kiro, Qoder, GitLab, Windsurf, Trae, Devin, Kimi, Zed) -->
-      ${(authType === 'oauth' && meta.id !== 'antigravity' && meta.id !== 'codex' && meta.id !== 'claude' && meta.id !== 'cursor' && meta.id !== 'cline' && meta.id !== 'clinepass' && meta.id !== 'grok-cli') ? `
+      ${(authType === 'oauth' && meta.id !== 'antigravity' && meta.id !== 'codex' && meta.id !== 'claude' && meta.id !== 'cursor' && meta.id !== 'cline' && meta.id !== 'clinepass' && meta.id !== 'grok-cli' && meta.id !== 'zcode') ? `
         <div class="notice-box" style="border-left: 3px solid var(--lime); background: #0c151c; padding: 12px 14px; border-radius: 6px; margin-bottom: 14px;">
           <strong style="color: var(--lime);">🛡️ ${escapeHtml(meta.name)} Token / Session Import</strong>
           <p style="margin: 4px 0 0; font-size: 11px; color: #9bb0c1;">Paste the OAuth Access Token, Session Key, or JSON configuration.</p>
@@ -3473,8 +3552,47 @@ function providerConnectionModal(presetProviderId = 'antigravity', customNodeMet
         </div>
       ` : ''}
 
+      <!-- 13.5. DEEPSEEK WEB (BROWSER SESSION TOKEN & COOKIE) MODAL -->
+      ${meta.id === 'deepseek-web' ? `
+        <div class="notice-box" style="border-left: 3px solid #0066ff; background: #07111e; padding: 14px 16px; border-radius: 6px; margin-bottom: 16px;">
+          <strong style="color: #4da3ff; font-size: 13px; display: block; margin-bottom: 6px;">🐳 DeepSeek Web Browser Session (Tanpa API Key)</strong>
+          <p style="margin: 0 0 10px; font-size: 11.5px; color: #a9bfd3; line-height: 1.5;">
+            DeepSeek Web menggunakan <strong>userToken</strong> dari sesi web <a href="https://chat.deepseek.com" target="_blank" style="color: #66b3ff; text-decoration: underline;">chat.deepseek.com</a> Anda, <em>bukan API Key berbayar (sk-...)</em>. Routing gratis dengan PoW bawaan.
+          </p>
+          <div style="background: #040910; border: 1px solid #17263c; border-radius: 5px; padding: 10px 12px; font-size: 11px; color: #9bb0c1; line-height: 1.6;">
+            <strong style="color: #cbd5e1;">📋 Cara mengambil userToken:</strong><br />
+            1. Buka dan login ke <a href="https://chat.deepseek.com" target="_blank" style="color: #66b3ff;">https://chat.deepseek.com</a> di browser Anda.<br />
+            2. Tekan <code>F12</code> untuk membuka Developer Tools &rarr; pilih tab <strong>Application</strong> (atau <strong>Storage</strong>).<br />
+            3. Di panel sebelah kiri: <strong>Local Storage</strong> &rarr; klik <code>https://chat.deepseek.com</code>.<br />
+            4. Cari item key bernama <code>userToken</code>, klik dua kali nilainya lalu salin (bisa berupa teks panjang atau format JSON <code>{"value":"..."}</code>).
+          </div>
+        </div>
+
+        <label style="display: block; margin-bottom: 12px;">
+          <span style="font-weight: 600; color: var(--text);">DeepSeek userToken <span style="color: #ff6b6b;">*</span></span>
+          <textarea name="deepseekUserToken" id="deepseek-usertoken-input" rows="3" placeholder='Tempel userToken di sini (contoh: {"value":"eyJhbGciOi..."} atau eyJhbGciOi...)' required style="font-family: var(--mono); font-size: 11px; margin-top: 4px;"></textarea>
+        </label>
+
+        <label style="display: block; margin-bottom: 14px;">
+          <span style="font-weight: 600; color: var(--text);">Browser Cookie <span style="font-size: 11px; color: var(--muted); font-weight: normal;">(Opsional - Sangat Disarankan untuk Stealth WAF)</span></span>
+          <textarea name="deepseekCookie" id="deepseek-cookie-input" rows="2" placeholder='Opsional: Tempel cookie lengkap dari chat.deepseek.com (contoh: ds_session_id=...; aws-waf-token=...)' style="font-family: var(--mono); font-size: 11px; margin-top: 4px;"></textarea>
+          <span style="font-size: 10.5px; color: var(--muted); display: block; margin-top: 3px;">Cookie WAF diperlukan jika chat.deepseek.com memicu challenge bot / Cloudflare protection.</span>
+        </label>
+
+        <div class="form-grid-2">
+          <label>
+            Connection Name
+            <input name="name" id="deepseek-name-input" value="DeepSeek Web Account" required />
+          </label>
+          <label>
+            Priority (1 = Highest)
+            <input type="number" name="priority" value="10" min="1" max="100" required />
+          </label>
+        </div>
+      ` : ''}
+
       <!-- 14. STANDARD & CUSTOM COMPATIBLE API KEY FORM (Single & Bulk Tabs) -->
-      ${(authType === 'apikey' && meta.id !== 'azure' && meta.id !== 'cloudflare-ai' && meta.id !== 'iflow' && meta.id !== 'grok-web' && meta.id !== 'custom-embedding') ? `
+      ${(authType === 'apikey' && meta.id !== 'azure' && meta.id !== 'cloudflare-ai' && meta.id !== 'iflow' && meta.id !== 'grok-web' && meta.id !== 'custom-embedding' && meta.id !== 'deepseek-web') ? `
         <div id="tab-single-key-content" class="tab-pane active">
           <div class="form-grid-2">
             <label>
@@ -4062,15 +4180,79 @@ async function openProviderModal(provId = 'antigravity') {
     };
   }
 
+  // ZCode OAuth device-code flow.
+  const btnStartZcode = form.querySelector('#btn-start-zcode-device');
+  if (btnStartZcode) {
+    const detailEl = form.querySelector('#zcode-device-details');
+    const statusEl = form.querySelector('#zcode-device-status');
+    const openBtn = form.querySelector('#btn-open-zcode-device');
+    let verificationUrl = '';
+    let polling = false;
+    btnStartZcode.onclick = async () => {
+      if (polling) return;
+      polling = true;
+      btnStartZcode.disabled = true;
+      btnStartZcode.textContent = 'Meminta flow ZCode...';
+      detailEl.classList.remove('hidden');
+      try {
+        const startResponse = await fetch(`${apiBase}/api/oauth/zcode/device-code`, { headers });
+        const device = await startResponse.json();
+        if (!startResponse.ok || !device.device_code) throw new Error(device.error || 'Flow ZCode gagal dibuat');
+        verificationUrl = device.verification_uri_complete || device.verification_uri || '';
+        statusEl.textContent = verificationUrl ? 'Silakan setujui login Z.ai di halaman verifikasi.' : 'Menunggu otorisasi...';
+        if (verificationUrl) window.open(verificationUrl, '_blank', 'noopener,noreferrer');
+        if (openBtn) {
+          openBtn.classList.toggle('hidden', !verificationUrl);
+          openBtn.onclick = () => window.open(verificationUrl, '_blank', 'noopener,noreferrer');
+        }
+
+        const deadline = Date.now() + ((Number(device.expires_in) > 0 ? Number(device.expires_in) : 300) * 1000);
+        while (Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, Math.max(2000, (Number(device.interval) || 2) * 1000)));
+          const pollResponse = await fetch(`${apiBase}/api/oauth/zcode/poll`, {
+            method: 'POST',
+            headers: { ...headers, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              deviceCode: device.device_code,
+              session: device.session || {},
+              name: form.querySelector('input[name="name"]')?.value || ''
+            })
+          });
+          const result = await pollResponse.json();
+          if (result.success) {
+            statusEl.textContent = `Berhasil terhubung${result.email ? ` sebagai ${result.email}` : ''}!`;
+            setTimeout(async () => {
+              form.remove();
+              await renderProviderDetail('zcode');
+            }, 800);
+            return;
+          }
+          if (!result.pending) throw new Error(result.error || 'Device login ZCode gagal');
+          statusEl.textContent = 'Menunggu persetujuan di browser Z.ai...';
+        }
+        throw new Error('Device login timeout');
+      } catch (err) {
+        statusEl.style.color = '#ff8787';
+        statusEl.textContent = `Gagal: ${err.message}`;
+      } finally {
+        polling = false;
+        btnStartZcode.disabled = false;
+        btnStartZcode.textContent = '🚀 Coba Device Login ZCode Lagi';
+      }
+    };
+  }
+
   const cancelBtn = form.querySelector('#btn-cancel-provider-modal');
   const submitBtn = form.querySelector('button[type="submit"]');
   let isSavingProvider = false;
 
   // Dedicated OAuth flows persist through their exchange/device actions.
-  // Disable the generic form submit so Enter or the bottom button cannot
-  // create an empty OAuth connection before the token exchange completes.
-  const dedicatedOAuthProvider = provId === 'cline' || provId === 'clinepass' || provId === 'grok-cli';
-  if (dedicatedOAuthProvider && submitBtn) {
+  const dedicatedOAuthProvider = provId === 'cline' || provId === 'clinepass' || provId === 'grok-cli' || provId === 'zcode';
+  if (provId === 'zcode' && submitBtn) {
+    submitBtn.style.display = 'none'; // Dedicated action handled by #btn-start-zcode-device
+  } else if (provId === 'deepseek-web' && submitBtn) {
+    submitBtn.textContent = '💾 Hubungkan DeepSeek Web';
+  } else if (dedicatedOAuthProvider && submitBtn) {
     submitBtn.type = 'button';
     submitBtn.disabled = true;
     submitBtn.textContent = 'Complete OAuth Above';
@@ -4084,8 +4266,11 @@ async function openProviderModal(provId = 'antigravity') {
   form.onsubmit = async (event) => {
     event.preventDefault();
     if (dedicatedOAuthProvider) {
-      const flowButton = form.querySelector(provId === 'grok-cli' ? '#btn-start-grok-device' : '#btn-exchange-cline-code');
-      if (flowButton && !flowButton.disabled) flowButton.click();
+      let flowBtn = null;
+      if (provId === 'grok-cli') flowBtn = form.querySelector('#btn-start-grok-device');
+      else if (provId === 'zcode') flowBtn = form.querySelector('#btn-start-zcode-device');
+      else flowBtn = form.querySelector('#btn-exchange-cline-code');
+      if (flowBtn && !flowBtn.disabled) flowBtn.click();
       return;
     }
     if (isSavingProvider) return; // Anti-spam lock
@@ -4206,6 +4391,32 @@ async function openProviderModal(provId = 'antigravity') {
         dataObj.accessToken = rawToken;
       }
       if (values.machineId) dataObj.machineId = values.machineId;
+    } else if (selectedProv === 'deepseek-web' || authType === 'deepseek-web') {
+      authTypeToSave = 'cookie';
+      let rawUserToken = (values.deepseekUserToken || values.apiKey || '').trim();
+      if (!rawUserToken) {
+        form.querySelector('.form-error').textContent = 'Harap masukkan userToken dari chat.deepseek.com';
+        isSavingProvider = false;
+        submitBtn.disabled = false;
+        submitBtn.innerHTML = originalBtnHtml;
+        cancelBtn.disabled = false;
+        return;
+      }
+      let userToken = rawUserToken;
+      if (rawUserToken.startsWith('{') && rawUserToken.includes('"value"')) {
+        try {
+          const parsed = JSON.parse(rawUserToken);
+          if (parsed && parsed.value) userToken = parsed.value.trim();
+        } catch {}
+      }
+      dataObj.apiKey = userToken;
+      dataObj.userToken = userToken;
+      const cookie = (values.deepseekCookie || '').trim();
+      if (cookie) {
+        dataObj.deepSeekCookie = cookie;
+        dataObj.cookie = cookie;
+        dataObj.sessionCookie = cookie;
+      }
     } else if (authType === 'cookie') {
       authTypeToSave = 'cookie';
       dataObj.sessionCookie = values.sessionCookie;

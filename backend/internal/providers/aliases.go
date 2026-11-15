@@ -30,6 +30,8 @@ var ProviderAliasMap = map[string]string{
 	"cx":             "codex",
 	"dg":             "deepgram",
 	"ds":             "deepseek",
+	"ds-web":         "deepseek-web",
+	"zc":             "zcode",
 	"el":             "elevenlabs",
 	"fal":            "fal-ai",
 	"fish":           "fish-audio",

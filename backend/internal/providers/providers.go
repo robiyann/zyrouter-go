@@ -51,6 +51,16 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 	},
+	"deepseek-web": {
+		BaseURL:    "https://chat.deepseek.com/api/v0/chat/completion",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+	},
+	"zcode": {
+		BaseURL:    "https://zcode.z.ai/api/v1/zcode-plan/anthropic/v1/messages",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+	},
 	"groq": {
 		BaseURL:    "https://api.groq.com/openai/v1/chat/completions",
 		AuthHeader: "Authorization",
