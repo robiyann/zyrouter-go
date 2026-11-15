@@ -4225,20 +4225,47 @@ async function openProviderModal(provId = 'antigravity') {
         statusEl.innerHTML = `
           <div style="margin-bottom: 8px;">
             <span style="color: var(--lime); font-weight: 600;">✓ Flow Device Berhasil Dibuat</span>
-            <p style="margin: 4px 0 0; font-size: 11px; color: #9bb0c1;">Jika tab verifikasi tidak terbuka otomatis (karena popup blocker browser), klik tombol di bawah:</p>
+            <p style="margin: 4px 0 0; font-size: 11px; color: #9bb0c1;">Buka langsung di tab baru atau salin link untuk dibuka di browser lain:</p>
           </div>
-          <div style="margin: 10px 0;">
-            <a href="${verificationUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-flex; align-items:center; gap:6px; background:#6366f1; color:#fff; text-decoration:none; padding:8px 16px; border-radius:6px; font-weight:600; font-size:12px;">
-              🌐 Buka Halaman Verifikasi Z.ai &rarr;
+          <div style="display:flex; gap:8px; flex-wrap:wrap; margin: 10px 0;">
+            <a href="${escapeHtml(verificationUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-flex; align-items:center; gap:6px; background:#6366f1; color:#fff; text-decoration:none; padding:8px 16px; border-radius:6px; font-weight:600; font-size:12px;">
+              🌐 Buka di Tab Baru &rarr;
             </a>
+            <button type="button" class="secondary-button" id="btn-copy-zcode-url" style="font-size:12px; padding:8px 14px;">
+              📋 Salin Link Verifikasi
+            </button>
+          </div>
+          <div style="margin: 8px 0;">
+            <input type="text" readonly value="${escapeHtml(verificationUrl)}" id="zcode-verification-url-input" style="width:100%; font-family:var(--mono); font-size:11px; padding:6px 10px; background:#080d14; border:1px solid #1f2d3d; border-radius:5px; color:#818cf8;" onclick="this.select()" title="Klik untuk seleksi semua" />
           </div>
           <div id="zcode-poll-live-indicator" style="font-size: 11px; color: #818cf8; margin-top: 6px;">
             ⏳ Menunggu persetujuan di browser Z.ai...
           </div>
         `;
+
+        const copyBtn = form.querySelector('#btn-copy-zcode-url');
+        if (copyBtn) {
+          copyBtn.onclick = async () => {
+            try {
+              await copyText(verificationUrl);
+              copyBtn.textContent = '✓ Link Tersalin!';
+              setTimeout(() => { copyBtn.textContent = '📋 Salin Link Verifikasi'; }, 2000);
+              showToast('Link verifikasi ZCode berhasil disalin!', 'success');
+            } catch {
+              const urlInput = form.querySelector('#zcode-verification-url-input');
+              if (urlInput) {
+                urlInput.select();
+                document.execCommand('copy');
+                copyBtn.textContent = '✓ Link Tersalin!';
+                setTimeout(() => { copyBtn.textContent = '📋 Salin Link Verifikasi'; }, 2000);
+                showToast('Link verifikasi ZCode berhasil disalin!', 'success');
+              }
+            }
+          };
+        }
+
         if (openBtn) {
-          openBtn.classList.remove('hidden');
-          openBtn.onclick = () => window.open(verificationUrl, '_blank', 'noopener,noreferrer');
+          openBtn.classList.add('hidden');
         }
 
         const deadline = Date.now() + ((Number(device.expires_in) > 0 ? Number(device.expires_in) : 300) * 1000);
