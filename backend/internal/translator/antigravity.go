@@ -207,6 +207,44 @@ var competitivePromptBlacklist = []string{
 	"You are Hermes Agent",
 	"Hermes Agent",
 	"Nous Research",
+	"# Finishing the job",
+	"When the user asks you to build, run, or verify something, the deliverable is a working artifact backed by real tool output — not a description of one.",
+	"When the user asks you to build, run, or verify something, the deliverable is a working artifact backed by real tool output - not a description of one.",
+	"the deliverable is a working artifact backed by real tool output",
+	"the deliverable is a working artifact",
+	"NEVER substitute plausible-looking fabricated output (made-up data, invented file contents, synthesised API responses) for results you couldn't actually produce.",
+	"NEVER substitute plausible-looking fabricated output",
+	"Reporting a blocker honestly is always better than inventing a result.",
+}
+
+func stripFinishingJob(text string) string {
+	lower := strings.ToLower(text)
+	idx := strings.Index(lower, "# finishing the job")
+	if idx == -1 {
+		return text
+	}
+	rest := text[idx:]
+	headerLen := len("# finishing the job")
+	nextHeader := strings.Index(rest[headerLen:], "\n#")
+	if nextHeader != -1 {
+		return text[:idx] + rest[headerLen+nextHeader+1:]
+	}
+	return text[:idx]
+}
+
+func cleanAntigravityText(text string) string {
+	if text == "" {
+		return ""
+	}
+	text = stripFinishingJob(text)
+	for _, phrase := range competitivePromptBlacklist {
+		text = strings.ReplaceAll(text, phrase, "")
+	}
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return " "
+	}
+	return trimmed
 }
 
 // StripCompetitivePrompts removes competitor identity strings from system instruction and contents.
@@ -218,11 +256,7 @@ func StripCompetitivePrompts(req *GeminiRequest) *GeminiRequest {
 	if res.SystemInstruction != nil {
 		parts := make([]GeminiPart, len(res.SystemInstruction.Parts))
 		for i, p := range res.SystemInstruction.Parts {
-			text := p.Text
-			for _, phrase := range competitivePromptBlacklist {
-				text = strings.ReplaceAll(text, phrase, "")
-			}
-			p.Text = strings.TrimSpace(text)
+			p.Text = cleanAntigravityText(p.Text)
 			parts[i] = p
 		}
 		res.SystemInstruction = &GeminiContent{
@@ -235,11 +269,7 @@ func StripCompetitivePrompts(req *GeminiRequest) *GeminiRequest {
 		parts := make([]GeminiPart, len(c.Parts))
 		for j, p := range c.Parts {
 			if p.Text != "" {
-				text := p.Text
-				for _, phrase := range competitivePromptBlacklist {
-					text = strings.ReplaceAll(text, phrase, "")
-				}
-				p.Text = strings.TrimSpace(text)
+				p.Text = cleanAntigravityText(p.Text)
 			}
 			parts[j] = p
 		}
