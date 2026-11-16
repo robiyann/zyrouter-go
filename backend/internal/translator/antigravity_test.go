@@ -1,6 +1,7 @@
 package translator_test
 
 import (
+	"os"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -296,6 +297,8 @@ func TestTranslateOpenAIToGemini_ClaudeCodeToolResponseMapping(t *testing.T) {
 }
 
 func TestStripCompetitivePrompts(t *testing.T) {
+	os.Setenv("PROMPT_PASSTHROUGH", "false")
+	defer os.Unsetenv("PROMPT_PASSTHROUGH")
 	req := &translator.GeminiRequest{
 		SystemInstruction: &translator.GeminiContent{
 			Role: "user",

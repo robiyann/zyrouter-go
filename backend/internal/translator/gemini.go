@@ -703,8 +703,8 @@ func TranslateGeminiChunkToOpenAI(chunk []byte, state *GeminiStreamState) ([]byt
 // sanitizeGeminiPrompt defangs exact n-grams blacklisted by Google Cloud Code Assist / Gemini safety filters
 // that otherwise trigger synthetic HTTP 429 RESOURCE_EXHAUSTED errors.
 func sanitizeGeminiPrompt(text string) string {
-	if text == "" {
-		return ""
+	if text == "" || IsPromptPassthrough() {
+		return text
 	}
 	if strings.Contains(text, "RFC 2119 keywords:") {
 		text = strings.ReplaceAll(text, "RFC 2119 keywords:", "Keywords interpretation:")
