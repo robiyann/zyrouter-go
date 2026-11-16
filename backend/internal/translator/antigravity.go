@@ -216,6 +216,10 @@ var competitivePromptBlacklist = []string{
 	"NEVER substitute plausible-looking fabricated output (made-up data, invented file contents, synthesised API responses) for results you couldn't actually produce.",
 	"NEVER substitute plausible-looking fabricated output",
 	"Reporting a blocker honestly is always better than inventing a result.",
+	"# Google model operational directives",
+	"Google model operational directives",
+	"<!-- End Hermes runtime environment -->",
+	"End Hermes runtime environment",
 }
 
 func stripFinishingJob(text string) string {
@@ -252,7 +256,7 @@ func cleanAntigravityText(text string) string {
 func IsPromptPassthrough() bool {
 	val := os.Getenv("PROMPT_PASSTHROUGH")
 	if val == "" {
-		return true // Default: Pure Passthrough Router Mode
+		return false // Default: Sanitize competitive & WAF blocking prompts to protect Antigravity
 	}
 	return val == "true" || val == "1"
 }
