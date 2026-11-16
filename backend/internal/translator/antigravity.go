@@ -406,6 +406,24 @@ func WrapForAntigravity(geminiBody []byte, projectID, rawModelName string) ([]by
 					"thinkingLevel":   tLevel,
 					"includeThoughts": true,
 				}
+
+				// Enforce minimum 1024 maxOutputTokens for thinking models (medium/high)
+				if tLevel == "MEDIUM" || tLevel == "HIGH" {
+					if curTokens, exists := genConfig["maxOutputTokens"]; exists {
+						switch v := curTokens.(type) {
+						case float64:
+							if v < 1024 {
+								genConfig["maxOutputTokens"] = 1024
+							}
+						case int:
+							if v < 1024 {
+								genConfig["maxOutputTokens"] = 1024
+							}
+						}
+					} else {
+						genConfig["maxOutputTokens"] = 8192
+					}
+				}
 				rawMap["generationConfig"] = genConfig
 				if updatedBytes, err := json.Marshal(rawMap); err == nil {
 					geminiBody = updatedBytes
