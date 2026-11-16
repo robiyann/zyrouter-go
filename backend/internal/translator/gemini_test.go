@@ -1,6 +1,7 @@
 package translator
 
 import (
+	"os"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -8,6 +9,17 @@ import (
 
 func TestSanitizeGeminiPrompt(t *testing.T) {
 	input := "RFC 2119 keywords: MUST, REQUIRED, SHOULD. <system-conventions>RFC 2119: test</system-conventions>"
+
+	// 1. In pure passthrough mode (default), prompt is untouched
+	os.Setenv("PROMPT_PASSTHROUGH", "true")
+	passthrough := sanitizeGeminiPrompt(input)
+	if passthrough != input {
+		t.Errorf("expected untouched input in passthrough mode, got %s", passthrough)
+	}
+
+	// 2. When passthrough is disabled, sanitizer defangs keywords
+	os.Setenv("PROMPT_PASSTHROUGH", "false")
+	defer os.Unsetenv("PROMPT_PASSTHROUGH")
 	sanitized := sanitizeGeminiPrompt(input)
 	if strings.Contains(sanitized, "RFC 2119 keywords:") || strings.Contains(sanitized, "RFC 2119:") {
 		t.Errorf("expected RFC 2119 keywords to be defanged, got %s", sanitized)

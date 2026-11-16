@@ -2,6 +2,7 @@ package translator
 
 import (
 	"encoding/json"
+	"os"
 	"fmt"
 	"strings"
 	"time"
@@ -247,10 +248,19 @@ func cleanAntigravityText(text string) string {
 	return trimmed
 }
 
+// IsPromptPassthrough returns true if pure router passthrough mode is enabled (default: true).
+func IsPromptPassthrough() bool {
+	val := os.Getenv("PROMPT_PASSTHROUGH")
+	if val == "" {
+		return true // Default: Pure Passthrough Router Mode
+	}
+	return val == "true" || val == "1"
+}
+
 // StripCompetitivePrompts removes competitor identity strings from system instruction and contents.
 func StripCompetitivePrompts(req *GeminiRequest) *GeminiRequest {
-	if req == nil {
-		return nil
+	if req == nil || IsPromptPassthrough() {
+		return req
 	}
 	res := *req
 	if res.SystemInstruction != nil {

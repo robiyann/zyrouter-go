@@ -717,7 +717,8 @@ func (h *ChatHandler) applyTokenSaversWithFlags(body []byte, rtk, caveman bool, 
 	// Prompt-injection guard: tag (never block) flagged user content. Early
 	// detection here means operators can see abuse before it reaches upstream.
 	// Toggle via settings.injectionGuardEnabled (off bypasses the scan).
-	if h.TokenSaver.InjectionGuardEnabled() {
+	// Prompt-injection guard: bypassed in pure passthrough router mode.
+	if !translator.IsPromptPassthrough() && h.TokenSaver.InjectionGuardEnabled() {
 		if inj := tokensaver.DetectInjection(body); inj.Flagged {
 			log.Warn("guard", "prompt injection flagged", "reasons", inj.Reasons, "messageId", inj.MessageID)
 		}
