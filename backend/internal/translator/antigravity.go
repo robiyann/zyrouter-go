@@ -317,16 +317,10 @@ func NormalizeAntigravityModel(model string) (backendModel string, thinkingLevel
 		}
 	}
 
-	// gemini-4-hydrogen models: map hydrogen or gemini-4-hydrogen variants to upstream gemini-4-hydrogen-{level}
-	if strings.Contains(m, "hydrogen") {
-		switch thinkingLevel {
-		case "low":
-			return "gemini-4-hydrogen-low", thinkingLevel
-		case "medium":
-			return "gemini-4-hydrogen-medium", thinkingLevel
-		default:
-			return "gemini-4-hydrogen-high", thinkingLevel
-		}
+	// gemini-4-hydrogen models: map hydrogen and sonar variants to upstream gemini-4-hydrogen-sonar
+	// Upstream Google model ID is single "gemini-4-hydrogen-sonar", while thinking intensity is controlled via thinkingConfig
+	if strings.Contains(m, "hydrogen") || strings.Contains(m, "sonar") {
+		return "gemini-4-hydrogen-sonar", thinkingLevel
 	}
 
 	// gemini-4-carbon models: map carbon or gemini-4-carbon variants to upstream gemini-4-carbon-{level}

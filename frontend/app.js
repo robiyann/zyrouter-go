@@ -586,6 +586,12 @@ const BUILTIN_PROVIDER_CATALOG = [
     "category": "oauth",
     "authType": "oauth",
     "defaultModels": [
+      "gemini-4-hydrogen-sonar",
+      "gemini-4-hydrogen-sonar-high",
+      "gemini-4-hydrogen-sonar-medium",
+      "gemini-4-hydrogen-sonar-low",
+      "hydrogen-sonar",
+      "sonar",
       "gemini-4-hydrogen-high",
       "gemini-4-hydrogen-medium",
       "gemini-4-hydrogen-low",
