@@ -87,11 +87,7 @@ func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.Prov
 		requestURL = fmt.Sprintf("%s/v1beta/models/%s:%s", baseURL, modelName, action)
 	}
 
-	ua := "antigravity/ide/2.11.0 darwin/arm64"
-	mLower := strings.ToLower(modelName)
-	if strings.Contains(mLower, "argon") || strings.Contains(mLower, "hydrogen") || strings.Contains(mLower, "carbon") || strings.Contains(mLower, "sonar") || strings.Contains(mLower, "5-5") {
-		ua = "antigravity/hub/2.19.1 (aidev_client; os_type=linux; arch=amd64; cl=991101027)"
-	}
+	ua := "antigravity/hub/2.33.0 darwin/arm64"
 
 	headers := map[string]string{
 		"Content-Type":      "application/json",
@@ -100,24 +96,57 @@ func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.Prov
 		"X-Goog-Api-Client": "gl-node/18.18.2 gccl/0.1.0-antigravity",
 		"X-Client-Version":  "0.1.28",
 	}
-
-	req, err := http.NewRequestWithContext(ctx, "POST", requestURL, bytes.NewReader(sendBody))
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
-	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
+	if isStream {
+		headers["Accept"] = "text/event-stream"
 	}
 
-	resp, err := client.Do(req)
+	doRequest := func(payload []byte) (*http.Response, []byte, error) {
+		req, err := http.NewRequestWithContext(ctx, "POST", requestURL, bytes.NewReader(payload))
+		if err != nil {
+			return nil, nil, fmt.Errorf("create request: %w", err)
+		}
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, nil, fmt.Errorf("upstream request: %w", err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			errBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1*1024*1024))
+			resp.Body.Close()
+			if readErr != nil {
+				return nil, nil, fmt.Errorf("upstream returned %d and body read failed: %w", resp.StatusCode, readErr)
+			}
+			return resp, errBody, nil
+		}
+		return resp, nil, nil
+	}
+
+	resp, errBody, err := doRequest(sendBody)
 	if err != nil {
-		return nil, fmt.Errorf("upstream request: %w", err)
+		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		errBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1*1024*1024))
-		resp.Body.Close()
-		if readErr != nil {
-			return nil, fmt.Errorf("upstream returned %d and body read failed: %w", resp.StatusCode, readErr)
+		// If Antigravity rejects systemInstruction with a bare 429 RESOURCE_EXHAUSTED
+		// (no quota details), retry once with system text moved into the first user turn.
+		if projectID != "" && !translator.IsAntigravityImageModel(modelName) && translator.IsAntigravityPromptRejection(resp.StatusCode, errBody) {
+			if moved := translator.MoveAntigravitySystemInstructionToContents(sendBody); moved != nil {
+				retryResp, retryErrBody, retryErr := doRequest(moved)
+				if retryErr != nil {
+					return nil, retryErr
+				}
+				resp = retryResp
+				errBody = retryErrBody
+				if resp.StatusCode == http.StatusOK {
+					return resp, nil
+				}
+			}
+		}
+		if projectID != "" && translator.IsAntigravityPromptRejection(resp.StatusCode, errBody) {
+			// Request-scoped rejection: classify as 400 so the account is not cooled down/locked.
+			return nil, &UpstreamError{StatusCode: http.StatusBadRequest, Body: errBody}
 		}
 		return nil, &UpstreamError{StatusCode: resp.StatusCode, Body: errBody}
 	}
