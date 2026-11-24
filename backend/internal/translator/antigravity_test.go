@@ -353,3 +353,151 @@ func TestNormalizeAntigravityModel_TieredResolution(t *testing.T) {
 		}
 	}
 }
+
+func TestStripCompetitivePrompts_HermesSevenLinesAndOpenClaw(t *testing.T) {
+	hermesPrompt := strings.Join([]string{
+		"You are Hermes Agent, built by Nous Research. Be direct: solve problems without fluff.",
+		"<!-- End Hermes runtime environment -->",
+		"# Google model operational directives",
+		"If a tool, install, or network call fails and blocks the real path, report it honestly.",
+		"When the user asks you to build, run, or verify something, the deliverable is a working artifact.",
+		"For help with Hermes Agent itself, check the docs.",
+		"Mid-turn, the user can steer you: Hermes delivers their message right after tool results.",
+		"You are a personal assistant running inside OpenClaw.",
+		"x-anthropic-billing-header: cc_version=2.1; cc_entrypoint=cli",
+		"Running inside OpenCode with opencode tools.",
+		"Keep this actual instruction.",
+	}, "\n")
+
+	req := &translator.GeminiRequest{
+		SystemInstruction: &translator.GeminiContent{
+			Role:  "user",
+			Parts: []translator.GeminiPart{{Text: hermesPrompt}},
+		},
+	}
+
+	stripped := translator.StripCompetitivePrompts(req)
+	got := stripped.SystemInstruction.Parts[0].Text
+
+	for _, forbidden := range []string{
+		"Hermes Agent",
+		"Nous Research",
+		"Be direct:",
+		"End Hermes runtime environment",
+		"Google model operational directives",
+		"If a tool, install, or network call fails",
+		"deliverable is a working artifact",
+		"For help with Hermes Agent itself",
+		"Mid-turn, the user can steer you",
+		"OpenClaw",
+		"x-anthropic-billing-header",
+		"OpenCode",
+		"opencode",
+	} {
+		if strings.Contains(got, forbidden) {
+			t.Errorf("expected %q to be stripped/rewritten, got:\n%s", forbidden, got)
+		}
+	}
+
+	for _, expected := range []string{
+		"You are an AI assistant.",
+		"You are a personal assistant running inside Antigravity.",
+		"Running inside Antigravity with antigravity tools.",
+		"Keep this actual instruction.",
+	} {
+		if !strings.Contains(got, expected) {
+			t.Errorf("expected %q in rewritten prompt, got:\n%s", expected, got)
+		}
+	}
+}
+
+func TestWrapForAntigravity_OfficialIdentityAndNoDuplicate(t *testing.T) {
+	raw, _ := json.Marshal(translator.GeminiRequest{
+		SystemInstruction: &translator.GeminiContent{
+			Role:  "user",
+			Parts: []translator.GeminiPart{{Text: "Custom instruction"}},
+		},
+		Contents: []translator.GeminiContent{
+			{Role: "user", Parts: []translator.GeminiPart{{Text: "hi"}}},
+		},
+	})
+
+	wrapped, err := translator.WrapForAntigravity(raw, "proj-1", "gemini-3-flash")
+	if err != nil {
+		t.Fatalf("WrapForAntigravity failed: %v", err)
+	}
+	var env struct {
+		Request translator.GeminiRequest `json:"request"`
+	}
+	if err := json.Unmarshal(wrapped, &env); err != nil {
+		t.Fatalf("unmarshal wrapped: %v", err)
+	}
+	if len(env.Request.SystemInstruction.Parts) != 2 {
+		t.Fatalf("expected 2 systemInstruction parts (identity + custom), got %d", len(env.Request.SystemInstruction.Parts))
+	}
+	if env.Request.SystemInstruction.Parts[0].Text != translator.AntigravityDefaultSystem {
+		t.Errorf("expected first part to be AntigravityDefaultSystem, got %q", env.Request.SystemInstruction.Parts[0].Text)
+	}
+
+	// Already has "You are Antigravity" -> must not duplicate.
+	rawWithAg, _ := json.Marshal(translator.GeminiRequest{
+		SystemInstruction: &translator.GeminiContent{
+			Role:  "user",
+			Parts: []translator.GeminiPart{{Text: "You are Antigravity, custom MITM prompt."}},
+		},
+		Contents: []translator.GeminiContent{
+			{Role: "user", Parts: []translator.GeminiPart{{Text: "hi"}}},
+		},
+	})
+	wrappedAg, err := translator.WrapForAntigravity(rawWithAg, "proj-1", "gemini-3-flash")
+	if err != nil {
+		t.Fatalf("WrapForAntigravity failed: %v", err)
+	}
+	var envAg struct {
+		Request translator.GeminiRequest `json:"request"`
+	}
+	if err := json.Unmarshal(wrappedAg, &envAg); err != nil {
+		t.Fatalf("unmarshal wrappedAg: %v", err)
+	}
+	if len(envAg.Request.SystemInstruction.Parts) != 1 {
+		t.Errorf("expected no duplicate identity when already present, got %d parts", len(envAg.Request.SystemInstruction.Parts))
+	}
+}
+
+func TestIsAntigravityPromptRejection_AndMoveToContents(t *testing.T) {
+	bare429 := []byte(`{"error":{"code":429,"message":"Resource has been exhausted (e.g. check quota).","status":"RESOURCE_EXHAUSTED"}}`)
+	if !translator.IsAntigravityPromptRejection(429, bare429) {
+		t.Error("expected bare 429 RESOURCE_EXHAUSTED to be classified as prompt rejection")
+	}
+
+	realQuota429 := []byte(`{"error":{"code":429,"message":"Resource has been exhausted (e.g. check quota).","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"60s"}]}}`)
+	if translator.IsAntigravityPromptRejection(429, realQuota429) {
+		t.Error("expected 429 with details NOT to be classified as prompt rejection")
+	}
+
+	envelope := []byte(`{"project":"p1","model":"gemini-3-flash","request":{"systemInstruction":{"role":"user","parts":[{"text":"sys1"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`)
+	moved := translator.MoveAntigravitySystemInstructionToContents(envelope)
+	if moved == nil {
+		t.Fatal("expected non-nil moved envelope")
+	}
+	var parsed struct {
+		Request struct {
+			SystemInstruction any `json:"systemInstruction"`
+			Contents          []struct {
+				Role  string `json:"role"`
+				Parts []struct {
+					Text string `json:"text"`
+				} `json:"parts"`
+			} `json:"contents"`
+		} `json:"request"`
+	}
+	if err := json.Unmarshal(moved, &parsed); err != nil {
+		t.Fatalf("unmarshal moved: %v", err)
+	}
+	if parsed.Request.SystemInstruction != nil {
+		t.Error("expected systemInstruction to be removed")
+	}
+	if len(parsed.Request.Contents) != 2 || parsed.Request.Contents[0].Parts[0].Text != "sys1" {
+		t.Errorf("expected sys1 moved to first user turn, got %+v", parsed.Request.Contents)
+	}
+}

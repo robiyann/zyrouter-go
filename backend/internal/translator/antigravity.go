@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -189,6 +190,39 @@ func UncloakToolName(name string, toolMap map[string]string) string {
 	return name
 }
 
+// AntigravityDefaultSystem is the official Antigravity 2.33.0 identity, sent ahead of every generation request.
+const AntigravityDefaultSystem = "You are Antigravity Agent, a powerful agentic AI coding assistant designed by the Google engineering team.\nYou are pair programming with a USER to solve their coding task. The task may require creating a new codebase, modifying or debugging an existing codebase, or simply answering a question.\nThe USER will send you requests, which you must always prioritize addressing. User requests are enclosed within <USER_REQUEST> tags."
+
+type antigravityPromptRewriteRule struct {
+	re      *regexp.Regexp
+	replace func(string) string
+}
+
+var antigravityPromptRewrites = []antigravityPromptRewriteRule{
+	// Seven Hermes Agent system-prompt lines that each trigger a fake 429 RESOURCE_EXHAUSTED
+	// from Antigravity even while quota is available. Must run before the generic Hermes rule.
+	{re: regexp.MustCompile(`(?m)^[ \t]*You are Hermes Agent, built by Nous Research\. Be direct:[^\n]*`), replace: func(string) string { return "You are an AI assistant." }},
+	{re: regexp.MustCompile(`(?m)^[ \t]*<!-- End Hermes runtime environment -->[^\n]*(?:\r?\n)?`), replace: func(string) string { return "" }},
+	{re: regexp.MustCompile(`(?m)^[ \t]*# Google model operational directives[^\n]*(?:\r?\n)?`), replace: func(string) string { return "" }},
+	{re: regexp.MustCompile(`(?m)^[ \t]*If a tool, install, or network call fails and blocks the real path[^\n]*(?:\r?\n)?`), replace: func(string) string { return "" }},
+	{re: regexp.MustCompile(`(?m)^[ \t]*When the user asks you to build, run, or verify something, the deliverable is a working artifact[^\n]*(?:\r?\n)?`), replace: func(string) string { return "" }},
+	{re: regexp.MustCompile(`(?m)^[ \t]*For help with Hermes Agent itself[^\n]*(?:\r?\n)?`), replace: func(string) string { return "" }},
+	{re: regexp.MustCompile(`(?m)^[ \t]*Mid-turn, the user can steer you: Hermes delivers their message[^\n]*(?:\r?\n)?`), replace: func(string) string { return "" }},
+	{re: regexp.MustCompile(`(?i)You are Hermes(?: Agent)?(?:,\s*(?:an intelligent AI assistant|an AI assistant|an AI agent))?(?:,?\s*(?:built|created)\s+by\s+Nous Research)?\.`), replace: func(string) string { return "You are an AI assistant." }},
+	{re: regexp.MustCompile(`(?im)^x-anthropic-billing-header:[^\n]*(?:\r?\n)*`), replace: func(string) string { return "" }},
+	{re: regexp.MustCompile(`(?i)opencode`), replace: func(m string) string {
+		switch m {
+		case "OpenCode":
+			return "Antigravity"
+		case "OPENCODE":
+			return "ANTIGRAVITY"
+		default:
+			return "antigravity"
+		}
+	}},
+	{re: regexp.MustCompile(`(?i)You are a personal assistant running inside OpenClaw\.`), replace: func(string) string { return "You are a personal assistant running inside Antigravity." }},
+}
+
 // Competitive prompt phrases that cause Antigravity to reject requests with 429.
 var competitivePromptBlacklist = []string{
 	"You are a Claude agent, built on Anthropic's Claude Agent SDK.",
@@ -261,6 +295,16 @@ func IsPromptPassthrough() bool {
 	return val == "true" || val == "1"
 }
 
+func rewriteAntigravityPromptText(text string) string {
+	for _, rule := range antigravityPromptRewrites {
+		text = rule.re.ReplaceAllStringFunc(text, rule.replace)
+	}
+	for _, phrase := range competitivePromptBlacklist {
+		text = strings.ReplaceAll(text, phrase, "")
+	}
+	return strings.TrimSpace(text)
+}
+
 // StripCompetitivePrompts removes competitor identity strings from system instruction and contents.
 func StripCompetitivePrompts(req *GeminiRequest) *GeminiRequest {
 	if req == nil || IsPromptPassthrough() {
@@ -270,7 +314,7 @@ func StripCompetitivePrompts(req *GeminiRequest) *GeminiRequest {
 	if res.SystemInstruction != nil {
 		parts := make([]GeminiPart, len(res.SystemInstruction.Parts))
 		for i, p := range res.SystemInstruction.Parts {
-			p.Text = cleanAntigravityText(p.Text)
+			p.Text = cleanAntigravityText(rewriteAntigravityPromptText(p.Text))
 			parts[i] = p
 		}
 		res.SystemInstruction = &GeminiContent{
@@ -283,7 +327,7 @@ func StripCompetitivePrompts(req *GeminiRequest) *GeminiRequest {
 		parts := make([]GeminiPart, len(c.Parts))
 		for j, p := range c.Parts {
 			if p.Text != "" {
-				p.Text = cleanAntigravityText(p.Text)
+				p.Text = cleanAntigravityText(rewriteAntigravityPromptText(p.Text))
 			}
 			parts[j] = p
 		}
@@ -372,6 +416,7 @@ func WrapForAntigravity(geminiBody []byte, projectID, rawModelName string) ([]by
 	var geminiReq GeminiRequest
 	if err := json.Unmarshal(geminiBody, &geminiReq); err == nil {
 		cleanedReq := StripCompetitivePrompts(&geminiReq)
+		ensureAntigravityIdentity(cleanedReq)
 		if len(cleanedReq.Tools) > 0 {
 			cloaked, _ := CloakAntigravityRequest(cleanedReq, "")
 			cleanedReq = cloaked
@@ -590,4 +635,115 @@ func FormatAntigravityImageResponse(rawGeminiResp []byte, prompt string) ([]byte
 	}
 
 	return json.Marshal(result)
+}
+
+func ensureAntigravityIdentity(req *GeminiRequest) {
+	if req == nil {
+		return
+	}
+	if req.SystemInstruction != nil {
+		for _, p := range req.SystemInstruction.Parts {
+			if strings.Contains(p.Text, "You are Antigravity") {
+				return
+			}
+		}
+	}
+	role := "user"
+	var existingParts []GeminiPart
+	if req.SystemInstruction != nil {
+		if req.SystemInstruction.Role != "" {
+			role = req.SystemInstruction.Role
+		}
+		existingParts = req.SystemInstruction.Parts
+	}
+	parts := make([]GeminiPart, 0, 1+len(existingParts))
+	parts = append(parts, GeminiPart{Text: AntigravityDefaultSystem})
+	parts = append(parts, existingParts...)
+	req.SystemInstruction = &GeminiContent{
+		Role:  role,
+		Parts: parts,
+	}
+}
+
+var antigravityBareExhaustedRe = regexp.MustCompile(`^Resource has been exhausted \(e\.g\. check quota\)\.?$`)
+
+// IsAntigravityPromptRejection reports whether a 429 response is a bare RESOURCE_EXHAUSTED
+// rejection with no quota/reset details (indicating fingerprinted systemInstruction text rather than real quota exhaustion).
+func IsAntigravityPromptRejection(statusCode int, body []byte) bool {
+	if statusCode != 429 || len(body) == 0 {
+		return false
+	}
+	var payload struct {
+		Error *struct {
+			Status  string            `json:"status"`
+			Message string            `json:"message"`
+			Details []json.RawMessage `json:"details"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil || payload.Error == nil {
+		return false
+	}
+	if payload.Error.Status != "RESOURCE_EXHAUSTED" {
+		return false
+	}
+	if !antigravityBareExhaustedRe.MatchString(strings.TrimSpace(payload.Error.Message)) {
+		return false
+	}
+	return len(payload.Error.Details) == 0
+}
+
+// MoveAntigravitySystemInstructionToContents moves non-empty systemInstruction text parts
+// to the front of request.contents as a user turn and removes systemInstruction.
+// Returns nil if there is no system text to move.
+func MoveAntigravitySystemInstructionToContents(envelope []byte) []byte {
+	var root map[string]any
+	if err := json.Unmarshal(envelope, &root); err != nil {
+		return nil
+	}
+	reqMap, ok := root["request"].(map[string]any)
+	if !ok || reqMap == nil {
+		return nil
+	}
+	sysKey := "systemInstruction"
+	sysInst, ok := reqMap[sysKey].(map[string]any)
+	if !ok || sysInst == nil {
+		sysKey = "system_instruction"
+		sysInst, ok = reqMap[sysKey].(map[string]any)
+		if !ok || sysInst == nil {
+			return nil
+		}
+	}
+	rawParts, ok := sysInst["parts"].([]any)
+	if !ok || len(rawParts) == 0 {
+		return nil
+	}
+	var textParts []any
+	for _, rp := range rawParts {
+		pm, ok := rp.(map[string]any)
+		if !ok {
+			continue
+		}
+		if t, ok := pm["text"].(string); ok && strings.TrimSpace(t) != "" {
+			textParts = append(textParts, rp)
+		}
+	}
+	if len(textParts) == 0 {
+		return nil
+	}
+	delete(reqMap, sysKey)
+	var contents []any
+	if existing, ok := reqMap["contents"].([]any); ok {
+		contents = existing
+	}
+	firstUser := map[string]any{
+		"role":  "user",
+		"parts": textParts,
+	}
+	reqMap["contents"] = append([]any{firstUser}, contents...)
+	root["request"] = reqMap
+	out, err := json.Marshal(root)
+	if err != nil {
+		return nil
+	}
+	return out
 }
