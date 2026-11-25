@@ -18,7 +18,6 @@ import (
 	chiMiddleware "github.com/go-chi/chi/v5/middleware"
 	"github.com/urfave/cli/v2"
 
-	"zyrouter/backend/internal/auditlog"
 	"zyrouter/backend/internal/auth"
 	"zyrouter/backend/internal/authlog"
 	"zyrouter/backend/internal/config"
@@ -147,7 +146,6 @@ func runServer(cCtx *cli.Context) error {
 		log.Printf("[config] initialized dashboard password from INITIAL_PASSWORD")
 	}
 	auth.InitSessionStore(repo)
-	auditlog.InitGlobalLogger("")
 	ts := handlers.NewTokenSaverConfig(cCtx.Bool("rtk"), cCtx.Bool("caveman"), cCtx.Bool("ponytail"))
 	if sErr == nil && settings != nil {
 		rtk := settings.RTKEnabled

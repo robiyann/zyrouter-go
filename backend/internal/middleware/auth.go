@@ -308,7 +308,7 @@ func isAdminRoute(path string) bool {
 		"/proxy-pools/", "/api/model-aliases", "/api/custom-models", "/api/models/custom",
 		"/api/provider-nodes", "/api/provider-prefixes", "/api/oauth", "/api/admin/",
 		"/api/audit-logs", "/api/auth-logs", "/admin/", "/translator/",
-		"/usage/", "/api/usage/", "/api/system", "/debug/", "/api/version",
+		"/usage/", "/api/usage/", "/api/system", "/api/topology", "/debug/", "/api/version",
 	} {
 		if strings.HasPrefix(path, prefix) {
 			return true

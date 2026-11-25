@@ -8,7 +8,6 @@ import (
 	"time"
 	"zyrouter/backend/internal/log"
 
-	"zyrouter/backend/internal/auditlog"
 	"zyrouter/backend/internal/constants"
 	"zyrouter/backend/internal/pricing"
 	"zyrouter/backend/internal/translator"
@@ -153,39 +152,6 @@ func (h *ChatHandler) logUsage(info *UsageLogInfo, usage *translator.OpenAIUsage
 	}
 
 	h.upsertDailyUsage(info.Provider, info.Model, info.Endpoint, info.ConnectionID, info.APIKey, usage.PromptTokens, usage.CompletionTokens, cachedTokens, cost)
-	// Record complete unredacted audit log to rotating 50MB log files
-	auditlog.Get().Log(&auditlog.AuditEntry{
-		ID:             reqID,
-		Timestamp:      now.Format(time.RFC3339Nano),
-		Endpoint:       info.Endpoint,
-		Provider:       info.Provider,
-		Model:          info.Model,
-		ConnectionID:   info.ConnectionID,
-		APIKey:         info.APIKey,
-		ClientAPIKey:   info.ClientAPIKey,
-		APIKeyID:       info.APIKeyID,
-		ClientIdentity: info.ClientIdentity,
-		ClientIP:       info.ClientIP,
-		Status:         "ok",
-		StatusCode:     200,
-		DurationMs:     latencyMs,
-		TTFTMs:         ttftMs,
-		ClientRequest: auditlog.HTTPPayload{
-			Method: "POST",
-			URL:    info.Endpoint,
-			Body:   string(requestBody),
-		},
-		ClientResponse: auditlog.HTTPPayload{
-			Body: respContent,
-		},
-		Tokens: map[string]int{
-			"prompt_tokens":     usage.PromptTokens,
-			"completion_tokens": usage.CompletionTokens,
-			"cached_tokens":     cachedTokens,
-			"total_tokens":      totalTokens,
-		},
-		Cost: cost,
-	})
 
 	usagetracker.GetTracker().PushRecent(usagetracker.RecentRequest{
 		ID:               clientRequestID,

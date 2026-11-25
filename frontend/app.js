@@ -1,10 +1,11 @@
 const views = {
-  overview: ['SIGNAL ROOM', 'See the signal.', 'One calm surface for the traffic, health, and policy decisions inside your AI gateway.', 'Refresh connection'],
+  overview: ['WELCOME, ADMIN', 'See the signal.', 'One calm surface for the traffic, health, and policy decisions inside your AI gateway.', 'Refresh connection'],
   labs: ['MODEL LABS', 'Model Labs', 'Pick a model below to stream answers live through your gateway.', 'Open Model Labs'],
   providers: ['NODES', 'Provider nodes', 'Manage live connections to your routing fabric.', 'Add connection'],
   orchestrator: ['FLOWS', 'Combo orchestrator', 'Compose fallback, round-robin, sticky, and fusion strategies.', 'Create combo'],
   keys: ['KEYS', 'API key governance', 'Control gateway access with public aliases and provider restrictions.', 'Create API key'],
   'account-types': ['TIERS', 'Account Types & Users', 'Manage access tiers, model permissions per tier, and verified users.', 'Create Account Type'],
+  topology: ['TOPOLOGY MAP', 'Orbital Route Map', 'Space satellite relay tracking client IP origins and live model routes.', 'Sync map'],
   usage: ['LEDGER', 'Usage ledger', 'Inspect token volume and cost from the SQLite rollup.', 'Export ledger'],
   logs: ['TRACE', 'Stream inspector', 'Observe translator events and request traces as they happen.', 'Connect stream'],
   authlogs: ['SECURITY', 'Auth log', 'Review dashboard login attempts and rejected admin access.', 'Refresh auth log'],
@@ -19,12 +20,20 @@ const nav = document.querySelector('#nav-list');
 const breadcrumb = document.querySelector('#breadcrumb');
 const content = document.querySelector('#generic-content');
 const apiBase = window.ZYROUTER_API_BASE || '';
-const enginePortLabel = `:${window.location.port || (window.location.protocol === 'https:' ? '443' : '80')}`;
-const enginePortBadge = document.querySelector('#engine-port-badge');
-if (enginePortBadge) enginePortBadge.textContent = enginePortLabel;
-document.querySelectorAll('.engine-port-mirror').forEach((el) => {
-  el.textContent = enginePortLabel;
-});
+function applyZyrouterVersionLabel(version) {
+  const clean = String(version || '').trim().replace(/^v/i, '');
+  if (!clean) return;
+  const label = `Zyrouter v${clean}`;
+  document.querySelectorAll('#zyrouter-version-badge, .zyrouter-version-text').forEach((el) => {
+    el.textContent = label;
+  });
+}
+fetch(`${apiBase}/api/version`, { credentials: 'same-origin' })
+  .then((res) => (res.ok ? res.json() : null))
+  .then((data) => {
+    if (data && data.currentVersion) applyZyrouterVersionLabel(data.currentVersion);
+  })
+  .catch(() => {});
 function updateHeaderLiveDate() {
   const el = document.querySelector('#header-live-date');
   if (!el) return;
@@ -134,13 +143,6 @@ function escapeHtml(value) {
 }
 
 const DASHBOARD_APPEARANCE_DEFAULTS = Object.freeze({
-  backgroundImage: '',
-  backgroundOpacity: 0.28,
-  backgroundBlur: 8,
-  glassEnabled: true,
-  glassDepth: 'subtle',
-  glassSurfaceColor: '#121216',
-  glassSurfaceOpacity: 0,
   brandName: 'Zyrouter',
   brandSubtitle: 'AI Routing Gateway',
   brandIcon: '',
@@ -151,41 +153,10 @@ function isSafeImageDataUrl(value, maxLength = 4 * 1024 * 1024) {
   return typeof value === 'string' && value.length <= maxLength && /^data:image\/(?:png|jpe?g|webp|gif);base64,/i.test(value);
 }
 
-function isHexColor(value) {
-  return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
-}
-
-function hexToRgb(value) {
-  const hex = isHexColor(value) ? value.slice(1) : '121216';
-  return `${parseInt(hex.slice(0, 2), 16)}, ${parseInt(hex.slice(2, 4), 16)}, ${parseInt(hex.slice(4, 6), 16)}`;
-}
-
-function hexLuminance(value) {
-  const hex = isHexColor(value) ? value.slice(1) : '121216';
-  const r = parseInt(hex.slice(0, 2), 16) / 255;
-  const g = parseInt(hex.slice(2, 4), 16) / 255;
-  const b = parseInt(hex.slice(4, 6), 16) / 255;
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
 let latestDashboardAppearance = null;
 
 function normalizeDashboardAppearance(payload = {}) {
-  const opacity = Number(payload.backgroundOpacity);
-  const blur = Number(payload.backgroundBlur);
-  const depth = payload.glassDepth === 'strong' ? 'strong' : 'subtle';
-  const configuredSurfaceOpacity = Number(payload.glassSurfaceOpacity);
-  const defaultSurfaceOpacity = depth === 'strong' ? 0.38 : 0.22;
   return {
-    backgroundImage: isSafeImageDataUrl(payload.backgroundImage) ? payload.backgroundImage : '',
-    backgroundOpacity: Number.isFinite(opacity) ? Math.min(0.8, Math.max(0, opacity)) : DASHBOARD_APPEARANCE_DEFAULTS.backgroundOpacity,
-    backgroundBlur: Number.isFinite(blur) ? Math.min(32, Math.max(0, Math.round(blur))) : DASHBOARD_APPEARANCE_DEFAULTS.backgroundBlur,
-    glassEnabled: payload.glassEnabled !== false,
-    glassDepth: depth,
-    glassSurfaceColor: isHexColor(payload.glassSurfaceColor) ? payload.glassSurfaceColor : DASHBOARD_APPEARANCE_DEFAULTS.glassSurfaceColor,
-    glassSurfaceOpacity: Number.isFinite(configuredSurfaceOpacity) && configuredSurfaceOpacity > 0
-      ? Math.min(0.8, Math.max(0.08, configuredSurfaceOpacity))
-      : defaultSurfaceOpacity,
     brandName: String(payload.brandName || DASHBOARD_APPEARANCE_DEFAULTS.brandName).trim().slice(0, 80) || DASHBOARD_APPEARANCE_DEFAULTS.brandName,
     brandSubtitle: String(payload.brandSubtitle || DASHBOARD_APPEARANCE_DEFAULTS.brandSubtitle).trim().slice(0, 120) || DASHBOARD_APPEARANCE_DEFAULTS.brandSubtitle,
     brandIcon: isSafeImageDataUrl(payload.brandIcon, 2 * 1024 * 1024) ? payload.brandIcon : '',
@@ -196,36 +167,6 @@ function normalizeDashboardAppearance(payload = {}) {
 function applyDashboardCustomization(payload = {}) {
   latestDashboardAppearance = payload;
   const appearance = normalizeDashboardAppearance(payload);
-  const root = document.documentElement;
-  const backdrop = document.querySelector('#theme-background');
-  const resolvedTheme = root.dataset.theme === 'light' ? 'light' : 'dark';
-  const hasVisibleWallpaper = Boolean(appearance.backgroundImage) && appearance.backgroundOpacity > 0.01;
-  const lum = hexLuminance(appearance.glassSurfaceColor);
-
-  let effectiveRgb = hexToRgb(appearance.glassSurfaceColor);
-  let effectiveAlpha = appearance.glassSurfaceOpacity;
-  if (resolvedTheme === 'light' && lum < 0.55) {
-    // Prevent dark-mode glass surface tints from turning Light mode cards unreadable
-    effectiveRgb = '255, 255, 255';
-    effectiveAlpha = Math.max(0.76, appearance.glassSurfaceOpacity);
-  } else if (resolvedTheme === 'dark' && lum > 0.55) {
-    effectiveRgb = '18, 22, 34';
-    effectiveAlpha = Math.max(0.62, appearance.glassSurfaceOpacity);
-  }
-
-  root.style.setProperty('--theme-background-image', appearance.backgroundImage ? `url("${appearance.backgroundImage}")` : 'none');
-  root.style.setProperty('--theme-background-opacity', String(appearance.backgroundOpacity));
-  root.style.setProperty('--theme-background-blur', `${appearance.backgroundBlur}px`);
-  root.dataset.glassDepth = appearance.glassDepth;
-  document.body.classList.toggle('glass-enabled', appearance.glassEnabled);
-  document.body.classList.toggle('has-custom-background', hasVisibleWallpaper);
-  document.body.style.setProperty('--glass-surface-rgb', effectiveRgb);
-  document.body.style.setProperty('--glass-surface-alpha', String(effectiveAlpha));
-
-  if (backdrop) {
-    backdrop.style.opacity = appearance.backgroundImage ? String(appearance.backgroundOpacity) : '0';
-    backdrop.style.filter = `blur(${appearance.backgroundBlur}px)`;
-  }
 
   const brandName = document.querySelector('#brand-title-text');
   const brandSubtitle = document.querySelector('#brand-subtitle');
@@ -441,6 +382,7 @@ function openCommandPalette() {
         : key === 'orchestrator' ? 'alt_route'
         : key === 'keys' ? 'key'
         : key === 'account-types' ? 'badge'
+        : key === 'topology' ? 'public'
         : key === 'usage' ? 'analytics'
         : key === 'logs' ? 'terminal'
         : key === 'authlogs' ? 'security'
@@ -753,7 +695,15 @@ function showOneTimeKeyModal(key) {
         showToast('Copy failed; select the key manually.', 'error');
       }
     };
-    const cleanup = () => { backdrop.remove(); resolve(); };
+    const onEsc = (e) => {
+      if (e.key === 'Escape') cleanup();
+    };
+    const cleanup = () => {
+      document.removeEventListener('keydown', onEsc);
+      backdrop.remove();
+      resolve();
+    };
+    document.addEventListener('keydown', onEsc);
     backdrop.querySelector('#btn-secret-close').onclick = cleanup;
     backdrop.querySelector('#btn-secret-done').onclick = cleanup;
     backdrop.onclick = (event) => { if (event.target === backdrop) cleanup(); };
@@ -5944,97 +5894,94 @@ function renderTiersList(accountTypes, modelAliases) {
 
 function openTierModal(tier = null) {
   const isEdit = Boolean(tier);
-  const existing = document.querySelector('#tier-edit-modal');
-  if (existing) existing.remove();
+  let isSaving = false;
 
   const formHtml = `
-    <div id="tier-edit-modal" class="modal-backdrop">
-      <form class="cyber-modal-card inline-form" id="tier-edit-form" style="max-width:560px; margin:0; padding:0; gap:0;">
-        <div class="cyber-modal-head">
-          <div>
-            <span class="kicker">Account Type Tier</span>
-            <h3>${isEdit ? `Edit Tier: ${escapeHtml(tier.name)}` : 'Create New Account Type'}</h3>
-          </div>
-          <button type="button" class="alias-modal-close" id="btn-close-tier-modal" aria-label="Close">&times;</button>
+    <form class="cyber-modal-card" id="tier-edit-form" role="dialog" aria-modal="true" style="max-width:560px;">
+      <div class="cyber-modal-head">
+        <div>
+          <span class="kicker">Account Type Tier</span>
+          <h3>${isEdit ? `Edit Tier: ${escapeHtml(tier.name)}` : 'Create New Account Type'}</h3>
         </div>
+        <button type="button" class="alias-modal-close" id="btn-close-tier-modal" aria-label="Close">&times;</button>
+      </div>
 
-        <div class="ui-stack" style="padding:18px;">
-          <div class="form-grid-2">
-            <label>
-              Tier Identifier (id)
-              <input name="id" value="${escapeHtml(tier?.id || '')}" placeholder="e.g. pro_user" ${isEdit ? 'readonly style="opacity:0.7;"' : 'required'} />
-            </label>
-            <label>
-              Tier Name
-              <input name="name" value="${escapeHtml(tier?.name || '')}" placeholder="e.g. Pro User" required />
-            </label>
-          </div>
-
+      <div class="cyber-modal-body">
+        <div class="form-grid-2">
           <label>
-            Description
-            <input name="description" value="${escapeHtml(tier?.description || '')}" placeholder="Tier description and purpose" />
+            Tier Identifier (id)
+            <input name="id" value="${escapeHtml(tier?.id || '')}" placeholder="e.g. pro_user" ${isEdit ? 'readonly style="opacity:0.7;"' : 'required'} />
           </label>
-
-          <div class="form-grid-2">
-            <label>
-              Quota Mode
-              <select name="quotaMode">
-                <option value="unlimited" ${(tier?.quotaMode || 'unlimited') === 'unlimited' ? 'selected' : ''}>Unlimited</option>
-                <option value="custom" ${tier?.quotaMode === 'custom' ? 'selected' : ''}>Custom Token Quota</option>
-              </select>
-            </label>
-            <label>
-              Requests / Minute
-              <input name="requestsPerMinute" type="number" min="0" value="${tier?.requestsPerMinute || 0}" placeholder="0 = Unlimited" />
-            </label>
-          </div>
-
-          <div class="form-grid-2">
-            <label>
-              Daily Token Limit
-              <input name="dailyTokenLimit" type="number" min="0" value="${tier?.dailyTokenLimit || 0}" placeholder="0 = Unlimited" />
-            </label>
-            <label>
-              Monthly Token Limit
-              <input name="monthlyTokenLimit" type="number" min="0" value="${tier?.monthlyTokenLimit || 0}" placeholder="0 = Unlimited" />
-            </label>
-          </div>
-
-          <div class="ui-row" style="gap:14px;">
-            <label style="display:inline-flex; flex-direction:row; align-items:center; gap:6px; font-weight:500;">
-              <input type="checkbox" name="allowRTK" ${tier?.allowRTK ? 'checked' : ''} style="width:auto;" /> Allow RTK Compression
-            </label>
-            <label style="display:inline-flex; flex-direction:row; align-items:center; gap:6px; font-weight:500;">
-              <input type="checkbox" name="allowCaveman" ${tier?.allowCaveman ? 'checked' : ''} style="width:auto;" /> Allow Caveman Mode
-            </label>
-            <label style="display:inline-flex; flex-direction:row; align-items:center; gap:6px; font-weight:500;">
-              <input type="checkbox" name="allowPonytail" ${tier?.allowPonytail ? 'checked' : ''} style="width:auto;" /> Allow Ponytail Mode
-            </label>
-            <label style="display:inline-flex; flex-direction:row; align-items:center; gap:6px; font-weight:500;">
-              <input type="checkbox" name="isActive" ${tier?.isActive !== 0 ? 'checked' : ''} style="width:auto;" /> Active Tier
-            </label>
-          </div>
-          <p class="form-error" style="margin:0;"></p>
+          <label>
+            Tier Name
+            <input name="name" value="${escapeHtml(tier?.name || '')}" placeholder="e.g. Pro User" required />
+          </label>
         </div>
 
-        <div class="cyber-modal-actions">
-          <button type="button" class="cancel-button" id="btn-cancel-tier">Cancel</button>
-          <button type="submit" class="solid-button" id="btn-save-tier">${isEdit ? 'Update Tier' : 'Create Tier'}</button>
+        <label>
+          Description
+          <input name="description" value="${escapeHtml(tier?.description || '')}" placeholder="Tier description and purpose" />
+        </label>
+
+        <div class="form-grid-2">
+          <label>
+            Quota Mode
+            <select name="quotaMode">
+              <option value="unlimited" ${(tier?.quotaMode || 'unlimited') === 'unlimited' ? 'selected' : ''}>Unlimited</option>
+              <option value="custom" ${tier?.quotaMode === 'custom' ? 'selected' : ''}>Custom Token Quota</option>
+            </select>
+          </label>
+          <label>
+            Requests / Minute
+            <input name="requestsPerMinute" type="number" min="0" value="${tier?.requestsPerMinute || 0}" placeholder="0 = Unlimited" />
+          </label>
         </div>
-      </form>
-    </div>
+
+        <div class="form-grid-2">
+          <label>
+            Daily Token Limit
+            <input name="dailyTokenLimit" type="number" min="0" value="${tier?.dailyTokenLimit || 0}" placeholder="0 = Unlimited" />
+          </label>
+          <label>
+            Monthly Token Limit
+            <input name="monthlyTokenLimit" type="number" min="0" value="${tier?.monthlyTokenLimit || 0}" placeholder="0 = Unlimited" />
+          </label>
+        </div>
+
+        <div class="ui-row" style="gap:14px; flex-wrap:wrap;">
+          <label style="display:inline-flex; flex-direction:row; align-items:center; gap:6px; font-weight:500;">
+            <input type="checkbox" name="allowRTK" ${tier?.allowRTK ? 'checked' : ''} style="width:auto;" /> Allow RTK Compression
+          </label>
+          <label style="display:inline-flex; flex-direction:row; align-items:center; gap:6px; font-weight:500;">
+            <input type="checkbox" name="allowCaveman" ${tier?.allowCaveman ? 'checked' : ''} style="width:auto;" /> Allow Caveman Mode
+          </label>
+          <label style="display:inline-flex; flex-direction:row; align-items:center; gap:6px; font-weight:500;">
+            <input type="checkbox" name="allowPonytail" ${tier?.allowPonytail ? 'checked' : ''} style="width:auto;" /> Allow Ponytail Mode
+          </label>
+          <label style="display:inline-flex; flex-direction:row; align-items:center; gap:6px; font-weight:500;">
+            <input type="checkbox" name="isActive" ${tier?.isActive !== 0 ? 'checked' : ''} style="width:auto;" /> Active Tier
+          </label>
+        </div>
+        <p class="form-error" style="margin:0;"></p>
+      </div>
+
+      <div class="cyber-modal-actions">
+        <button type="button" class="cancel-button" id="btn-cancel-tier">Cancel</button>
+        <button type="submit" class="solid-button" id="btn-save-tier">${isEdit ? 'Update Tier' : 'Create Tier'}</button>
+      </div>
+    </form>
   `;
 
-  document.body.insertAdjacentHTML('beforeend', formHtml);
-  const modal = document.querySelector('#tier-edit-modal');
+  const { backdrop: modal, close } = mountModalBackdrop('tier-edit-modal', formHtml, () => !isSaving);
   const form = modal.querySelector('#tier-edit-form');
-  const close = () => modal.remove();
 
-  modal.querySelector('#btn-close-tier-modal').onclick = close;
-  modal.querySelector('#btn-cancel-tier').onclick = close;
+  modal.querySelector('#btn-close-tier-modal').onclick = () => { if (!isSaving) close(); };
+  modal.querySelector('#btn-cancel-tier').onclick = () => { if (!isSaving) close(); };
 
   form.onsubmit = async (e) => {
     e.preventDefault();
+    if (isSaving) return;
+    isSaving = true;
     const saveBtn = form.querySelector('#btn-save-tier');
     saveBtn.disabled = true;
     saveBtn.innerHTML = '<span class="spinner-icon"></span> Saving...';
@@ -6067,9 +6014,11 @@ function openTierModal(tier = null) {
       if (!res.ok) throw new Error(data.error || `${res.status} ${res.statusText}`);
 
       showToast(`Tier "${body.name}" saved successfully`, 'success');
+      isSaving = false;
       close();
       await renderView('account-types');
     } catch (err) {
+      isSaving = false;
       form.querySelector('.form-error').textContent = err.message;
       saveBtn.disabled = false;
       saveBtn.textContent = isEdit ? 'Update Tier' : 'Create Tier';
@@ -6342,90 +6291,34 @@ function renderSettings(payload) {
             })()}
           </div>
         </div>
-        <p class="appearance-intro">Personalize the control center without sacrificing readability. Background images are resized and compressed in your browser before storage.</p>
-        <div class="appearance-grid">
-          <section class="appearance-panel">
-            <div class="appearance-panel-head">
-              <div>
-                <span class="appearance-kicker">BACKDROP</span>
-                <h4>Custom background</h4>
-              </div>
-              <button class="text-button" id="clear-background" type="button">Clear</button>
+        <section class="appearance-panel">
+          <div class="appearance-panel-head">
+            <div>
+              <span class="appearance-kicker">IDENTITY</span>
+              <h4>Branding</h4>
             </div>
-            <label class="file-dropzone" for="appearance-background-file">
-              <span class="material-symbols-outlined">wallpaper</span>
-              <span><strong>Choose an image</strong><small>PNG, JPG, or WebP · compressed to ≤ 900 KB</small></span>
+          </div>
+          <div class="branding-fields">
+            <label class="setting-field" for="brand-name">Brand name
+              <input id="brand-name" maxlength="80" value="${escapeHtml(appearance.brandName)}" />
             </label>
-            <input id="appearance-background-file" type="file" accept="image/png,image/jpeg,image/webp" hidden />
-            <div id="appearance-background-preview" class="appearance-image-preview" role="img" aria-label="Background preview"><span>No custom background</span></div>
-            <div class="appearance-range-row">
-              <label for="background-opacity">Image opacity</label>
-              <output id="background-opacity-value" for="background-opacity">${Math.round(appearance.backgroundOpacity * 100)}%</output>
-            </div>
-            <input id="background-opacity" type="range" min="0" max="0.8" step="0.01" value="${appearance.backgroundOpacity}" aria-label="Background image opacity" />
-            <div class="appearance-range-row">
-              <label for="background-blur">Image blur</label>
-              <output id="background-blur-value" for="background-blur">${appearance.backgroundBlur}px</output>
-            </div>
-            <input id="background-blur" type="range" min="0" max="32" step="1" value="${appearance.backgroundBlur}" aria-label="Background image blur" />
-          </section>
-
-          <section class="appearance-panel">
-            <div class="appearance-panel-head">
-              <div>
-                <span class="appearance-kicker">SURFACES</span>
-                <h4>Translucent depth</h4>
-              </div>
-              <span class="table-badge active">BACKDROP BLUR</span>
-            </div>
-            <label class="appearance-toggle"><input id="glass-enabled" type="checkbox" ${appearance.glassEnabled ? 'checked' : ''} /><span><strong>Glass surfaces</strong><small>Apply translucent layers when using custom wallpaper.</small></span></label>
-            <label class="setting-field" for="glass-depth">Glass depth type
-              <select id="glass-depth">
-                <option value="subtle" ${appearance.glassDepth === 'subtle' ? 'selected' : ''}>Subtle: calm, low contrast</option>
-                <option value="strong" ${appearance.glassDepth === 'strong' ? 'selected' : ''}>Strong: deeper blur &amp; elevation</option>
-              </select>
+            <label class="setting-field" for="brand-subtitle-input">Subtitle
+              <input id="brand-subtitle-input" maxlength="120" value="${escapeHtml(appearance.brandSubtitle)}" />
             </label>
-            <div class="appearance-inline-controls">
-              <label class="setting-field" for="glass-surface-color">Surface tint
-                <input id="glass-surface-color" type="color" value="${escapeHtml(appearance.glassSurfaceColor)}" aria-label="Glass surface tint" />
-              </label>
-              <label class="setting-field" for="glass-surface-opacity">Surface opacity
-                <output id="glass-surface-opacity-value" for="glass-surface-opacity">${Math.round(appearance.glassSurfaceOpacity * 100)}%</output>
-                <input id="glass-surface-opacity" type="range" min="0.08" max="0.8" step="0.01" value="${appearance.glassSurfaceOpacity}" aria-label="Glass surface opacity" />
-              </label>
+          </div>
+          <div class="branding-upload-grid">
+            <div>
+              <label class="file-dropzone compact" for="brand-icon-file"><span class="material-symbols-outlined">account_circle</span><span><strong>Brand icon</strong><small>PNG, JPG, or WebP · ≤ 2 MB</small></span></label>
+              <input id="brand-icon-file" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+              <div class="branding-preview-wrap"><img id="brand-icon-preview" class="branding-preview" alt="Brand icon preview" /><button class="text-button" id="clear-brand-icon" type="button">Clear</button></div>
             </div>
-            <div class="glass-preview" aria-hidden="true"><span class="glass-preview-orb"></span><strong>Glass surface</strong><small>Translucent depth with backdrop blur</small></div>
-          </section>
-
-          <section class="appearance-panel">
-            <div class="appearance-panel-head">
-              <div>
-                <span class="appearance-kicker">IDENTITY</span>
-                <h4>Branding</h4>
-              </div>
+            <div>
+              <label class="file-dropzone compact" for="favicon-file"><span class="material-symbols-outlined">web</span><span><strong>Website icon</strong><small>PNG, JPG, or WebP · ≤ 256 KB</small></span></label>
+              <input id="favicon-file" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+              <div class="branding-preview-wrap"><img id="favicon-preview" class="branding-preview favicon-preview" alt="Website icon preview" /><button class="text-button" id="clear-favicon" type="button">Clear</button></div>
             </div>
-            <div class="branding-fields">
-              <label class="setting-field" for="brand-name">Brand name
-                <input id="brand-name" maxlength="80" value="${escapeHtml(appearance.brandName)}" />
-              </label>
-              <label class="setting-field" for="brand-subtitle-input">Subtitle
-                <input id="brand-subtitle-input" maxlength="120" value="${escapeHtml(appearance.brandSubtitle)}" />
-              </label>
-            </div>
-            <div class="branding-upload-grid">
-              <div>
-                <label class="file-dropzone compact" for="brand-icon-file"><span class="material-symbols-outlined">account_circle</span><span><strong>Brand icon</strong><small>PNG, JPG, or WebP · ≤ 2 MB</small></span></label>
-                <input id="brand-icon-file" type="file" accept="image/png,image/jpeg,image/webp" hidden />
-                <div class="branding-preview-wrap"><img id="brand-icon-preview" class="branding-preview" alt="Brand icon preview" /><button class="text-button" id="clear-brand-icon" type="button">Clear</button></div>
-              </div>
-              <div>
-                <label class="file-dropzone compact" for="favicon-file"><span class="material-symbols-outlined">web</span><span><strong>Website icon</strong><small>PNG, JPG, or WebP · ≤ 256 KB</small></span></label>
-                <input id="favicon-file" type="file" accept="image/png,image/jpeg,image/webp" hidden />
-                <div class="branding-preview-wrap"><img id="favicon-preview" class="branding-preview favicon-preview" alt="Website icon preview" /><button class="text-button" id="clear-favicon" type="button">Clear</button></div>
-              </div>
-            </div>
-          </section>
-        </div>
+          </div>
+        </section>
         <div class="appearance-actions">
           <span id="appearance-result" class="result-line" role="status" aria-live="polite"></span>
           <button class="solid-button" id="save-appearance" type="button">Save Appearance</button>
@@ -7158,7 +7051,11 @@ function bindModelLabs(payload = {}) {
   const input = document.querySelector('#labs-prompt-input');
   const runButton = document.querySelector('#btn-labs-run');
   const status = document.querySelector('#labs-status');
-  const modal = document.querySelector('#labs-model-modal');
+  // Remove stale portal copies in document.body before moving the freshly rendered modals out of backdrop-filter cards.
+  Array.from(document.body.children).forEach((el) => {
+    if (el.id === 'labs-model-modal' || el.id === 'labs-compare-modal') el.remove();
+  });
+  const modal = content.querySelector('#labs-model-modal') || document.querySelector('#labs-model-modal');
   const search = document.querySelector('#labs-model-search');
   const providerStep = document.querySelector('#labs-provider-step');
   const modelStep = document.querySelector('#labs-model-step');
@@ -7168,7 +7065,9 @@ function bindModelLabs(payload = {}) {
   const tunePanel = document.querySelector('#labs-tune-panel');
   const tuneIndicator = document.querySelector('#labs-tune-indicator');
   const tuneChars = document.querySelector('#labs-tune-chars');
-  const compareModal = document.querySelector('#labs-compare-modal');
+  const compareModal = content.querySelector('#labs-compare-modal') || document.querySelector('#labs-compare-modal');
+  if (modal) document.body.appendChild(modal);
+  if (compareModal) document.body.appendChild(compareModal);
   const compareInput = document.querySelector('#labs-compare-input');
   const compareA = document.querySelector('#labs-compare-a');
   const compareB = document.querySelector('#labs-compare-b');
@@ -7313,13 +7212,18 @@ function bindModelLabs(payload = {}) {
   });
   document.querySelector('#labs-close-picker')?.addEventListener('click', closePicker);
   modal?.addEventListener('click', (event) => { if (event.target === modal) closePicker(); });
-  document.addEventListener('keydown', (event) => {
+  if (window.__zyLabsEscHandler) {
+    document.removeEventListener('keydown', window.__zyLabsEscHandler);
+  }
+  window.__zyLabsEscHandler = (event) => {
     if (event.key === 'Escape') {
       closePicker();
+      if (compareModal) compareModal.hidden = true;
       if (viewCompare && !viewCompare.hidden) switchMode('chat');
       if (tunePanel) tunePanel.hidden = true;
     }
-  });
+  };
+  document.addEventListener('keydown', window.__zyLabsEscHandler);
 
   // System Prompt drawer & counter
   const updateSystemPromptState = () => {
@@ -7874,34 +7778,6 @@ function renderUsage(payload) {
         </div>
       </div>
     </div>
-
-    <!-- 4. Raw Unredacted Audit Logs (50MB Rolling Files) Section -->
-    <div class="card" style="padding:16px; margin-top:14px;">
-      <div class="card-top" style="margin-bottom:12px; display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px;">
-        <div>
-          <div style="display:flex; align-items:center; gap:8px;">
-            <span class="kicker" style="color:var(--lime); margin:0;">AUDIT &amp; RAW TRANSACTION VAULT</span>
-            <span class="table-badge active" style="font-size:7.5px; padding:1px 5px;">50MB AUTO-ROLLING</span>
-          </div>
-          <h3 style="font-size:14px; margin:3px 0 0; font-weight:700;">Full Unredacted Payload Archive</h3>
-          <p style="font-size:11.5px; color:var(--muted); margin:2px 0 0;">Stores 100% full unredacted client requests, upstream provider payloads, raw SSE streams, and client responses.</p>
-        </div>
-        <div style="display:flex; align-items:center; gap:6px;">
-          <button class="danger-button" id="btn-delete-audit-files" type="button" style="font-size:10.5px; padding:6px 12px; display:inline-flex; align-items:center; gap:4px;">
-            <span class="material-symbols-outlined" style="font-size:14px;">delete_sweep</span> Delete Batch
-          </button>
-          <button class="secondary-button" id="btn-refresh-audit-files" type="button" style="font-size:10.5px; padding:6px 12px; display:inline-flex; align-items:center; gap:4px;">
-            <span class="material-symbols-outlined" style="font-size:14px;">refresh</span> Refresh Files
-          </button>
-        </div>
-      </div>
-
-      <div id="audit-files-table-slot" style="min-height:80px;">
-        <div style="text-align:center; padding:20px; color:var(--muted); font-size:11.5px;">
-          <span class="spinner-icon"></span> Loading audit log file catalog...
-        </div>
-      </div>
-    </div>
   `;
 }
 
@@ -8416,6 +8292,272 @@ function renderPools(payload) {
   `;
 }
 
+let latestTopologyMapPayload = null;
+let topologyModelFilter = 'all';
+let topologyAutoOrbit = true;
+let topologyRefreshTimer = null;
+
+function computeTopologyViewData(payload = {}) {
+  const events = Array.isArray(payload.events) ? payload.events : [];
+  const providers = Array.isArray(payload.providers) ? payload.providers : [];
+  const stats = payload.stats || {};
+  const sat = payload.satellite || {};
+
+  const models = Array.from(new Set(events.map((e) => String(e.model || '').trim()).filter(Boolean)));
+  const filteredEvents = topologyModelFilter !== 'all'
+    ? events.filter((e) => String(e.model || '').toLowerCase() === topologyModelFilter.toLowerCase())
+    : events;
+
+  const rowsHtml = filteredEvents.length === 0
+    ? `<tr><td colspan="4" style="text-align:center; padding:24px; color:var(--muted);">No routed model telemetry recorded yet. Send a request to watch orbital beams ignite.</td></tr>`
+    : filteredEvents.slice(0, 25).map((ev) => {
+        const eventIdx = events.indexOf(ev);
+        const isErr = String(ev.status) === 'error' || String(ev.status).startsWith('4') || String(ev.status).startsWith('5');
+        const statusCode = (ev.status === 'ok' || ev.status === 'success') ? '200' : String(ev.status || '200');
+        const locLabel = ev.geo?.isPrivate
+          ? `Origin · ${ev.geo?.city || 'Local'}`
+          : `${ev.geo?.city || 'Unknown'}, ${ev.geo?.countryCode || '--'}`;
+        const ipDisplay = ev.clientIp || '127.0.0.1';
+        const lat = Number(ev.geo?.lat ?? -6.2088);
+        const lon = Number(ev.geo?.lon ?? 106.8456);
+        const pLat = Number(ev.providerGeo?.lat ?? 37.4056);
+        const pLon = Number(ev.providerGeo?.lon ?? -122.0775);
+        return `
+          <tr class="topo3d-route-row ${isErr ? 'is-err' : ''}" data-topo-idx="${eventIdx >= 0 ? eventIdx : 0}" data-topo-lat="${lat}" data-topo-lon="${lon}" data-topo-plat="${pLat}" data-topo-plon="${pLon}" style="cursor:pointer;">
+            <td>
+              <div class="topo3d-cell-stack">
+                <code class="model-id-code topo3d-model-chip" title="${escapeHtml(ev.model || '--')}">${escapeHtml(ev.model || '--')}</code>
+                <small class="topo3d-time-sub">${escapeHtml(formatWIBTime(ev.timestamp))}</small>
+              </div>
+            </td>
+            <td>
+              <div class="topo3d-cell-stack">
+                <span class="topo3d-ip-main" title="${escapeHtml(ipDisplay)}">${escapeHtml(ipDisplay)}</span>
+                <span class="topo3d-loc-pill ${ev.geo?.isPrivate ? 'is-local' : ''}" title="${escapeHtml(locLabel)}">${escapeHtml(locLabel)}</span>
+              </div>
+            </td>
+            <td><span class="topo3d-region-sub">${escapeHtml(ev.providerGeo?.region || ev.provider || '--')}</span></td>
+            <td style="text-align:right;"><span class="table-badge ${isErr ? 'inactive' : 'active'}">${escapeHtml(statusCode)}</span></td>
+          </tr>
+        `;
+      }).join('');
+
+  return { events, providers, stats, sat, models, filteredEvents, rowsHtml };
+}
+
+function renderTopologyMap(payload = {}) {
+  latestTopologyMapPayload = payload;
+  const { events, providers, stats, sat, models, rowsHtml } = computeTopologyViewData(payload);
+
+  return `
+    <div class="topo3d-stats-strip">
+      <article class="card topo3d-stat-card">
+        <span class="stat-kicker">Server Relay Orbit</span>
+        <strong class="topo3d-stat-val" id="topo3d-stat-sat">${escapeHtml(sat.name || 'Zyrouter Orbital Core')}</strong>
+        <small class="ui-mono-muted" id="topo3d-sub-sat">${Number(sat.altitudeKm || 35786).toLocaleString('en-US')} km GEO Relay</small>
+      </article>
+      <article class="card topo3d-stat-card">
+        <span class="stat-kicker">Active Uplinks</span>
+        <strong class="topo3d-stat-val" id="topo3d-stat-active">${Number(stats.activeCount || 0)}</strong>
+        <small class="ui-mono-muted" id="topo3d-sub-active">${providers.filter((p) => p.active > 0).length}/${providers.length} cloud regions ready</small>
+      </article>
+      <article class="card topo3d-stat-card">
+        <span class="stat-kicker">Tracked Client IPs</span>
+        <strong class="topo3d-stat-val" id="topo3d-stat-ips">${Number(stats.uniqueIPs || 0)}</strong>
+        <small class="ui-mono-muted" id="topo3d-sub-ips">${Number(stats.resolvedIPCount || 0)} public · ${Number(stats.privateIPCount || 0)} local origin</small>
+      </article>
+      <article class="card topo3d-stat-card">
+        <span class="stat-kicker">Tracked Model Paths</span>
+        <strong class="topo3d-stat-val" id="topo3d-stat-models">${models.length}</strong>
+        <small class="ui-mono-muted" id="topo3d-sub-models">${events.length} recent orbital traces</small>
+      </article>
+    </div>
+
+    <div class="topo3d-grid">
+      <section class="card topo3d-stage-card">
+        <div class="topo3d-toolbar">
+          <div class="topo3d-legend">
+            <span class="topo3d-legend-item"><i class="dot-sat"></i> Satellite Relay</span>
+            <span class="topo3d-legend-item"><i class="dot-up"></i> Uplink (Client IP -> Sat)</span>
+            <span class="topo3d-legend-item"><i class="dot-down"></i> Downlink (Sat -> Provider)</span>
+          </div>
+          <div class="topo3d-controls">
+            <select id="topo3d-model-filter" class="topo3d-select" aria-label="Filter orbital routes by model">
+              <option value="all" ${topologyModelFilter === 'all' ? 'selected' : ''}>All Models (${events.length})</option>
+              ${models.map((m) => `<option value="${escapeHtml(m)}" ${topologyModelFilter === m ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('')}
+            </select>
+            <button type="button" class="secondary-button ${topologyAutoOrbit ? 'active' : ''}" id="btn-topo3d-orbit">
+              <span class="material-symbols-outlined">360</span>
+              <span>${topologyAutoOrbit ? 'Orbit On' : 'Orbit Paused'}</span>
+            </button>
+            <button type="button" class="secondary-button" id="btn-topo3d-replay">
+              <span class="material-symbols-outlined">bolt</span>
+              <span>Replay Burst</span>
+            </button>
+            <button type="button" class="secondary-button" id="btn-topo3d-reset">
+              <span class="material-symbols-outlined">center_focus_strong</span>
+              <span>Reset</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="topo3d-viewport">
+          <canvas id="topology-map-canvas" aria-label="Three.js Orbital Satellite Route Map"></canvas>
+          <div id="topology-map-overlay" class="topo3d-overlay" aria-hidden="true"></div>
+          <div id="topo3d-live-hud" class="topo3d-live-hud"></div>
+          <div class="topo3d-space-hud" aria-hidden="true">DRAG TO ORBIT · SCROLL TO ZOOM</div>
+        </div>
+      </section>
+
+      <section class="card topo3d-ledger-card">
+        <div class="card-top">
+          <div>
+            <span class="kicker">Geo Telemetry</span>
+            <h2>Client IP &amp; Model Relay Ledger</h2>
+          </div>
+          <span class="live-chip active">Async GeoIP Cache</span>
+        </div>
+        <div class="data-table-container topo3d-table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Model / Time</th>
+                <th>Client IP &amp; Origin</th>
+                <th>Upstream Cloud</th>
+                <th style="text-align:right;">Status</th>
+              </tr>
+            </thead>
+            <tbody id="topo3d-ledger-tbody">
+              ${rowsHtml}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+function bindTopologyLedgerRows() {
+  const orbitBtn = document.querySelector('#btn-topo3d-orbit');
+  document.querySelectorAll('.topo3d-route-row').forEach((row) => {
+    row.addEventListener('click', () => {
+      const lat = Number(row.dataset.topoLat);
+      const lon = Number(row.dataset.topoLon);
+      const idx = Number(row.dataset.topoIdx);
+      topologyAutoOrbit = false;
+      window.zyTopologyMap?.setAutoOrbit(false);
+      if (orbitBtn) {
+        orbitBtn.classList.remove('active');
+        const span = orbitBtn.querySelector('span:last-child');
+        if (span) span.textContent = 'Orbit Paused';
+      }
+      if (Number.isFinite(lat) && Number.isFinite(lon)) {
+        window.zyTopologyMap?.focus(lat, lon);
+      }
+      const ev = latestTopologyMapPayload?.events?.[idx];
+      if (ev) window.zyTopologyMap?.pulseRequest(ev);
+    });
+  });
+}
+
+function syncTopologyMapInPlace(payload = {}) {
+  latestTopologyMapPayload = payload;
+  const { events, providers, stats, sat, models, rowsHtml } = computeTopologyViewData(payload);
+
+  const setTxt = (sel, val) => {
+    const el = document.querySelector(sel);
+    if (el) el.textContent = val;
+  };
+  setTxt('#topo3d-stat-sat', sat.name || 'Zyrouter Orbital Core');
+  setTxt('#topo3d-sub-sat', `${Number(sat.altitudeKm || 35786).toLocaleString('en-US')} km GEO Relay`);
+  setTxt('#topo3d-stat-active', String(Number(stats.activeCount || 0)));
+  setTxt('#topo3d-sub-active', `${providers.filter((p) => p.active > 0).length}/${providers.length} cloud regions ready`);
+  setTxt('#topo3d-stat-ips', String(Number(stats.uniqueIPs || 0)));
+  setTxt('#topo3d-sub-ips', `${Number(stats.resolvedIPCount || 0)} public · ${Number(stats.privateIPCount || 0)} local origin`);
+  setTxt('#topo3d-stat-models', String(models.length));
+  setTxt('#topo3d-sub-models', `${events.length} recent orbital traces`);
+
+  const filterSelect = document.querySelector('#topo3d-model-filter');
+  if (filterSelect) {
+    if (topologyModelFilter !== 'all' && !models.includes(topologyModelFilter)) {
+      topologyModelFilter = 'all';
+    }
+    filterSelect.innerHTML = `<option value="all" ${topologyModelFilter === 'all' ? 'selected' : ''}>All Models (${events.length})</option>` +
+      models.map((m) => `<option value="${escapeHtml(m)}" ${topologyModelFilter === m ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('');
+  }
+
+  const tbody = document.querySelector('#topo3d-ledger-tbody');
+  if (tbody) {
+    tbody.innerHTML = rowsHtml;
+    bindTopologyLedgerRows();
+  }
+
+  window.zyTopologyMap?.update?.(payload, topologyModelFilter);
+}
+
+async function refreshTopologyMapInPlace() {
+  const fresh = await request('/api/topology/map').catch(() => null);
+  if (fresh && window.location.hash.slice(1) === 'topology' && document.querySelector('#topo3d-ledger-tbody')) {
+    syncTopologyMapInPlace(fresh);
+  }
+  return fresh;
+}
+
+function bindTopologyMap(payload = {}) {
+  const canvas = document.querySelector('#topology-map-canvas');
+  const overlay = document.querySelector('#topology-map-overlay');
+  const statusHudEl = document.querySelector('#topo3d-live-hud');
+  if (canvas && window.zyTopologyMap) {
+    window.zyTopologyMap.mount(canvas, overlay, payload, topologyModelFilter, { statusHudEl });
+    window.zyTopologyMap.setAutoOrbit(topologyAutoOrbit);
+  }
+
+  const filterSelect = document.querySelector('#topo3d-model-filter');
+  if (filterSelect) {
+    filterSelect.onchange = () => {
+      topologyModelFilter = filterSelect.value || 'all';
+      syncTopologyMapInPlace(latestTopologyMapPayload || payload);
+    };
+  }
+
+  const orbitBtn = document.querySelector('#btn-topo3d-orbit');
+  if (orbitBtn) {
+    orbitBtn.onclick = () => {
+      topologyAutoOrbit = !topologyAutoOrbit;
+      window.zyTopologyMap?.setAutoOrbit(topologyAutoOrbit);
+      orbitBtn.classList.toggle('active', topologyAutoOrbit);
+      const span = orbitBtn.querySelector('span:last-child');
+      if (span) span.textContent = topologyAutoOrbit ? 'Orbit On' : 'Orbit Paused';
+    };
+  }
+
+  const resetBtn = document.querySelector('#btn-topo3d-reset');
+  if (resetBtn) {
+    resetBtn.onclick = () => {
+      window.zyTopologyMap?.resetCamera();
+    };
+  }
+
+  const replayBtn = document.querySelector('#btn-topo3d-replay');
+  if (replayBtn) {
+    replayBtn.onclick = () => {
+      const evs = Array.isArray(latestTopologyMapPayload?.events) ? latestTopologyMapPayload.events : [];
+      const list = topologyModelFilter === 'all'
+        ? evs
+        : evs.filter((e) => String(e.model || '').toLowerCase() === topologyModelFilter.toLowerCase());
+      if (list.length === 0) {
+        window.zyTopologyMap?.pulseRequest({});
+        return;
+      }
+      list.slice(0, 5).forEach((ev, i) => {
+        setTimeout(() => window.zyTopologyMap?.pulseRequest(ev), i * 240);
+      });
+    };
+  }
+
+  bindTopologyLedgerRows();
+}
+
 // ─────────────────────────────────────────────────────────────
 // 6. ROUTER & VIEW RENDERER
 // ─────────────────────────────────────────────────────────────
@@ -8464,6 +8606,7 @@ async function renderView(name) {
             modelAliases: Object.keys(aliasesRes.aliases || (aliasesRes.records ? aliasesRes.records.reduce((acc, r) => { if (r.alias) acc[r.alias] = true; return acc; }, {}) : {}))
           };
         },
+        topology: () => request('/api/topology/map'),
         usage: async () => {
           const [stats, history] = await Promise.all([
             request('/api/usage/stats?period=all&days=all'),
@@ -8506,12 +8649,13 @@ async function renderView(name) {
         settings: () => request('/api/settings')
       }[name] || (() => Promise.resolve(null)))();
     if (renderSeq !== activeRenderSeq) return;
-    content.innerHTML = name === 'providers' ? renderProviders(payload) : name === 'orchestrator' ? renderCombos(payload) : name === 'keys' ? renderKeys(payload) : name === 'account-types' ? renderAccountTypes(payload) : name === 'labs' ? renderModelLabs(payload) : name === 'usage' ? renderUsage(payload) : name === 'logs' ? renderLogs(payload) : name === 'authlogs' ? renderAuthLogs(payload) : name === 'pools' ? renderPools(payload) : name === 'aliases' ? renderAliases(payload) : renderSettings(payload);
+    content.innerHTML = name === 'providers' ? renderProviders(payload) : name === 'orchestrator' ? renderCombos(payload) : name === 'keys' ? renderKeys(payload) : name === 'account-types' ? renderAccountTypes(payload) : name === 'topology' ? renderTopologyMap(payload) : name === 'labs' ? renderModelLabs(payload) : name === 'usage' ? renderUsage(payload) : name === 'logs' ? renderLogs(payload) : name === 'authlogs' ? renderAuthLogs(payload) : name === 'pools' ? renderPools(payload) : name === 'aliases' ? renderAliases(payload) : renderSettings(payload);
     
     if (name === 'settings') bindSettings();
     if (name === 'pools') bindDeployButtons();
     if (name === 'usage') bindUsageFilters();
     if (name === 'labs') bindModelLabs(payload);
+    if (name === 'topology') bindTopologyMap(payload);
     bindCreateForm(name);
     bindDeleteButtons(name);
     if (name === 'providers') {
@@ -8627,134 +8771,6 @@ function bindUsageFilters(activeDays = 'all', activeProv = '', activeModel = '')
       content.innerHTML = emptySurface(`Usage unavailable: ${error.message}`);
     }
   };
-
-  // Audit Files Vault Loader
-  const loadAuditFiles = async () => {
-    const slot = document.querySelector('#audit-files-table-slot');
-    if (!slot) return;
-    try {
-      const res = await fetch(`${apiBase}/api/audit-logs/files`, { headers: getHeaders() });
-      const data = await res.json().catch(() => ({ files: [] }));
-      const files = data.files || [];
-
-      if (files.length === 0) {
-        slot.innerHTML = `
-          <div style="text-align:center; padding:24px; color:var(--muted); font-size:11.5px; border:1px dashed var(--line); border-radius:6px;">
-            No audit log files recorded yet. Run requests to start recording unredacted transactions.
-          </div>
-        `;
-        return;
-      }
-
-      slot.innerHTML = `
-        <div class="data-table-container" style="border:1px solid var(--line); border-radius:6px;">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th style="width:90px;">Status</th>
-                <th>Log File Name</th>
-                <th style="width:120px;">File Size</th>
-                <th style="width:180px;">Last Modified</th>
-                <th class="table-cell-actions" style="width:160px; text-align:right;">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${files.map((f) => `
-                <tr>
-                  <td>
-                    <span class="table-badge ${f.isActive ? 'active' : 'inactive'}" style="font-size:7.5px;">
-                      ${f.isActive ? 'RECORDING' : 'ARCHIVED'}
-                    </span>
-                  </td>
-                  <td>
-                    <div style="display:flex; align-items:center; gap:6px;">
-                      <span class="material-symbols-outlined" style="font-size:16px; color:${f.isActive ? 'var(--lime)' : 'var(--muted)'};">description</span>
-                      <code class="model-id-code" style="font-size:11px; font-weight:600; color:var(--text-bright);">${escapeHtml(f.filename)}</code>
-                    </div>
-                  </td>
-                  <td><span class="table-cell-mono ui-text-accent">${escapeHtml(f.sizeMB || '0 MB')}</span></td>
-                  <td><span style="font-size:10.5px; font-family:var(--mono); color:var(--muted);">${escapeHtml(f.modTime ? new Date(f.modTime).toLocaleString() : '--')}</span></td>
-                  <td class="table-cell-actions" style="text-align:right;">
-                    <a href="${apiBase}/api/audit-logs/files/${encodeURIComponent(f.filename)}" target="_blank" download="${escapeHtml(f.filename)}" class="secondary-button" style="text-decoration:none; font-size:9.5px; padding:3px 8px; display:inline-flex; align-items:center; gap:4px;">
-                      <span class="material-symbols-outlined" style="font-size:12px;">download</span> Download
-                    </a>
-                    <button type="button" class="danger-button" data-audit-delete data-filename="${escapeHtml(f.filename)}" style="font-size:9.5px; padding:3px 8px; display:inline-flex; align-items:center; gap:4px;">
-                      <span class="material-symbols-outlined" style="font-size:12px;">delete</span> Delete
-                    </button>
-                  </td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-      `;
-
-      slot.querySelectorAll('[data-audit-delete]').forEach((button) => {
-        button.onclick = () => deleteAuditFile(button.dataset.filename, button);
-      });
-    } catch (err) {
-      slot.innerHTML = `<p style="color:var(--danger-text); font-size:11px; padding:12px;">Failed to load audit file list: ${escapeHtml(err.message)}</p>`;
-    }
-  };
-
-  loadAuditFiles();
-
-  const deleteAuditFile = async (filename, button) => {
-    const confirmed = await showConfirmModal({
-      title: 'DELETE AUDIT FILE',
-      kicker: 'IRREVERSIBLE DATA DELETION',
-      message: `Delete ${filename}? The raw audit payload in this file cannot be recovered.`,
-      confirmText: 'Delete File',
-      danger: true
-    });
-    if (!confirmed) return;
-    const originalText = button.innerHTML;
-    button.disabled = true;
-    button.innerHTML = '<span class="spinner-icon"></span>';
-    try {
-      await request(`/api/audit-logs/files/${encodeURIComponent(filename)}`, { method: 'DELETE' });
-      showToast(`Deleted audit file ${filename}`, 'success');
-      await loadAuditFiles();
-    } catch (error) {
-      button.disabled = false;
-      button.innerHTML = originalText;
-      showToast(`Audit delete failed: ${error.message}`, 'error');
-    }
-  };
-
-  const deleteAuditBatchBtn = document.querySelector('#btn-delete-audit-files');
-  if (deleteAuditBatchBtn) {
-    deleteAuditBatchBtn.onclick = async () => {
-      const confirmed = await showConfirmModal({
-        title: 'DELETE AUDIT BATCH',
-        kicker: 'IRREVERSIBLE DATA DELETION',
-        message: 'Delete every raw audit payload file? The active recording file will be reset and all archived payloads will be permanently removed.',
-        confirmText: 'Delete Batch',
-        danger: true
-      });
-      if (!confirmed) return;
-      const originalText = deleteAuditBatchBtn.innerHTML;
-      deleteAuditBatchBtn.disabled = true;
-      deleteAuditBatchBtn.innerHTML = '<span class="spinner-icon"></span>';
-      try {
-        const result = await request('/api/audit-logs/files', { method: 'DELETE' });
-        showToast(`Deleted ${Number(result.deleted) || 0} audit file(s)`, 'success');
-        await loadAuditFiles();
-      } catch (error) {
-        showToast(`Audit batch delete failed: ${error.message}`, 'error');
-      } finally {
-        deleteAuditBatchBtn.disabled = false;
-        deleteAuditBatchBtn.innerHTML = originalText;
-      }
-    };
-  }
-  const refreshAuditBtn = document.querySelector('#btn-refresh-audit-files');
-  if (refreshAuditBtn) {
-    refreshAuditBtn.onclick = () => {
-      loadAuditFiles();
-      showToast('Audit log file list refreshed', 'info');
-    };
-  }
 }
 
 function bindDeleteButtons(name) {
@@ -8969,7 +8985,11 @@ function getActiveProviderModels(allConnections = [], allBackendModels = [], pro
   };
 }
 function mountModalBackdrop(overlayId, html, canClose = () => true) {
-  document.getElementById(overlayId)?.remove();
+  const existing = document.getElementById(overlayId);
+  if (existing) {
+    if (typeof existing.__modalClose === 'function') existing.__modalClose();
+    else existing.remove();
+  }
   const backdrop = document.createElement('div');
   backdrop.id = overlayId;
   backdrop.className = 'modal-backdrop';
@@ -8983,6 +9003,7 @@ function mountModalBackdrop(overlayId, html, canClose = () => true) {
     document.removeEventListener('keydown', onEscKey);
     backdrop.remove();
   };
+  backdrop.__modalClose = close;
   document.addEventListener('keydown', onEscKey);
   backdrop.addEventListener('click', (e) => {
     if (e.target === backdrop && canClose()) close();
@@ -9510,6 +9531,14 @@ function bindCreateForm(name) {
     }
     if (name === 'account-types') {
       openTierModal(null);
+      return;
+    }
+    if (name === 'topology') {
+      if (document.querySelector('#topo3d-ledger-tbody')) {
+        refreshTopologyMapInPlace();
+      } else {
+        renderView('topology');
+      }
       return;
     }
     let isSaving = false;
@@ -11013,97 +11042,125 @@ function bindDeployButtons() {
   document.querySelectorAll('[data-deploy]').forEach((button) => {
     button.onclick = () => {
       const type = button.dataset.deploy;
-      const slot = document.querySelector('#deploy-form-slot');
-      if (!slot) return;
 
-      let formBody = '';
-      if (type === 'custom') {
-        formBody = `
-          <form class="inline-form deploy-form" style="margin-top:8px;">
-            <span class="kicker">NEW CUSTOM PROXY (HTTP / SOCKS5)</span>
-            <div style="display:grid; gap:8px; margin-top:6px;">
-              <label>Proxy Pool Name<input name="name" placeholder="e.g. US Residential Proxy" required /></label>
-              <label>Proxy URL<input name="proxyUrl" placeholder="http://user:pass@host:port or socks5://127.0.0.1:1080" required /></label>
-              <label>Bypass Domains (No Proxy)<input name="noProxy" placeholder="localhost, 127.0.0.1 (optional)" /></label>
-            </div>
-            <div class="form-actions" style="margin-top:10px;">
-              <button class="solid-button" type="submit">Save Proxy Pool</button>
-              <button class="cancel-button" type="button">Cancel</button>
-            </div>
-            <div class="deploy-status-container"></div>
-            <p class="form-error" role="alert"></p>
-          </form>
-        `;
-      } else if (type === 'cloudflare') {
-        formBody = `
-          <form class="inline-form deploy-form" style="margin-top:8px;">
-            <span class="kicker">CLOUDFLARE WORKERS RELAY DEPLOY</span>
-            <div style="display:grid; gap:8px; margin-top:6px;">
-              <label>Cloudflare Account ID<input name="accountId" placeholder="32-character hexadecimal Account ID" required /></label>
-              <label>Cloudflare API Token<input name="apiToken" type="password" placeholder="API Token with Workers Scripts:Edit permission" required /></label>
-              <label>Worker Project Name<input name="projectName" placeholder="relay-worker-1 (optional)" /></label>
-            </div>
-            <div class="form-actions" style="margin-top:10px;">
-              <button class="solid-button" type="submit">Deploy to Cloudflare</button>
-              <button class="cancel-button" type="button">Cancel</button>
-            </div>
-            <div class="deploy-status-container"></div>
-            <p class="form-error" role="alert"></p>
-          </form>
-        `;
-      } else if (type === 'deno') {
-        formBody = `
-          <form class="inline-form deploy-form" style="margin-top:8px;">
-            <span class="kicker">DENO DEPLOY RELAY</span>
-            <div style="display:grid; gap:8px; margin-top:6px;">
-              <label>Deno Access Token<input name="apiToken" type="password" placeholder="Deno Deploy Access Token" required /></label>
-              <label>Project Name (Optional)<input name="projectName" placeholder="relay-deno-1" /></label>
-            </div>
-            <div class="form-actions" style="margin-top:10px;">
-              <button class="solid-button" type="submit">Deploy to Deno</button>
-              <button class="cancel-button" type="button">Cancel</button>
-            </div>
-            <div class="deploy-status-container"></div>
-            <p class="form-error" role="alert"></p>
-          </form>
-        `;
-      } else if (type === 'vercel') {
-        formBody = `
-          <form class="inline-form deploy-form" style="margin-top:8px;">
-            <span class="kicker">VERCEL RELAY DEPLOY</span>
-            <div style="display:grid; gap:8px; margin-top:6px;">
-              <label>Vercel Token<input name="apiToken" type="password" placeholder="Vercel personal access token" required /></label>
+      const metaByType = {
+        custom: {
+          kicker: 'NEW CUSTOM PROXY (HTTP / SOCKS5)',
+          title: 'Add Custom Proxy Pool',
+          submitLabel: 'Save Proxy Pool',
+          fieldsHtml: `
+            <label>Proxy Pool Name<input name="name" placeholder="e.g. US Residential Proxy" required /></label>
+            <label>Proxy URL<input name="proxyUrl" placeholder="http://user:pass@host:port or socks5://127.0.0.1:1080" required /></label>
+            <label>Bypass Domains (No Proxy)<input name="noProxy" placeholder="localhost, 127.0.0.1 (optional)" /></label>
+          `,
+        },
+        cloudflare: {
+          kicker: 'CLOUDFLARE WORKERS RELAY DEPLOY',
+          title: 'Deploy Cloudflare Worker Relay',
+          submitLabel: 'Deploy to Cloudflare',
+          fieldsHtml: `
+            <label>Cloudflare Account ID<input name="accountId" placeholder="32-character hexadecimal Account ID" required /></label>
+            <label>Cloudflare API Token<input name="apiToken" type="password" placeholder="API Token with Workers Scripts:Edit permission" required /></label>
+            <label>Worker Project Name<input name="projectName" placeholder="relay-worker-1 (optional)" /></label>
+          `,
+        },
+        deno: {
+          kicker: 'DENO DEPLOY RELAY',
+          title: 'Deploy Deno Relay',
+          submitLabel: 'Deploy to Deno',
+          fieldsHtml: `
+            <label>Deno Access Token<input name="apiToken" type="password" placeholder="Deno Deploy Access Token" required /></label>
+            <label>Project Name (Optional)<input name="projectName" placeholder="relay-deno-1" /></label>
+          `,
+        },
+        vercel: {
+          kicker: 'VERCEL RELAY DEPLOY',
+          title: 'Deploy Vercel Edge Relay',
+          submitLabel: 'Deploy to Vercel',
+          fieldsHtml: `
+            <label>Vercel Token<input name="apiToken" type="password" placeholder="Vercel personal access token" required /></label>
+            <div class="form-grid-2">
               <label>Project Name (Optional)<input name="projectName" placeholder="zyrouter-relay-1" /></label>
-              <label>Deploy Mode<select name="mode"><option value="single">Single project</option><option value="bulk">Bulk projects</option></select></label>
-              <label>Project Count<input name="count" type="number" min="1" max="50" value="1" /></label>
-              <label>Delay Mode<select name="delayMode"><option value="fixed">Fixed delay</option><option value="random">Random delay</option></select></label>
-              <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+              <label>Deploy Mode
+                <select name="mode" id="vercel-deploy-mode">
+                  <option value="single">Single project</option>
+                  <option value="bulk">Bulk projects</option>
+                </select>
+              </label>
+            </div>
+            <div class="deploy-bulk-grid" id="vercel-bulk-fields" hidden>
+              <div class="form-grid-2">
+                <label>Project Count<input name="count" type="number" min="1" max="50" value="5" /></label>
+                <label>Delay Mode
+                  <select name="delayMode">
+                    <option value="fixed">Fixed delay</option>
+                    <option value="random">Random delay</option>
+                  </select>
+                </label>
+              </div>
+              <div class="form-grid-2">
                 <label>Min Delay (sec)<input name="delayMinSeconds" type="number" min="0" max="3600" value="5" /></label>
                 <label>Max Delay (sec)<input name="delayMaxSeconds" type="number" min="0" max="3600" value="10" /></label>
               </div>
             </div>
-            <div class="form-actions" style="margin-top:10px;">
-              <button class="solid-button" type="submit">Deploy to Vercel</button>
-              <button class="cancel-button" type="button">Cancel</button>
+          `,
+        },
+      };
+
+      const meta = metaByType[type];
+      if (!meta) return;
+
+      let isSubmitting = false;
+      const modalHtml = `
+        <div class="cyber-modal-card deploy-modal" role="dialog" aria-modal="true" aria-label="${escapeHtml(meta.title)}">
+          <form class="deploy-form" style="display:flex; flex-direction:column; flex:1; min-height:0;">
+            <div class="cyber-modal-head">
+              <div>
+                <span class="kicker">${escapeHtml(meta.kicker)}</span>
+                <h3>${escapeHtml(meta.title)}</h3>
+              </div>
+              <button type="button" class="alias-modal-close" id="btn-close-deploy-modal" aria-label="Close">&times;</button>
             </div>
-            <div class="deploy-status-container"></div>
-            <p class="form-error" role="alert"></p>
+            <div class="cyber-modal-body">
+              ${meta.fieldsHtml}
+              <div class="deploy-status-container"></div>
+              <p class="form-error" role="alert"></p>
+            </div>
+            <div class="cyber-modal-actions">
+              <button class="cancel-button" type="button">Cancel</button>
+              <button class="solid-button" type="submit">${escapeHtml(meta.submitLabel)}</button>
+            </div>
           </form>
-        `;
-      }
-      slot.innerHTML = `<div class="deploy-modal-backdrop"><div class="deploy-modal" role="dialog" aria-modal="true">${formBody}</div></div>`;
-      const form = slot.querySelector('form');
+        </div>
+      `;
+
+      const { backdrop, close } = mountModalBackdrop('deploy-pool-modal-overlay', modalHtml, () => !isSubmitting);
+      const form = backdrop.querySelector('form');
       if (!form) return;
       const cancelBtn = form.querySelector('.cancel-button');
+      const closeBtn = form.querySelector('#btn-close-deploy-modal');
       const submitBtn = form.querySelector('button[type="submit"]');
       const statusContainer = form.querySelector('.deploy-status-container');
       const errEl = form.querySelector('.form-error');
-      let isSubmitting = false;
+      const modeSelect = form.querySelector('#vercel-deploy-mode');
+      const bulkBox = form.querySelector('#vercel-bulk-fields');
 
-      cancelBtn.onclick = () => {
+      if (modeSelect && bulkBox) {
+        const syncBulkVisibility = () => {
+          bulkBox.hidden = modeSelect.value !== 'bulk';
+        };
+        syncBulkVisibility();
+        modeSelect.addEventListener('change', syncBulkVisibility);
+      }
+
+      const handleSafeClose = () => {
         if (isSubmitting) return;
-        slot.innerHTML = '';
+        close();
       };
+      if (cancelBtn) cancelBtn.onclick = handleSafeClose;
+      if (closeBtn) closeBtn.onclick = handleSafeClose;
+
+      form.querySelector('input:not([type="hidden"])')?.focus();
 
       form.onsubmit = async (event) => {
         event.preventDefault();
@@ -11115,7 +11172,8 @@ function bindDeployButtons() {
         const values = Object.fromEntries(new FormData(form).entries());
         submitBtn.disabled = true;
         cancelBtn.disabled = true;
-        form.querySelectorAll('input').forEach((input) => { input.disabled = true; });
+        if (closeBtn) closeBtn.disabled = true;
+        form.querySelectorAll('input, select').forEach((el) => { el.disabled = true; });
         errEl.textContent = '';
 
         const originalBtnHtml = submitBtn.innerHTML;
@@ -11135,7 +11193,7 @@ function bindDeployButtons() {
           if (type === 'vercel') {
             bodyPayload.vercelToken = values.apiToken || values.vercelToken || values.token || '';
             bodyPayload.apiToken = bodyPayload.vercelToken;
-            if (values.mode === 'bulk' || Number(values.count || 1) > 1) {
+            if (values.mode === 'bulk') {
               endpoint = '/api/proxy-pools/vercel-deploy/jobs';
               bodyPayload = {
                 vercelToken: bodyPayload.vercelToken,
@@ -11190,20 +11248,22 @@ function bindDeployButtons() {
             if (!jobId) throw new Error('Vercel deployment job did not return an ID');
             await waitForVercelDeployJob(jobId, statusContainer);
           }
-          
-          statusContainer.innerHTML = '';
-          slot.innerHTML = `<p class="result-line" style="color:var(--lime); padding:10px 0;"><span class="icon-indicator" style="color:var(--lime);">&#10003;</span> ${type === 'vercel' && endpoint.endsWith('/jobs') ? 'Bulk Vercel deployment completed.' : 'Proxy pool deployed and saved.'}</p>`;
+
+          isSubmitting = false;
+          close();
           showToast(type === 'vercel' && endpoint.endsWith('/jobs') ? 'Bulk Vercel deployment completed.' : 'Proxy pool deployed and saved.', 'success');
           await renderView('pools');
         } catch (error) {
+          isSubmitting = false;
           statusContainer.innerHTML = '';
           errEl.textContent = error.message;
-        } finally {
-          isSubmitting = false;
-          submitBtn.disabled = false;
-          submitBtn.innerHTML = originalBtnHtml;
-          cancelBtn.disabled = false;
-          form.querySelectorAll('input').forEach((input) => { input.disabled = false; });
+          if (document.body.contains(form)) {
+            submitBtn.disabled = false;
+            submitBtn.innerHTML = originalBtnHtml;
+            cancelBtn.disabled = false;
+            if (closeBtn) closeBtn.disabled = false;
+            form.querySelectorAll('input, select').forEach((el) => { el.disabled = false; });
+          }
         }
       };
     };
@@ -11653,16 +11713,10 @@ function bindSettings() {
   const dbStatusEl = document.querySelector('#db-backup-status');
   const appearanceResult = document.querySelector('#appearance-result');
   const appearanceDraft = normalizeDashboardAppearance(json ? JSON.parse(json.value || '{}') : {});
-  const backgroundPreview = document.querySelector('#appearance-background-preview');
   const brandIconPreview = document.querySelector('#brand-icon-preview');
   const faviconPreview = document.querySelector('#favicon-preview');
 
   const updateAppearancePreviews = () => {
-    if (backgroundPreview) {
-      backgroundPreview.style.backgroundImage = appearanceDraft.backgroundImage ? `url("${appearanceDraft.backgroundImage}")` : 'none';
-      backgroundPreview.classList.toggle('has-image', Boolean(appearanceDraft.backgroundImage));
-      backgroundPreview.querySelector('span').textContent = appearanceDraft.backgroundImage ? 'Compressed preview' : 'No custom background';
-    }
     if (brandIconPreview) {
       if (appearanceDraft.brandIcon) brandIconPreview.src = appearanceDraft.brandIcon;
       else brandIconPreview.removeAttribute('src');
@@ -11675,11 +11729,6 @@ function bindSettings() {
     }
   };
 
-  const updateRangeOutput = (input, output, suffix = '') => {
-    if (!input || !output) return;
-    output.textContent = suffix === '%' ? `${Math.round(Number(input.value) * 100)}%` : `${input.value}${suffix}`;
-  };
-
   const bindImageInput = (inputId, key, options) => {
     const input = document.querySelector(inputId);
     if (!input) return;
@@ -11688,7 +11737,7 @@ function bindSettings() {
       input.value = '';
       if (!file) return;
       try {
-        if (appearanceResult) appearanceResult.textContent = `Compressing ${key === 'backgroundImage' ? 'background' : key === 'brandIcon' ? 'brand icon' : 'website icon'}...`;
+        if (appearanceResult) appearanceResult.textContent = `Compressing ${key === 'brandIcon' ? 'brand icon' : 'website icon'}...`;
         appearanceDraft[key] = await compressImageFile(file, options);
         updateAppearancePreviews();
         if (appearanceResult) appearanceResult.textContent = 'Compressed locally. Save Appearance to persist it.';
@@ -11700,50 +11749,9 @@ function bindSettings() {
   };
 
   updateAppearancePreviews();
-  bindImageInput('#appearance-background-file', 'backgroundImage', { maxDimension: 2200, maxBytes: 900 * 1024 });
   bindImageInput('#brand-icon-file', 'brandIcon', { maxDimension: 512, maxBytes: 2 * 1024 * 1024 });
   bindImageInput('#favicon-file', 'favicon', { maxDimension: 256, maxBytes: 256 * 1024, outputType: 'image/png' });
 
-  const backgroundOpacity = document.querySelector('#background-opacity');
-  const backgroundOpacityValue = document.querySelector('#background-opacity-value');
-  const backgroundBlur = document.querySelector('#background-blur');
-  const backgroundBlurValue = document.querySelector('#background-blur-value');
-  if (backgroundOpacity) {
-    backgroundOpacity.oninput = () => {
-      appearanceDraft.backgroundOpacity = Number(backgroundOpacity.value);
-      updateRangeOutput(backgroundOpacity, backgroundOpacityValue, '%');
-      applyDashboardCustomization(appearanceDraft);
-    };
-  }
-  if (backgroundBlur) {
-    backgroundBlur.oninput = () => {
-      appearanceDraft.backgroundBlur = Number(backgroundBlur.value);
-      updateRangeOutput(backgroundBlur, backgroundBlurValue, 'px');
-      applyDashboardCustomization(appearanceDraft);
-    };
-  }
-  const glassEnabled = document.querySelector('#glass-enabled');
-  if (glassEnabled) glassEnabled.onchange = () => {
-    appearanceDraft.glassEnabled = glassEnabled.checked;
-    applyDashboardCustomization(appearanceDraft);
-  };
-  const glassDepth = document.querySelector('#glass-depth');
-  if (glassDepth) glassDepth.onchange = () => {
-    appearanceDraft.glassDepth = glassDepth.value === 'strong' ? 'strong' : 'subtle';
-    applyDashboardCustomization(appearanceDraft);
-  };
-  const glassSurfaceColor = document.querySelector('#glass-surface-color');
-  if (glassSurfaceColor) glassSurfaceColor.oninput = () => {
-    appearanceDraft.glassSurfaceColor = isHexColor(glassSurfaceColor.value) ? glassSurfaceColor.value : DASHBOARD_APPEARANCE_DEFAULTS.glassSurfaceColor;
-    applyDashboardCustomization(appearanceDraft);
-  };
-  const glassSurfaceOpacity = document.querySelector('#glass-surface-opacity');
-  const glassSurfaceOpacityValue = document.querySelector('#glass-surface-opacity-value');
-  if (glassSurfaceOpacity) glassSurfaceOpacity.oninput = () => {
-    appearanceDraft.glassSurfaceOpacity = Number(glassSurfaceOpacity.value);
-    updateRangeOutput(glassSurfaceOpacity, glassSurfaceOpacityValue, '%');
-    applyDashboardCustomization(appearanceDraft);
-  };
   const brandName = document.querySelector('#brand-name');
   if (brandName) brandName.oninput = () => {
     appearanceDraft.brandName = brandName.value;
@@ -11754,11 +11762,6 @@ function bindSettings() {
     appearanceDraft.brandSubtitle = brandSubtitle.value;
     applyDashboardCustomization(appearanceDraft);
   };
-  document.querySelector('#clear-background')?.addEventListener('click', () => {
-    appearanceDraft.backgroundImage = '';
-    updateAppearancePreviews();
-    applyDashboardCustomization(appearanceDraft);
-  });
   document.querySelector('#clear-brand-icon')?.addEventListener('click', () => {
     appearanceDraft.brandIcon = '';
     updateAppearancePreviews();
@@ -11779,6 +11782,7 @@ function bindSettings() {
       try {
         const payload = JSON.parse(json.value || '{}');
         Object.assign(payload, normalizeDashboardAppearance(appearanceDraft));
+        payload.backgroundImage = '';
         const response = await fetch(`${apiBase}/api/settings`, {
           method: 'PUT',
           headers: { ...getHeaders(), 'Content-Type': 'application/json' },
@@ -12381,18 +12385,19 @@ function openPayloadInspectorDrawer(reqData = {}) {
   `;
 
   document.body.appendChild(overlay);
+  const handleEscape = (e) => {
+    if (e.key === 'Escape') closeDrawer();
+  };
+  const closeDrawer = () => {
+    document.removeEventListener('keydown', handleEscape);
+    overlay.remove();
+  };
+  overlay.__modalClose = closeDrawer;
   overlay.onclick = (e) => {
-    if (e.target === overlay) overlay.remove();
+    if (e.target === overlay) closeDrawer();
   };
   const closeBtn = overlay.querySelector('#btn-close-payload-drawer');
-  if (closeBtn) closeBtn.onclick = () => overlay.remove();
-
-  const handleEscape = (e) => {
-    if (e.key === 'Escape') {
-      overlay.remove();
-      document.removeEventListener('keydown', handleEscape);
-    }
-  };
+  if (closeBtn) closeBtn.onclick = closeDrawer;
   document.addEventListener('keydown', handleEscape);
 
   const copyBtn = overlay.querySelector('#btn-copy-raw-json');
@@ -12405,9 +12410,39 @@ function openPayloadInspectorDrawer(reqData = {}) {
   }
 }
 
+function closeTransientModals() {
+  [
+    'deploy-pool-modal-overlay',
+    'labs-model-modal',
+    'labs-compare-modal',
+    'provider-modal-overlay',
+    'alias-modal-overlay',
+    'combo-modal-overlay',
+    'generic-create-modal-overlay',
+    'key-policy-modal-overlay',
+    'tier-edit-modal',
+    'manage-tier-models-modal',
+    'payload-drawer-overlay',
+    'reveal-key-modal-overlay',
+  ].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (typeof el.__modalClose === 'function') el.__modalClose();
+    else el.remove();
+  });
+  if (window.__zyLabsEscHandler) {
+    document.removeEventListener('keydown', window.__zyLabsEscHandler);
+    window.__zyLabsEscHandler = null;
+  }
+}
+
 function setView(name) {
+  closeTransientModals();
   window.location.hash = name;
   const baseName = name.startsWith('provider/') ? 'providers' : name;
+  if (baseName !== 'topology') {
+    window.zyTopologyMap?.destroy?.();
+  }
   const data = views[baseName] || views.overview;
   document.querySelectorAll('.dock-item').forEach((item) => item.classList.toggle('active', item.dataset.view === baseName));
   overview.classList.toggle('hidden', name !== 'overview');
@@ -12418,6 +12453,8 @@ function setView(name) {
     document.querySelector('#generic-title').textContent = data[1];
     document.querySelector('#generic-subtitle').textContent = data[2];
     document.querySelector('#generic-action').textContent = data[3];
+    const actionIcon = document.querySelector('#generic-action-button .material-symbols-outlined');
+    if (actionIcon) actionIcon.textContent = baseName === 'topology' ? 'refresh' : 'add';
     renderView(name);
   } else {
     loadOverview();
@@ -13352,10 +13389,23 @@ async function loadOverview() {
           }
           if (!provMap.has(rawProv)) {
             const nodeStat = statForProvider(rawProv);
+            const catMeta = KNOWN_PROVIDER_CATALOG.find((p) => p.id === rawProv || p.id === cleanProvKey || rawProv.startsWith(p.id));
+            const resolvedPrefix = providerPrefix || catMeta?.alias || rawProv;
+            const aliasSet = new Set([
+              rawProv,
+              cleanProvKey,
+              friendlyName.toLowerCase(),
+              resolvedPrefix.toLowerCase(),
+              catMeta?.alias ? String(catMeta.alias).toLowerCase() : '',
+              catMeta?.name ? String(catMeta.name).split('(')[0].trim().toLowerCase() : '',
+              rawProv.startsWith('openai-compatible') ? 'openai compatible' : '',
+              rawProv.startsWith('anthropic-compatible') ? 'anthropic compatible' : '',
+            ].filter(Boolean));
             provMap.set(rawProv, {
               provId: c.provider,
               name: friendlyName,
-              prefix: providerPrefix,
+              prefix: resolvedPrefix,
+              aliases: Array.from(aliasSet),
               iconKey: cleanProvKey,
               conns: [],
               activeCount: Number(nodeStat.active) || 0,
@@ -13369,11 +13419,15 @@ async function loadOverview() {
           if (!rawID) return;
           const nodeStat = findProviderStat(node.id);
           if (!provMap.has(rawID)) {
+            const cName = String(node.name || node.prefix || 'Custom Node').split('(')[0].trim();
+            const cPrefix = node.prefix || '';
+            const cAliases = [rawID, cName.toLowerCase(), cPrefix.toLowerCase(), rawID.startsWith('anthropic') ? 'anthropic compatible' : 'openai compatible'].filter(Boolean);
             provMap.set(rawID, {
               provId: node.id,
-              name: String(node.name || node.prefix || 'Custom Node').split('(')[0].trim(),
-              prefix: node.prefix || '',
-              iconKey: 'openai',
+              name: cName,
+              prefix: cPrefix,
+              aliases: cAliases,
+              iconKey: rawID.startsWith('anthropic') ? 'anthropic' : 'openai',
               conns: [],
               activeCount: Number(nodeStat?.active) || Number(nodeStat?.total) || 0,
               hasStats: Boolean(nodeStat),
@@ -13397,10 +13451,19 @@ async function loadOverview() {
             : (rawID.startsWith('anthropic-compatible-')
               ? `Custom Claude (${rawID.slice(-4)})`
               : (cat?.name || providerID));
+          const pAliases = [
+            rawID,
+            String(nodeName || fallbackName).toLowerCase(),
+            String(customNodeMap.get(rawID)?.prefix || cat?.alias || '').toLowerCase(),
+            cat?.name ? String(cat.name).split('(')[0].trim().toLowerCase() : '',
+            rawID.startsWith('openai-compatible-') ? 'openai compatible' : '',
+            rawID.startsWith('anthropic-compatible-') ? 'anthropic compatible' : '',
+          ].filter(Boolean);
           provMap.set(rawID, {
             provId: providerID,
             name: nodeName || fallbackName,
-            prefix: customNodeMap.get(rawID)?.prefix || '',
+            prefix: customNodeMap.get(rawID)?.prefix || cat?.alias || providerID,
+            aliases: pAliases,
             iconKey: rawID.startsWith('anthropic') ? 'anthropic' : (rawID.startsWith('openai') ? 'openai' : rawID),
             conns: [],
             activeCount: Number(nodeStat.active) || 0,
@@ -13446,7 +13509,7 @@ async function loadOverview() {
             const activeCount = p.renderActiveCount;
             const statusText = p.isPublic && activeCount === 0 ? '● Public / Free' : (activeCount > 0 ? `● ${activeCount} Active` : 'Offline');
             return `
-              <div class="mesh-node provider-node" data-provider-id="${escapeHtml(p.provId)}" data-provider-name="${escapeHtml((p.name || '').toLowerCase())}" data-provider-prefix="${escapeHtml((p.prefix || '').toLowerCase())}" style="cursor:pointer;">
+              <div class="mesh-node provider-node" data-provider-id="${escapeHtml(p.provId)}" data-provider-name="${escapeHtml((p.name || '').toLowerCase())}" data-provider-prefix="${escapeHtml((p.prefix || '').toLowerCase())}" data-provider-aliases="${escapeHtml((Array.isArray(p.aliases) ? p.aliases : []).join('|'))}" style="cursor:pointer;">
                 ${renderProviderIcon(p.iconKey || p.provId)}
                 <div class="mesh-node-info">
                   <strong>${escapeHtml(p.name)}</strong>
@@ -13486,19 +13549,43 @@ async function loadOverview() {
 
 const meshPositionSeeds = new Map();
 let meshActiveRequests = [];
+const meshRecentPulses = new Map();
+let meshStreamInitialized = false;
+const seenMeshStreamRequestIds = new Set();
+
+function normalizeMeshToken(value) {
+  return String(value || '')
+    .toLowerCase()
+    .trim()
+    .replace(/[\s_]+/g, '-');
+}
 
 function meshRequestMatchesNode(node, request) {
   const providerID = String(node.dataset.providerId || '').toLowerCase().trim();
   const providerName = String(node.dataset.providerName || '').toLowerCase().trim();
   const providerPrefix = String(node.dataset.providerPrefix || '').toLowerCase().trim();
+  const extraAliases = String(node.dataset.providerAliases || '')
+    .split('|')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  const candidates = new Set([providerID, providerName, providerPrefix, ...extraAliases].filter(Boolean));
+  const normalizedCandidates = new Set(Array.from(candidates).map(normalizeMeshToken).filter(Boolean));
+
   const requestProvider = String(request?.provider || '').toLowerCase().trim();
   const requestModel = String(request?.model || '').toLowerCase().trim();
   const modelPrefix = requestModel.includes('/') ? requestModel.split('/')[0].trim() : '';
 
-  if (requestProvider && [providerID, providerName, providerPrefix].includes(requestProvider)) {
-    return true;
+  if (requestProvider) {
+    if (candidates.has(requestProvider) || normalizedCandidates.has(normalizeMeshToken(requestProvider))) {
+      return true;
+    }
   }
-  return Boolean(modelPrefix && [providerID, providerName, providerPrefix].includes(modelPrefix));
+  if (modelPrefix) {
+    if (candidates.has(modelPrefix) || normalizedCandidates.has(normalizeMeshToken(modelPrefix))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function meshRequestPacketCount(request) {
@@ -13744,9 +13831,10 @@ function drawMeshLines() {
     pathsHtml += `<path data-path-provider-id="${escapedPid}" d="${d}" class="mesh-path-base" />`;
     pathsHtml += `<path data-path-provider-id="${escapedPid}" d="${d}" class="mesh-path-laser-pulse" />`;
     for (let packetIndex = 0; packetIndex < MESH_PACKET_SLOTS; packetIndex += 1) {
-      const delay = (packetIndex / MESH_PACKET_SLOTS) * 0.8;
-      pathsHtml += `<circle data-packet-index="${packetIndex}" class="mesh-packet mesh-packet-out" r="3.5"><animateMotion dur="1.1s" begin="${delay.toFixed(3)}s" repeatCount="indefinite" path="${reverseD}" /></circle>`;
-      pathsHtml += `<circle data-packet-index="${packetIndex}" class="mesh-packet mesh-packet-in" r="3"><animateMotion dur="1.1s" begin="${(delay + 0.58).toFixed(3)}s" repeatCount="indefinite" path="${d}" /></circle>`;
+      pathsHtml += `<circle data-packet-index="${packetIndex}" data-dir="out" cx="${hubX.toFixed(1)}" cy="${hubY.toFixed(1)}" r="7.5" class="mesh-packet-halo mesh-packet-halo-out" />`;
+      pathsHtml += `<circle data-packet-index="${packetIndex}" data-dir="out" cx="${hubX.toFixed(1)}" cy="${hubY.toFixed(1)}" r="4" class="mesh-packet mesh-packet-out" />`;
+      pathsHtml += `<circle data-packet-index="${packetIndex}" data-dir="in" cx="${nodeX.toFixed(1)}" cy="${nodeY.toFixed(1)}" r="7.5" class="mesh-packet-halo mesh-packet-halo-in" />`;
+      pathsHtml += `<circle data-packet-index="${packetIndex}" data-dir="in" cx="${nodeX.toFixed(1)}" cy="${nodeY.toFixed(1)}" r="4" class="mesh-packet mesh-packet-in" />`;
     }
     pathsHtml += '</g>';
   });
@@ -13755,46 +13843,150 @@ function drawMeshLines() {
   syncMeshRealtimeState();
 }
 
+let meshAnimationFrameId = null;
+
+function stepMeshPackets(nowMs) {
+  const activeGroups = Array.from(document.querySelectorAll('.mesh-connection-group.active'));
+  if (activeGroups.length === 0) {
+    meshAnimationFrameId = null;
+    return;
+  }
+  const dashOffset = -((nowMs / 28) % 32);
+  activeGroups.forEach((group) => {
+    const laser = group.querySelector('.mesh-path-laser-pulse');
+    if (!laser || typeof laser.getTotalLength !== 'function') return;
+    laser.style.strokeDashoffset = `${dashOffset.toFixed(2)}`;
+    const totalLen = laser.getTotalLength();
+    if (!Number.isFinite(totalLen) || totalLen <= 1) return;
+
+    const visibleIndices = new Set();
+    group.querySelectorAll('.mesh-packet.packet-visible').forEach((pk) => {
+      visibleIndices.add(Number(pk.dataset.packetIndex));
+    });
+
+    visibleIndices.forEach((idx) => {
+      const phase = ((nowMs / 950) + (idx / MESH_PACKET_SLOTS)) % 1;
+      const outProgress = 1 - phase; // Hub -> Provider (incoming request forwarded upstream)
+      const inProgress = ((phase + 0.5) % 1); // Provider -> Hub (outcome response returned)
+      try {
+        const outPt = laser.getPointAtLength(totalLen * outProgress);
+        const inPt = laser.getPointAtLength(totalLen * inProgress);
+        group.querySelectorAll(`[data-packet-index="${idx}"][data-dir="out"]`).forEach((el) => {
+          el.setAttribute('cx', outPt.x.toFixed(2));
+          el.setAttribute('cy', outPt.y.toFixed(2));
+        });
+        group.querySelectorAll(`[data-packet-index="${idx}"][data-dir="in"]`).forEach((el) => {
+          el.setAttribute('cx', inPt.x.toFixed(2));
+          el.setAttribute('cy', inPt.y.toFixed(2));
+        });
+      } catch {}
+    });
+  });
+  meshAnimationFrameId = window.requestAnimationFrame(stepMeshPackets);
+}
+
+function ensureMeshPacketLoop(hasActive) {
+  if (!hasActive) {
+    if (meshAnimationFrameId !== null) {
+      window.cancelAnimationFrame(meshAnimationFrameId);
+      meshAnimationFrameId = null;
+    }
+    return;
+  }
+  if (meshAnimationFrameId === null) {
+    meshAnimationFrameId = window.requestAnimationFrame(stepMeshPackets);
+  }
+}
+
+function getActiveMeshTraffic() {
+  const now = Date.now();
+  const livePulses = [];
+  for (const [key, item] of meshRecentPulses.entries()) {
+    if (item.expiresAt <= now) {
+      meshRecentPulses.delete(key);
+    } else {
+      livePulses.push(item.request);
+    }
+  }
+  return [...meshActiveRequests, ...livePulses];
+}
+
+function triggerMeshCompletionPulse(req) {
+  if (!req || (!req.provider && !req.model)) return;
+  const key = String(req.id || `${req.timestamp || ''}|${req.provider || ''}|${req.model || ''}`);
+  const pulseEntry = {
+    request: {
+      provider: req.provider || '',
+      model: req.model || '',
+      count: 2,
+    },
+    expiresAt: Date.now() + 2200,
+  };
+  meshRecentPulses.set(key, pulseEntry);
+  syncMeshRealtimeState();
+  window.setTimeout(() => {
+    const current = meshRecentPulses.get(key);
+    if (current && current.expiresAt <= Date.now()) {
+      meshRecentPulses.delete(key);
+      syncMeshRealtimeState();
+    }
+  }, 2250);
+}
+
 function syncMeshRealtimeState() {
+  const container = document.querySelector('#cyber-mesh-container');
   const statusBadge = document.querySelector('#mesh-live-status');
   const latencyBadge = document.querySelector('#mesh-core-latency');
   const providers = Array.from(document.querySelectorAll('.mesh-providers-col .mesh-node'));
   const groups = Array.from(document.querySelectorAll('.mesh-connection-group'));
 
-  if (meshActiveRequests.length === 0) {
+  const combinedRequests = getActiveMeshTraffic();
+  const inFlightCount = meshActiveRequests.reduce((sum, item) => sum + (Number(item?.count) || 1), 0);
+  const pulseCount = Math.max(0, combinedRequests.length - meshActiveRequests.length);
+  const hasTraffic = combinedRequests.length > 0;
+  if (container) container.classList.toggle('has-active-traffic', hasTraffic);
+
+  if (!hasTraffic) {
     providers.forEach((p) => p.classList.remove('active'));
     groups.forEach((group) => {
       group.classList.remove('active');
-      group.querySelectorAll('.mesh-packet').forEach((packet) => packet.classList.remove('packet-visible'));
+      group.querySelectorAll('.mesh-packet, .mesh-packet-halo').forEach((packet) => packet.classList.remove('packet-visible'));
     });
     if (statusBadge) {
       statusBadge.className = 'live-chip';
       statusBadge.textContent = 'Standby';
     }
     if (latencyBadge) latencyBadge.textContent = 'Idle';
+    ensureMeshPacketLoop(false);
     return;
   }
 
   if (statusBadge) {
     statusBadge.className = 'live-chip active';
-    statusBadge.textContent = `${meshActiveRequests.length} Active`;
+    statusBadge.textContent = inFlightCount > 0 ? `${inFlightCount} Active` : `Serving (${pulseCount})`;
   }
-  if (latencyBadge) latencyBadge.textContent = `${meshActiveRequests.length} active`;
+  if (latencyBadge) {
+    latencyBadge.textContent = inFlightCount > 0 ? `${inFlightCount} active` : 'Serving';
+  }
 
   providers.forEach((p) => {
-    const isActive = meshActiveRequests.some((request) => meshRequestMatchesNode(p, request));
+    const isActive = combinedRequests.some((request) => meshRequestMatchesNode(p, request));
     p.classList.toggle('active', isActive);
     const pid = (p.dataset.providerId || '').toLowerCase();
     const group = groups.find((candidate) => (candidate.dataset.groupProviderId || '').toLowerCase() === pid);
     if (!group) return;
-    const packetCount = meshActiveRequests
-      .filter((request) => meshRequestMatchesNode(p, request))
-      .reduce((sum, request) => sum + meshRequestPacketCount(request), 0);
+    const packetCount = Math.min(
+      MESH_PACKET_SLOTS,
+      combinedRequests
+        .filter((request) => meshRequestMatchesNode(p, request))
+        .reduce((sum, request) => sum + meshRequestPacketCount(request), 0)
+    );
     group.classList.toggle('active', packetCount > 0);
-    group.querySelectorAll('.mesh-packet').forEach((packet) => {
+    group.querySelectorAll('.mesh-packet, .mesh-packet-halo').forEach((packet) => {
       packet.classList.toggle('packet-visible', Number(packet.dataset.packetIndex) < packetCount);
     });
   });
+  ensureMeshPacketLoop(true);
 }
 
 function updateMeshRealtimeState(activeRequests = []) {
@@ -14104,8 +14296,49 @@ startStream('/api/usage/stream', (payload) => {
     window.zyLiquidScene.pulse('info');
   }
 
+  const hadStreamInitialized = meshStreamInitialized;
+  meshStreamInitialized = true;
+
   if (Array.isArray(payload.recentRequests) && payload.recentRequests.length > 0) {
-    const topReq = sortRecentRequests(payload.recentRequests)[0];
+    const sortedRecent = sortRecentRequests(payload.recentRequests);
+    const topReq = sortedRecent[0];
+    if (!hadStreamInitialized) {
+      sortedRecent.forEach((item) => {
+        const sid = String(item.id || `${item.timestamp}_${item.provider}_${item.model}`);
+        seenMeshStreamRequestIds.add(sid);
+      });
+    } else {
+      const topStreamId = String(topReq.id || `${topReq.timestamp}_${topReq.provider}_${topReq.model}`);
+      if (!seenMeshStreamRequestIds.has(topStreamId)) {
+        seenMeshStreamRequestIds.add(topStreamId);
+        if (seenMeshStreamRequestIds.size > 120) {
+          const oldest = seenMeshStreamRequestIds.values().next().value;
+          seenMeshStreamRequestIds.delete(oldest);
+        }
+        triggerMeshCompletionPulse(topReq);
+        if (window.location.hash.slice(1) === 'topology') {
+          const matchedProv = (latestTopologyMapPayload?.providers || []).find(
+            (p) => String(p.id || '').toLowerCase() === String(topReq.provider || '').toLowerCase()
+          );
+          const fallbackEvent = {
+            model: topReq.model,
+            provider: topReq.provider,
+            status: topReq.status,
+            clientIp: topReq.clientIp,
+            providerGeo: matchedProv ? { region: matchedProv.region, lat: matchedProv.lat, lon: matchedProv.lon } : undefined,
+          };
+          clearTimeout(topologyRefreshTimer);
+          topologyRefreshTimer = setTimeout(async () => {
+            if (window.location.hash.slice(1) !== 'topology') return;
+            const fresh = await refreshTopologyMapInPlace();
+            const resolvedEv = (fresh?.events || []).find(
+              (ev) => (topReq.id && ev.id === topReq.id) || (ev.model === topReq.model && ev.provider === topReq.provider)
+            );
+            window.zyTopologyMap?.pulseRequest?.(resolvedEv || fallbackEvent);
+          }, 90);
+        }
+      }
+    }
 
     // 1. Update In-Memory Cache for Usage Ledger
     if (cachedUsagePayload) {

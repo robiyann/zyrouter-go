@@ -24,11 +24,10 @@
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" />
     <link rel="stylesheet" href="https://fonts.googleapis.com/icon?family=Material+Icons" />
-    <link rel="stylesheet" href="./styles.css?v=2.12.2" />
+    <link rel="stylesheet" href="./styles.css?v=2.14.8" />
   </head>
   <body>
     <canvas id="liquid-glass-canvas" aria-hidden="true"></canvas>
-    <div id="theme-background" class="theme-background" aria-hidden="true"></div>
     <div class="room-shell" id="room-shell">
       <script>
         (() => {
@@ -107,6 +106,10 @@
           <div class="nav-group">
             <div class="nav-group-title">Telemetry</div>
             <nav class="dock-nav">
+              <button type="button" class="dock-item" data-view="topology" title="Topology Map" aria-label="Topology Map">
+                <span class="material-symbols-outlined nav-icon">public</span>
+                <span class="dock-label">Topology Map</span>
+              </button>
               <button type="button" class="dock-item" data-view="usage" title="Usage Ledger" aria-label="Usage Ledger">
                 <span class="material-symbols-outlined nav-icon">analytics</span>
                 <span class="dock-label">Usage Ledger</span>
@@ -141,11 +144,10 @@
           <div class="engine-status-card">
             <div class="status-indicator-row">
               <span class="pulse-ring"></span>
-              <span class="status-label">Engine Online</span>
+              <span class="status-label zyrouter-version-text">Zyrouter v1.8.4</span>
             </div>
-            <span class="engine-port-badge engine-port-mirror">:--</span>
           </div>
-          <span class="rail-status-dot" title="Engine Online" aria-hidden="true"></span>
+          <span class="rail-status-dot" title="Zyrouter Live" aria-hidden="true"></span>
           <button type="button" class="avatar" title="Session & sign out" aria-label="Account and sign out">
             <span class="material-symbols-outlined">admin_panel_settings</span>
           </button>
@@ -161,7 +163,7 @@
               <span class="material-symbols-outlined">dock_to_left</span>
             </button>
             <div class="header-context">
-              <strong id="breadcrumb">OVERVIEW</strong>
+              <strong id="breadcrumb">WELCOME, ADMIN</strong>
               <span class="header-live-date" id="header-live-date"></span>
             </div>
           </div>
@@ -201,8 +203,7 @@
               <div class="bento-hero-top">
                 <span class="overview-hero-pill">
                   <span class="pulse-dot emerald"></span>
-                  <span>Engine Online</span>
-                  <span class="engine-port-badge bento-hero-port" id="engine-port-badge">:--</span>
+                  <span id="zyrouter-version-badge" class="zyrouter-version-text">Zyrouter v1.8.4</span>
                 </span>
               </div>
 
@@ -423,7 +424,8 @@
         </section>
       </main>
     </div>
-    <script type="module" src="./liquid-scene.js?v=2.12.2"></script>
-    <script src="./app.js?v=2.12.2"></script>
+    <script type="module" src="./liquid-scene.js?v=2.14.8"></script>
+    <script type="module" src="./topology-map.js?v=2.14.8"></script>
+    <script src="./app.js?v=2.14.8"></script>
   </body>
 </html>

@@ -389,7 +389,7 @@ func (t *Tracker) scheduleBroadcastLocked(repo *db.Repo) {
 		t.broadcastDebounce.Stop()
 	}
 
-	t.broadcastDebounce = time.AfterFunc(50*time.Millisecond, func() {
+	t.broadcastDebounce = time.AfterFunc(12*time.Millisecond, func() {
 		t.mu.RLock()
 		snapshot := t.snapshotLocked()
 		t.mu.RUnlock()

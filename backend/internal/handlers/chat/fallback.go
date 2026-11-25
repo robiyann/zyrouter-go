@@ -14,7 +14,6 @@ import (
 	"time"
 	"zyrouter/backend/internal/log"
 
-	"zyrouter/backend/internal/auditlog"
 	"zyrouter/backend/internal/auth"
 	"zyrouter/backend/internal/middleware"
 	"zyrouter/backend/internal/models"
@@ -567,31 +566,6 @@ func (h *ChatHandler) tryForwardWithConnection(
 			"response":     map[string]any{"error": detailedErrMsg, "raw": errBodyStr},
 		})
 		_ = h.Repo.InsertRequestDetail(reqID, provider, model, connectionID, "error", string(reqData))
-		auditlog.Get().Log(&auditlog.AuditEntry{
-			ID:             reqID,
-			Timestamp:      now.Format(time.RFC3339Nano),
-			Endpoint:       endpoint,
-			Provider:       provider,
-			Model:          model,
-			ConnectionID:   connectionID,
-			APIKey:         apiKey,
-			ClientAPIKey:   auditMetadata.ClientAPIKey,
-			APIKeyID:       auditMetadata.APIKeyID,
-			ClientIdentity: auditMetadata.ClientIdentity,
-			ClientIP:       auditMetadata.ClientIP,
-			Status:         "error",
-			StatusCode:     statusCode,
-			DurationMs:     latencyMs,
-			ClientRequest: auditlog.HTTPPayload{
-				Method: "POST",
-				URL:    endpoint,
-				Body:   string(body),
-			},
-			ProviderResponse: auditlog.HTTPPayload{
-				Body: errBodyStr,
-			},
-			Error: fwdErr.Error(),
-		})
 	}
 	return fwdErr
 }

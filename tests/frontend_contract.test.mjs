@@ -14,15 +14,14 @@ for (const view of declaredViews) {
 for (const endpoint of [
   '/api/providers', '/api/combos', '/api/keys', '/api/settings',
   '/api/proxy-pools', '/api/model-aliases', '/api/admin/model-policy/preview', '/api/admin/security/summary', '/admin/health/reset', '/usage/stream', '/translator/console-logs', '/translator/console-logs/stream',
-  '/api/admin/account-types',
+  '/api/admin/account-types', '/api/topology/map',
   '/models', '/chat/completions'
 ]) {
   assert.match(app, new RegExp(endpoint.replace('/', '\/')), `missing frontend endpoint: ${endpoint}`);
 }
 
-assert.match(app, /btn-delete-audit-files/, 'audit archive must expose batch deletion');
-assert.match(app, /data-audit-delete/, 'audit archive must expose per-file deletion');
-assert.match(app, /\/api\/audit-logs\/files.*method: 'DELETE'/, 'audit archive must call the delete API');
+assert.doesNotMatch(app, /Full Unredacted Payload Archive|\/api\/audit-logs\/files/, 'unredacted payload archive must remain disabled and removed');
+assert.doesNotMatch(app, /appearance-background-file|glass-surface-opacity/, 'obsolete wallpaper and custom glass surface controls must remain removed');
 
 assert.match(app, /Authorization: `Bearer \$\{apiKey\}`/);
 assert.match(app, /async function copyText\(value\)/, 'clipboard compatibility helper is required');
@@ -57,6 +56,9 @@ assert.match(html, /app\.js\?v=2\.\d+/, 'frontend asset version must be bumped a
 assert.match(html, /Issue Gateway API Key/, 'admin shortcut must describe gateway keys, not a client dashboard');
 assert.doesNotMatch(html, /:3840/, 'dashboard must not show a stale hardcoded engine port');
 assert.match(html, /data-view="account-types"/, 'sidebar must include Account Types navigation button');
+assert.match(html, /data-view="topology"/, 'sidebar must include Topology Map navigation button');
+assert.match(html, /topology-map\.js\?v=2\.\d+/, 'Topology Map Three.js module must be loaded');
+assert.match(app, /renderTopologyMap/, 'frontend must include Topology Map view renderer');
 assert.match(app, /renderAccountTypes/, 'frontend must include Account Types view renderer');
 assert.match(app, /Tier-Based Model Governance Active/, 'API key form must document tier-based model governance');
 assert.match(app, /manage-tier-models/, 'account types must support managing model permissions per tier');

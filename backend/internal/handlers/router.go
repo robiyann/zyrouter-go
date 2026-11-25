@@ -66,10 +66,6 @@ func SetupRoutes(r interface {
 	r.Get("/api/settings/database", adminH.HandleExportDatabase)
 	r.Post("/api/settings/database", adminH.HandleImportDatabase)
 	r.Get("/api/proxy-pools", adminH.HandleGetProxyPools)
-	r.Get("/api/audit-logs/files", adminH.HandleListAuditFiles)
-	r.Get("/api/audit-logs/files/{filename}", adminH.HandleDownloadAuditFile)
-	r.Delete("/api/audit-logs/files", adminH.HandleDeleteAllAuditFiles)
-	r.Delete("/api/audit-logs/files/{filename}", adminH.HandleDeleteAuditFile)
 	r.Get("/api/auth-logs", adminH.HandleGetAuthLogs)
 	r.Post("/api/proxy-pools", adminH.HandleCreateProxyPool)
 	r.Delete("/api/proxy-pools/{id}", adminH.HandleDeleteProxyPool)
@@ -161,6 +157,7 @@ func SetupRoutes(r interface {
 	r.Get("/api/usage/stats", HandleUsageStats(repo))
 	r.Get("/api/usage/history", HandleUsageHistory(repo))
 	r.Get("/api/system/overview", HandleSystemOverview(repo))
+	r.Get("/api/topology/map", HandleTopologyMap(repo))
 
 	// Debug Tracing Domain (p50/p95 latency per provider+model)
 	r.Get("/debug/traces", HandleDebugTraces)
