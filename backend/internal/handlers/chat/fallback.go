@@ -16,7 +16,6 @@ import (
 
 	"zyrouter/backend/internal/auditlog"
 	"zyrouter/backend/internal/auth"
-	"zyrouter/backend/internal/clientstream"
 	"zyrouter/backend/internal/middleware"
 	"zyrouter/backend/internal/models"
 	"zyrouter/backend/internal/providers"
@@ -28,14 +27,6 @@ import (
 )
 
 const maxFallbackAttempts = 10
-
-type quotaReservation struct {
-	UserID  string
-	Tokens  int64
-	Settled bool
-}
-
-type quotaReservationContextKey struct{}
 
 // handleAccountFallback attempts to forward a request with automatic account fallback.
 func (h *ChatHandler) handleAccountFallback(
@@ -175,6 +166,9 @@ func (h *ChatHandler) handleAccountFallback(
 			return nil
 		} else {
 			lastErr = err
+		}
+		if cw, ok := w.(*committedResponseWriter); ok && cw.IsCommitted() {
+			return lastErr
 		}
 		if errors.Is(lastErr, context.Canceled) || ctx.Err() != nil {
 			return lastErr
@@ -362,7 +356,7 @@ func (h *ChatHandler) tryForwardWithConnection(
 
 	log.Debug("router", "dispatch", "provider", providerLabel, "providerId", provider, "model", modelLabel, "modelId", model, "account", accountLabel, "connectionId", connectionID, "proxy", proxyLabel, "strategy", stratLabel, "stream", isStream)
 
-	pipedBody := h.applyTokenSaversForContext(ctx, body)
+	pipedBody := h.applyTokenSaversForContextWithFormat(ctx, body, detectTokenSaverFormat(provider, endpoint, body))
 	start := time.Now()
 	metrics := &streamMetrics{}
 	var fwdErr error
@@ -464,11 +458,14 @@ func (h *ChatHandler) tryForwardWithConnection(
 		TTFTMs:     metrics.TTFT,
 	})
 
+	var proxyPoolID string
+	if connData != nil {
+		proxyPoolID = connData.ProxyPoolID
+	}
 	if fwdErr == nil {
-		if connData != nil && connData.ProxyPoolID != "" && connData.ProxyPoolID != "__none__" {
-			h.Repo.RecordProxySuccess(connData.ProxyPoolID)
+		if proxyPoolID != "" && proxyPoolID != "__none__" {
+			h.Repo.RecordProxySuccess(proxyPoolID)
 		}
-		// Clear any existing model lock on success (matching Next.js clearAccountError)
 		if unlockErr := h.Repo.UnlockConnectionModel(connectionID, model); unlockErr != nil {
 			log.Warn("fallback", "unlock failed", "provider", provider, "model", model, "error", unlockErr)
 		}
@@ -480,7 +477,7 @@ func (h *ChatHandler) tryForwardWithConnection(
 			Provider:     provider,
 			Model:        model,
 			ConnectionID: connectionID,
-			ProxyPoolID:  connData.ProxyPoolID,
+			ProxyPoolID:  proxyPoolID,
 			APIKey:       apiKey,
 			Endpoint:     endpoint,
 			PublicModel:  publicModelFromContext(ctx),
@@ -491,30 +488,10 @@ func (h *ChatHandler) tryForwardWithConnection(
 		logInfo.APIKeyID = auditMetadata.APIKeyID
 		logInfo.ClientIdentity = auditMetadata.ClientIdentity
 		logInfo.ClientIP = auditMetadata.ClientIP
-		if reservation, ok := ctx.Value(quotaReservationContextKey{}).(*quotaReservation); ok {
-			logInfo.UserID = reservation.UserID
-			logInfo.ReservedTokens = reservation.Tokens
-		}
-		if logInfo.UserID == "" {
-			if key := middleware.GetAuthenticatedApiKeyFromContext(ctx); key != nil && key.UserID != nil {
-				logInfo.UserID = strings.TrimSpace(*key.UserID)
-			}
-		}
-		if key := middleware.GetAuthenticatedApiKeyFromContext(ctx); key != nil && key.ClientID != nil {
-			logInfo.ClientID = strings.TrimSpace(*key.ClientID)
-		}
 		h.logUsage(logInfo, usage, latencyMs, body, metrics)
-		if reservation, ok := ctx.Value(quotaReservationContextKey{}).(*quotaReservation); ok && !reservation.Settled {
-			_ = h.Repo.FinalizeUserQuota(reservation.UserID, reservation.Tokens, int64(usage.PromptTokens+usage.CompletionTokens))
-			reservation.Settled = true
-		}
 	} else {
-		if connData != nil && connData.ProxyPoolID != "" && connData.ProxyPoolID != "__none__" {
-			h.Repo.RecordProxyFailure(connData.ProxyPoolID, fwdErr.Error())
-		}
-		if reservation, ok := ctx.Value(quotaReservationContextKey{}).(*quotaReservation); ok && !reservation.Settled {
-			_ = h.Repo.FinalizeUserQuota(reservation.UserID, reservation.Tokens, 0)
-			reservation.Settled = true
+		if proxyPoolID != "" && proxyPoolID != "__none__" {
+			h.Repo.RecordProxyFailure(proxyPoolID, fwdErr.Error())
 		}
 		var ue *upstreamError
 		statusCode := 0
@@ -590,20 +567,6 @@ func (h *ChatHandler) tryForwardWithConnection(
 			"response":     map[string]any{"error": detailedErrMsg, "raw": errBodyStr},
 		})
 		_ = h.Repo.InsertRequestDetail(reqID, provider, model, connectionID, "error", string(reqData))
-		userID, clientID := "", ""
-		if key := middleware.GetAuthenticatedApiKeyFromContext(ctx); key != nil {
-			if key.UserID != nil {
-				userID = strings.TrimSpace(*key.UserID)
-			}
-			if key.ClientID != nil {
-				clientID = strings.TrimSpace(*key.ClientID)
-			}
-		}
-		clientstream.Get().Publish(clientStreamSubject(userID, clientID), clientstream.Event{
-			ID: reqID + ":failed", Type: "request.failed", Timestamp: now.UTC().Format(time.RFC3339Nano),
-			RequestID: reqID, Model: publicModelFromContext(ctx), Status: "failed", HTTPStatus: statusCode,
-			DurationMs: latencyMs, ErrorCode: "upstream_request_failed",
-		})
 		auditlog.Get().Log(&auditlog.AuditEntry{
 			ID:             reqID,
 			Timestamp:      now.Format(time.RFC3339Nano),
@@ -633,77 +596,64 @@ func (h *ChatHandler) tryForwardWithConnection(
 	return fwdErr
 }
 
-func (h *ChatHandler) reserveUserQuota(r *http.Request, body []byte) error {
-	key := middleware.GetAuthenticatedApiKey(r)
-	if key == nil || key.UserID == nil || h.Repo == nil {
-		return nil
+func detectTokenSaverFormat(provider, endpoint string, body []byte) string {
+	if endpoint == "/v1/messages" && (provider == "claude" || provider == "anthropic") {
+		return "claude"
 	}
-	typeID := valueOrEmpty(key.AccountTypeID)
-	typ, err := h.Repo.GetAccountType(typeID)
-	if err != nil || typ == nil {
-		return fmt.Errorf("account type lookup failed")
+	// If a caller already supplied a native Gemini body (contents[] without messages[]),
+	// preserve Gemini systemInstruction instead of wrapping an OpenAI messages[] array.
+	if (provider == "gemini" || provider == "antigravity") && bytes.Contains(body, []byte(`"contents"`)) && !bytes.Contains(body, []byte(`"messages"`)) {
+		return "gemini"
 	}
-	if typ.QuotaMode == "unlimited" || typ.QuotaTokens <= 0 {
-		return nil
-	}
-	var raw map[string]any
-	inputEstimate := int64(len(body) / 4)
-	requestedOutput := int64(1024)
-	if json.Unmarshal(body, &raw) == nil {
-		for _, field := range []string{"max_tokens", "max_output_tokens"} {
-			if value, ok := raw[field].(float64); ok && value > 0 {
-				requestedOutput = int64(value)
-				break
-			}
-		}
-	}
-	requested := inputEstimate + requestedOutput
-	if requested < 16 {
-		requested = 16
-	}
-	ok, err := h.Repo.ReserveUserQuota(*key.UserID, typ, requested)
-	if err != nil {
-		return fmt.Errorf("quota lookup failed: %w", err)
-	}
-	if !ok {
-		return auth.ErrRateLimitExceeded
-	}
-	*r = *r.WithContext(context.WithValue(r.Context(), quotaReservationContextKey{}, &quotaReservation{UserID: *key.UserID, Tokens: requested}))
-	return nil
+	return ""
 }
 
-// applyTokenSavers runs RTK compression and prompt injection on the request body.
-// false from compress/inject means nothing changed (or unparseable) — keep original, not a failure.
+// applyTokenSaversForContext applies account-type token-saver caps without
+// mutating process-wide admin defaults.
 func (h *ChatHandler) applyTokenSavers(body []byte) []byte {
-	return h.applyTokenSaversWithFlags(body, h.TokenSaver.RTKEnabled(), h.TokenSaver.CavemanEnabled(), h.TokenSaver.CavemanLevel(), h.TokenSaver.PonytailEnabled(), h.TokenSaver.PonytailLevel())
+	return h.applyTokenSaversWithFormat(body, "")
 }
 
-// applyTokenSaversForContext applies account-type-capped user settings without
-// mutating the process-wide admin defaults.
-func (h *ChatHandler) applyTokenSaversForContext(ctx context.Context, body []byte) []byte {
-	key := middleware.GetAuthenticatedApiKeyFromContext(ctx)
-	if key == nil || key.UserID == nil || strings.TrimSpace(*key.UserID) == "" || h.Repo == nil {
-		return h.applyTokenSavers(body)
+func (h *ChatHandler) applyTokenSaversWithFormat(body []byte, format string) []byte {
+	if h.TokenSaver == nil {
+		return body
 	}
-	typ, err := h.Repo.GetAccountType(valueOrEmpty(key.AccountTypeID))
+	return h.applyTokenSaversWithFlags(
+		body,
+		format,
+		h.TokenSaver.RTKEnabled(),
+		h.TokenSaver.CavemanEnabled(),
+		h.TokenSaver.CavemanLevel(),
+		h.TokenSaver.PonytailEnabled(),
+		h.TokenSaver.PonytailLevel(),
+	)
+}
+
+func (h *ChatHandler) applyTokenSaversForContext(ctx context.Context, body []byte) []byte {
+	return h.applyTokenSaversForContextWithFormat(ctx, body, "")
+}
+
+func (h *ChatHandler) applyTokenSaversForContextWithFormat(ctx context.Context, body []byte, format string) []byte {
+	if h.TokenSaver == nil {
+		return body
+	}
+	key := middleware.GetAuthenticatedApiKeyFromContext(ctx)
+	if key == nil || key.AccountTypeID == nil || strings.TrimSpace(*key.AccountTypeID) == "" || *key.AccountTypeID == "administrator" || h.Repo == nil {
+		return h.applyTokenSaversWithFormat(body, format)
+	}
+	typ, err := h.Repo.GetAccountType(strings.TrimSpace(*key.AccountTypeID))
 	if err != nil || typ == nil {
 		return body
 	}
-	settings := key.UserFeatures
-	if settings == nil {
-		return body
-	}
-	rtk := typ.AllowRTK && settings.RTKEnabled != nil && *settings.RTKEnabled
-	caveman := typ.AllowCaveman && settings.CavemanEnabled != nil && *settings.CavemanEnabled
-	ponytail := typ.AllowPonytail && settings.PonytailEnabled != nil && *settings.PonytailEnabled
-	cavemanLevel, ponytailLevel := settings.CavemanLevel, settings.PonytailLevel
-	if cavemanLevel == "" {
-		cavemanLevel = "full"
-	}
-	if ponytailLevel == "" {
-		ponytailLevel = "full"
-	}
-	return h.applyTokenSaversWithFlags(body, rtk, caveman, cavemanLevel, ponytail, ponytailLevel)
+	return h.applyTokenSaversWithFlags(
+		body,
+		format,
+		h.TokenSaver.RTKEnabled() && typ.AllowRTK,
+		h.TokenSaver.CavemanEnabled() && typ.AllowCaveman,
+		h.TokenSaver.CavemanLevel(),
+		h.TokenSaver.PonytailEnabled() && typ.AllowPonytail,
+		h.TokenSaver.PonytailLevel(),
+	)
 }
 
 func valueOrEmpty(value *string) string {
@@ -713,7 +663,7 @@ func valueOrEmpty(value *string) string {
 	return *value
 }
 
-func (h *ChatHandler) applyTokenSaversWithFlags(body []byte, rtk, caveman bool, cavemanLevel string, ponytail bool, ponytailLevel string) []byte {
+func (h *ChatHandler) applyTokenSaversWithFlags(body []byte, format string, rtk, caveman bool, cavemanLevel string, ponytail bool, ponytailLevel string) []byte {
 	// Prompt-injection guard: tag (never block) flagged user content. Early
 	// detection here means operators can see abuse before it reaches upstream.
 	// Toggle via settings.injectionGuardEnabled (off bypasses the scan).
@@ -731,13 +681,13 @@ func (h *ChatHandler) applyTokenSaversWithFlags(body []byte, rtk, caveman bool, 
 	}
 	if caveman {
 		prompt := tokensaver.GetCavemanPrompt(cavemanLevel)
-		if next, did := tokensaver.InjectSystemPrompt(out, prompt); did {
+		if next, did := tokensaver.InjectSystemPromptForFormat(out, format, prompt); did {
 			out = next
 		}
 	}
 	if ponytail {
 		prompt := tokensaver.GetPonytailPrompt(ponytailLevel)
-		if next, did := tokensaver.InjectSystemPrompt(out, prompt); did {
+		if next, did := tokensaver.InjectSystemPromptForFormat(out, format, prompt); did {
 			out = next
 		}
 	}

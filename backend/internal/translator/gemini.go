@@ -151,6 +151,7 @@ func TranslateOpenAIToGemini(openaiBody []byte) ([]byte, error) {
 		TopK            *int            `json:"top_k,omitempty"`
 		Stream          bool            `json:"stream,omitempty"`
 		Tools           json.RawMessage `json:"tools,omitempty"`
+		ToolChoice      json.RawMessage `json:"tool_choice,omitempty"`
 		ReasoningEffort string          `json:"reasoning_effort,omitempty"`
 	}
 	if err := json.Unmarshal(openaiBody, &oreq); err != nil {
@@ -312,10 +313,35 @@ func TranslateOpenAIToGemini(openaiBody []byte) ([]byte, error) {
 		}
 		if len(decls) > 0 {
 			req.Tools = []GeminiTool{{FunctionDeclarations: decls}}
+			fnConfig := map[string]any{
+				"mode": "VALIDATED",
+			}
+			if len(oreq.ToolChoice) > 0 {
+				var choiceStr string
+				if err := json.Unmarshal(oreq.ToolChoice, &choiceStr); err == nil {
+					switch choiceStr {
+					case "none":
+						fnConfig["mode"] = "NONE"
+					case "required":
+						fnConfig["mode"] = "ANY"
+					case "auto":
+						fnConfig["mode"] = "AUTO"
+					}
+				} else {
+					var choiceObj struct {
+						Type     string `json:"type"`
+						Function struct {
+							Name string `json:"name"`
+						} `json:"function"`
+					}
+					if err := json.Unmarshal(oreq.ToolChoice, &choiceObj); err == nil && choiceObj.Type == "function" && choiceObj.Function.Name != "" {
+						fnConfig["mode"] = "ANY"
+						fnConfig["allowedFunctionNames"] = []string{choiceObj.Function.Name}
+					}
+				}
+			}
 			req.ToolConfig = map[string]any{
-				"functionCallingConfig": map[string]any{
-					"mode": "VALIDATED",
-				},
+				"functionCallingConfig": fnConfig,
 			}
 		}
 	}
@@ -572,12 +598,12 @@ func TranslateGeminiChunkToOpenAI(chunk []byte, state *GeminiStreamState) ([]byt
 						args = []byte("{}")
 					}
 					fnName := UncloakToolName(part.FunctionCall.Name, nil)
-					id := fmt.Sprintf("call_%s_%d", fnName, time.Now().UnixNano())
+					tcIdx := state.ToolCallIndex
+					state.ToolCallIndex++
+					id := fmt.Sprintf("call_%s_%d_%d", fnName, tcIdx, time.Now().UnixNano())
 					if part.ThoughtSignature != "" {
 						id += "__ts__" + part.ThoughtSignature
 					}
-					tcIdx := state.ToolCallIndex
-					state.ToolCallIndex++
 					delta["tool_calls"] = []map[string]interface{}{
 						{
 							"index": tcIdx,
@@ -627,12 +653,15 @@ func TranslateGeminiChunkToOpenAI(chunk []byte, state *GeminiStreamState) ([]byt
 				inputTokens = geminiChunk.UsageMetadata.PromptTokenCount
 				outputTokens = geminiChunk.UsageMetadata.CandidatesTokenCount
 				cachedTokens = geminiChunk.UsageMetadata.CachedContentTokenCount
-			}
-
-			state.Usage = &OpenAIUsage{
-				PromptTokens:     inputTokens,
-				CompletionTokens: outputTokens,
-				CachedTokens:     cachedTokens,
+				state.Usage = &OpenAIUsage{
+					PromptTokens:     inputTokens,
+					CompletionTokens: outputTokens,
+					CachedTokens:     cachedTokens,
+				}
+			} else if state.Usage != nil {
+				inputTokens = state.Usage.PromptTokens
+				outputTokens = state.Usage.CompletionTokens
+				cachedTokens = state.Usage.CachedTokens
 			}
 
 			results = append(results, map[string]interface{}{

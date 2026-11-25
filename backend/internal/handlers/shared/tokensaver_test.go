@@ -58,6 +58,17 @@ func TestSetPonytail(t *testing.T) {
 	if !c.PonytailEnabled() {
 		t.Error("expected true after SetPonytail(true)")
 	}
+	if c.PonytailLevel() != "full" {
+		t.Errorf("expected default level full, got %q", c.PonytailLevel())
+	}
+	c.SetPonytail(true, " ULTRA ")
+	if c.PonytailLevel() != "ultra" {
+		t.Errorf("expected normalized level ultra, got %q", c.PonytailLevel())
+	}
+	c.SetPonytail(true, "invalid")
+	if c.PonytailLevel() != "full" {
+		t.Errorf("expected invalid level to normalize to full, got %q", c.PonytailLevel())
+	}
 	c.SetPonytail(false)
 	if c.PonytailEnabled() {
 		t.Error("expected false after SetPonytail(false)")

@@ -22,9 +22,8 @@ func BrowserOriginAllowed(r *http.Request) bool {
 		return false
 	}
 	allowed := map[string]struct{}{
-		"https://client.zyvenox.tech": {},
-		"http://localhost:3000":       {},
-		"http://127.0.0.1:3000":       {},
+		"http://localhost:3000": {},
+		"http://127.0.0.1:3000": {},
 	}
 	for _, extra := range strings.Split(os.Getenv("CORS_ALLOWED_ORIGINS"), ",") {
 		if extra = strings.TrimSpace(extra); extra != "" {
@@ -35,13 +34,17 @@ func BrowserOriginAllowed(r *http.Request) bool {
 	if _, ok := allowed[requestOrigin]; ok {
 		return true
 	}
-	// Same-origin deployments may use a custom internal host in staging.
 	return strings.EqualFold(parsed.Host, r.Host) && strings.EqualFold(parsed.Scheme, forwardedScheme(r))
 }
 
 func forwardedScheme(r *http.Request) string {
-	if value := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")); value != "" {
-		return strings.ToLower(value)
+	if IsTrustedProxy(r.RemoteAddr) {
+		if value := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")); value != "" {
+			first, _, _ := strings.Cut(value, ",")
+			if scheme := strings.ToLower(strings.TrimSpace(first)); scheme != "" {
+				return scheme
+			}
+		}
 	}
 	if r.TLS != nil {
 		return "https"

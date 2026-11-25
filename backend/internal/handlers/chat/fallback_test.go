@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"zyrouter/backend/internal/db"
+	"zyrouter/backend/internal/middleware"
 	"zyrouter/backend/internal/models"
 	"zyrouter/backend/internal/tokensaver"
 )
@@ -102,6 +103,110 @@ func TestApplyTokenSavers_PonytailInjects(t *testing.T) {
 	got := h.applyTokenSavers(body)
 	if !strings.Contains(string(got), tokensaver.PonytailPrompt[:20]) {
 		t.Errorf("expected ponytail prompt injected, got %s", got)
+	}
+}
+
+func TestApplyTokenSavers_PonytailLevels(t *testing.T) {
+	h, cleanup := setupHandlerForForward(t)
+	defer cleanup()
+
+	body := []byte(`{"messages":[{"role":"user","content":"hi"}]}`)
+	for _, tc := range []struct {
+		level string
+		want  string
+	}{
+		{"lite", tokensaver.PonytailLite},
+		{"full", tokensaver.PonytailFull},
+		{"ultra", tokensaver.PonytailUltra},
+	} {
+		h.TokenSaver.SetPonytail(true, tc.level)
+		got := h.applyTokenSavers(body)
+		var parsed struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.Unmarshal(got, &parsed); err != nil {
+			t.Fatalf("level %s: unmarshal failed: %v", tc.level, err)
+		}
+		if len(parsed.Messages) == 0 || parsed.Messages[0].Role != "system" || parsed.Messages[0].Content != tc.want {
+			t.Errorf("level %s: expected system content %q, got %+v", tc.level, tc.want, parsed.Messages)
+		}
+	}
+}
+
+func TestApplyTokenSaversForContextWithFormat_ClaudeUsesSystemField(t *testing.T) {
+	h, cleanup := setupHandlerForForward(t)
+	defer cleanup()
+	h.TokenSaver.SetPonytail(true, "ultra")
+
+	body := []byte(`{"model":"claude-opus-5","messages":[{"role":"user","content":"write a helper"}]}`)
+	format := detectTokenSaverFormat("claude", "/v1/messages", body)
+	if format != "claude" {
+		t.Fatalf("expected claude format, got %q", format)
+	}
+	got := h.applyTokenSaversForContextWithFormat(context.Background(), body, format)
+	var parsed map[string]any
+	if err := json.Unmarshal(got, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if parsed["system"] != tokensaver.PonytailUltra {
+		t.Fatalf("expected top-level system=%q, got %v", tokensaver.PonytailUltra, parsed["system"])
+	}
+	msgs := parsed["messages"].([]any)
+	if len(msgs) != 1 || msgs[0].(map[string]any)["role"] != "user" {
+		t.Fatalf("claude messages[] must not contain role=system: %v", msgs)
+	}
+}
+
+func TestApplyTokenSaversForContext_AccountTypeAllowPonytail(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+	h := NewChatHandler(repo)
+	h.TokenSaver.SetPonytail(true, "full")
+
+	if err := repo.UpsertAccountType(&models.AccountType{
+		ID:            "no-ponytail-tier",
+		Name:          "No Ponytail",
+		IsActive:      1,
+		QuotaMode:     "unlimited",
+		AllowPonytail: false,
+	}); err != nil {
+		t.Fatalf("upsert no-ponytail tier: %v", err)
+	}
+	if err := repo.UpsertAccountType(&models.AccountType{
+		ID:            "ponytail-tier",
+		Name:          "Ponytail Tier",
+		IsActive:      1,
+		QuotaMode:     "unlimited",
+		AllowPonytail: true,
+	}); err != nil {
+		t.Fatalf("upsert ponytail tier: %v", err)
+	}
+
+	body := []byte(`{"messages":[{"role":"user","content":"hi"}]}`)
+	noTierID := "no-ponytail-tier"
+	ctxDenied := context.WithValue(context.Background(), middleware.ApiKeyContextKey, &models.APIKey{ID: "k1", AccountTypeID: &noTierID})
+	if got := h.applyTokenSaversForContext(ctxDenied, body); string(got) != string(body) {
+		t.Errorf("expected AllowPonytail=false to skip ponytail injection, got %s", got)
+	}
+
+	yesTierID := "ponytail-tier"
+	ctxAllowed := context.WithValue(context.Background(), middleware.ApiKeyContextKey, &models.APIKey{ID: "k2", AccountTypeID: &yesTierID})
+	gotAllowed := h.applyTokenSaversForContext(ctxAllowed, body)
+	var parsedAllowed struct {
+		Messages []struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(gotAllowed, &parsedAllowed); err != nil {
+		t.Fatalf("unmarshal allowed: %v", err)
+	}
+	if len(parsedAllowed.Messages) == 0 || parsedAllowed.Messages[0].Content != tokensaver.PonytailFull {
+		t.Errorf("expected AllowPonytail=true to inject ponytail prompt, got %s", gotAllowed)
 	}
 }
 

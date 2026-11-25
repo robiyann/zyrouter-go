@@ -12,36 +12,65 @@ type Logger struct {
 	repo  *db.Repo
 	queue chan db.AuthLogEntry
 	stop  chan struct{}
+	done  chan struct{}
 	once  sync.Once
 }
 
-var global *Logger
+var (
+	globalMu sync.RWMutex
+	global   *Logger
+)
 
 func Init(repo *db.Repo) {
-	global = &Logger{repo: repo, queue: make(chan db.AuthLogEntry, 4096), stop: make(chan struct{})}
-	go global.run()
+	l := &Logger{
+		repo:  repo,
+		queue: make(chan db.AuthLogEntry, 4096),
+		stop:  make(chan struct{}),
+		done:  make(chan struct{}),
+	}
+	globalMu.Lock()
+	prev := global
+	global = l
+	globalMu.Unlock()
+	if prev != nil {
+		prev.shutdown()
+	}
+	go l.run()
 }
 
 func Record(entry db.AuthLogEntry) {
-	if global == nil {
+	globalMu.RLock()
+	l := global
+	globalMu.RUnlock()
+	if l == nil {
 		return
 	}
 	if entry.Timestamp == "" {
 		entry.Timestamp = time.Now().UTC().Format(time.RFC3339Nano)
 	}
-	// Backpressure is deliberate: security events must not be silently dropped.
-	global.queue <- entry
+	select {
+	case l.queue <- entry:
+	case <-l.stop:
+	}
 }
 
 func Shutdown() {
-	if global == nil {
-		return
-	}
-	global.once.Do(func() { close(global.stop) })
+	globalMu.Lock()
+	l := global
 	global = nil
+	globalMu.Unlock()
+	if l != nil {
+		l.shutdown()
+	}
+}
+
+func (l *Logger) shutdown() {
+	l.once.Do(func() { close(l.stop) })
+	<-l.done
 }
 
 func (l *Logger) run() {
+	defer close(l.done)
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	batch := make([]db.AuthLogEntry, 0, 100)

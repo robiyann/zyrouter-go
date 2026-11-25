@@ -64,6 +64,8 @@ type HTTPPayload struct {
 // Logger handles thread-safe, 50MB-rolling persistent logging without deleting historical files.
 type Logger struct {
 	mu           sync.Mutex
+	logMu        sync.RWMutex
+	overflowWG   sync.WaitGroup
 	logDir       string
 	currentFile  *os.File
 	currentSize  int64
@@ -106,12 +108,8 @@ func InitGlobalLogger(customDir string) *Logger {
 	return globalLogger
 }
 
-// Get returns the global audit logger instance.
 func Get() *Logger {
-	if globalLogger == nil {
-		return InitGlobalLogger("")
-	}
-	return globalLogger
+	return InitGlobalLogger("")
 }
 
 // Log enqueues an unredacted audit entry asynchronously.
@@ -123,11 +121,20 @@ func (l *Logger) Log(entry *AuditEntry) {
 		entry.Timestamp = time.Now().UTC().Format(time.RFC3339Nano)
 	}
 
+	l.logMu.RLock()
+	defer l.logMu.RUnlock()
+	if l.closed {
+		return
+	}
 	select {
 	case l.entryChan <- entry:
 	default:
-		// If queue is full, process synchronously to avoid dropping log data
-		go l.writeEntry(entry)
+		// Process synchronously in a tracked goroutine when the buffer is full.
+		l.overflowWG.Add(1)
+		go func() {
+			defer l.overflowWG.Done()
+			l.writeEntry(entry)
+		}()
 	}
 }
 
@@ -474,18 +481,18 @@ func validateLogFilename(filename string) (string, error) {
 	return clean, nil
 }
 
-// Close flushes and shuts down the audit logger.
 func (l *Logger) Close() {
-	l.mu.Lock()
+	l.logMu.Lock()
 	if l.closed {
-		l.mu.Unlock()
+		l.logMu.Unlock()
 		return
 	}
 	l.closed = true
 	close(l.entryChan)
-	l.mu.Unlock()
+	l.logMu.Unlock()
 
 	<-l.doneChan
+	l.overflowWG.Wait()
 
 	l.mu.Lock()
 	defer l.mu.Unlock()

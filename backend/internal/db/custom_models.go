@@ -90,6 +90,67 @@ func (r *Repo) DeleteCustomModel(provider, modelID, modelType string) error {
 		modelType = "llm"
 	}
 	k := fmt.Sprintf("%s|%s|%s", provider, modelID, modelType)
-	_, err := r.db.Exec("DELETE FROM kv WHERE scope = 'customModels' AND key = ?", k)
+	_, err := r.db.Exec("DELETE FROM kv WHERE scope = 'customModels' AND lower(key) = lower(?)", k)
 	return err
+}
+
+// GetProviderFetchedInventory returns persisted upstream model IDs for a provider.
+func (r *Repo) GetProviderFetchedInventory(provider string) ([]string, bool, error) {
+	key := strings.ToLower(strings.TrimSpace(provider))
+	if key == "" {
+		return nil, false, nil
+	}
+	var rawVal string
+	err := r.db.QueryRow("SELECT value FROM kv WHERE scope = 'providerInventory' AND key = ?", key).Scan(&rawVal)
+	if err != nil {
+		return nil, false, nil
+	}
+	var modelsList []string
+	if err := json.Unmarshal([]byte(rawVal), &modelsList); err != nil {
+		return nil, false, err
+	}
+	return modelsList, true, nil
+}
+
+// SetProviderFetchedInventory stores fetched upstream model IDs for a provider in kv.
+func (r *Repo) SetProviderFetchedInventory(provider string, modelsList []string) error {
+	key := strings.ToLower(strings.TrimSpace(provider))
+	if key == "" {
+		return fmt.Errorf("provider is required")
+	}
+	if modelsList == nil {
+		modelsList = []string{}
+	}
+	valBytes, err := json.Marshal(modelsList)
+	if err != nil {
+		return err
+	}
+	_, err = r.db.Exec(
+		`INSERT INTO kv (scope, key, value) VALUES ('providerInventory', ?, ?)
+		 ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value`,
+		key, string(valBytes),
+	)
+	return err
+}
+
+// DeleteProviderFetchedInventoryModel removes a single model ID from persisted upstream inventory.
+func (r *Repo) DeleteProviderFetchedInventoryModel(provider, modelID string) error {
+	existing, ok, err := r.GetProviderFetchedInventory(provider)
+	if err != nil || !ok {
+		return err
+	}
+	target := strings.TrimSpace(modelID)
+	filtered := make([]string, 0, len(existing))
+	changed := false
+	for _, m := range existing {
+		if m == target {
+			changed = true
+			continue
+		}
+		filtered = append(filtered, m)
+	}
+	if !changed {
+		return nil
+	}
+	return r.SetProviderFetchedInventory(provider, filtered)
 }

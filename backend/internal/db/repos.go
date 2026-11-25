@@ -24,33 +24,29 @@ func (r *Repo) RawDB() *sql.DB {
 	return r.db
 }
 
-// ==========================================
 // API Key Methods (With Granular Restrictions)
-// ==========================================
 
 // ValidateApiKey checks if the given API key exists and is active.
 func (r *Repo) ValidateApiKey(key string) (bool, error) {
-	var active, userActive sql.NullInt64
-	err := r.db.QueryRow("SELECT a.isActive, u.isActive FROM apiKeys a LEFT JOIN users u ON u.id = a.userId WHERE (a.keyHash IS NOT NULL AND a.keyHash = ?) OR (a.keyHash IS NULL AND a.key = ?) LIMIT 1", HashUserSecret(key), key).Scan(&active, &userActive)
+	var active sql.NullInt64
+	err := r.db.QueryRow("SELECT isActive FROM apiKeys WHERE (keyHash IS NOT NULL AND keyHash = ?) OR (keyHash IS NULL AND key = ?) LIMIT 1", HashUserSecret(key), key).Scan(&active)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return active.Int64 == 1 && (!userActive.Valid || userActive.Int64 == 1), nil
+	return active.Int64 == 1, nil
 }
 
 // GetApiKeyByKey retrieves detailed APIKey information by key string.
 func (r *Repo) GetApiKeyByKey(key string) (*models.APIKey, error) {
 	var apiKey models.APIKey
-	var userID, typeID, keyHash sql.NullString
-	var telegramUserID, telegramUsername, telegramDisplayName sql.NullString
-	var userActive sql.NullInt64
+	var typeID, keyHash sql.NullString
 	err := r.db.QueryRow(
-		"SELECT a.id, a.key, a.keyHash, a.name, a.machineId, a.isActive, a.restrictions, a.createdAt, a.clientId, a.policyId, a.userId, a.accountTypeId, u.telegramUserId, u.telegramUsername, u.displayName, u.isActive FROM apiKeys a LEFT JOIN users u ON u.id = a.userId WHERE (a.keyHash IS NOT NULL AND a.keyHash = ?) OR (a.keyHash IS NULL AND a.key = ?) LIMIT 1",
+		"SELECT id, key, keyHash, name, machineId, isActive, restrictions, createdAt, accountTypeId FROM apiKeys WHERE (keyHash IS NOT NULL AND keyHash = ?) OR (keyHash IS NULL AND key = ?) LIMIT 1",
 		HashUserSecret(key), key,
-	).Scan(&apiKey.ID, &apiKey.Key, &keyHash, &apiKey.Name, &apiKey.MachineID, &apiKey.IsActive, &apiKey.Restrictions, &apiKey.CreatedAt, &apiKey.ClientID, &apiKey.PolicyID, &userID, &typeID, &telegramUserID, &telegramUsername, &telegramDisplayName, &userActive)
+	).Scan(&apiKey.ID, &apiKey.Key, &keyHash, &apiKey.Name, &apiKey.MachineID, &apiKey.IsActive, &apiKey.Restrictions, &apiKey.CreatedAt, &typeID)
 
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -61,25 +57,8 @@ func (r *Repo) GetApiKeyByKey(key string) (*models.APIKey, error) {
 	if keyHash.Valid {
 		apiKey.KeyHash = &keyHash.String
 	}
-	if userID.Valid {
-		apiKey.UserID = &userID.String
-		if userActive.Valid && userActive.Int64 != 1 {
-			// A banned/inactive Telegram user invalidates every owned key at
-			// authentication time without destroying the key's own state.
-			apiKey.IsActive = 0
-		}
-	}
 	if typeID.Valid {
 		apiKey.AccountTypeID = &typeID.String
-	}
-	if telegramUserID.Valid {
-		apiKey.TelegramUserID = &telegramUserID.String
-	}
-	if telegramUsername.Valid {
-		apiKey.TelegramUsername = &telegramUsername.String
-	}
-	if telegramDisplayName.Valid {
-		apiKey.TelegramDisplayName = &telegramDisplayName.String
 	}
 	return &apiKey, nil
 }
@@ -87,11 +66,11 @@ func (r *Repo) GetApiKeyByKey(key string) (*models.APIKey, error) {
 // GetApiKeyByID retrieves APIKey information by primary key ID.
 func (r *Repo) GetApiKeyByID(id string) (*models.APIKey, error) {
 	var apiKey models.APIKey
-	var userID, typeID, keyHash sql.NullString
+	var typeID, keyHash, encryptedKey sql.NullString
 	err := r.db.QueryRow(
-		"SELECT id, key, keyHash, name, machineId, isActive, restrictions, createdAt, clientId, policyId, userId, accountTypeId FROM apiKeys WHERE id = ? LIMIT 1",
+		"SELECT id, key, keyHash, encryptedKey, name, machineId, isActive, restrictions, createdAt, accountTypeId FROM apiKeys WHERE id = ? LIMIT 1",
 		id,
-	).Scan(&apiKey.ID, &apiKey.Key, &keyHash, &apiKey.Name, &apiKey.MachineID, &apiKey.IsActive, &apiKey.Restrictions, &apiKey.CreatedAt, &apiKey.ClientID, &apiKey.PolicyID, &userID, &typeID)
+	).Scan(&apiKey.ID, &apiKey.Key, &keyHash, &encryptedKey, &apiKey.Name, &apiKey.MachineID, &apiKey.IsActive, &apiKey.Restrictions, &apiKey.CreatedAt, &typeID)
 
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -102,8 +81,9 @@ func (r *Repo) GetApiKeyByID(id string) (*models.APIKey, error) {
 	if keyHash.Valid {
 		apiKey.KeyHash = &keyHash.String
 	}
-	if userID.Valid {
-		apiKey.UserID = &userID.String
+	if encryptedKey.Valid && strings.TrimSpace(encryptedKey.String) != "" {
+		apiKey.EncryptedKey = &encryptedKey.String
+		apiKey.Recoverable = true
 	}
 	if typeID.Valid {
 		apiKey.AccountTypeID = &typeID.String
@@ -111,43 +91,13 @@ func (r *Repo) GetApiKeyByID(id string) (*models.APIKey, error) {
 	return &apiKey, nil
 }
 
-// GetApiKeys retrieves all API keys.
-func (r *Repo) GetApiKeys() ([]*models.APIKey, error) {
-	rows, err := r.db.Query("SELECT id, key, keyHash, name, machineId, isActive, restrictions, createdAt, clientId, policyId, userId, accountTypeId FROM apiKeys ORDER BY createdAt DESC")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var keys []*models.APIKey
-	for rows.Next() {
-		var k models.APIKey
-		var userID, typeID, keyHash sql.NullString
-		if err := rows.Scan(&k.ID, &k.Key, &keyHash, &k.Name, &k.MachineID, &k.IsActive, &k.Restrictions, &k.CreatedAt, &k.ClientID, &k.PolicyID, &userID, &typeID); err != nil {
-			return nil, err
-		}
-		if keyHash.Valid {
-			k.KeyHash = &keyHash.String
-		}
-		if userID.Valid {
-			k.UserID = &userID.String
-		}
-		if typeID.Valid {
-			k.AccountTypeID = &typeID.String
-		}
-		keys = append(keys, &k)
-	}
-	return keys, rows.Err()
-}
-
-// GetApiKeysPage returns masked-key metadata for the admin table together with
-// Telegram identity fields when the key belongs to a verified user.
+// GetApiKeysPage returns masked-key metadata for the admin table.
 func (r *Repo) GetApiKeysPage(page, pageSize int) ([]*models.APIKey, int, error) {
 	return r.GetApiKeysPageFiltered(page, pageSize, "", "", "", "")
 }
 
 // GetApiKeysPageFiltered returns masked API-key metadata with server-side
-// scope, account-type, and creation-date filters.
+// account-type and creation-date filters.
 func (r *Repo) GetApiKeysPageFiltered(page, pageSize int, scope, accountType, createdFrom, createdTo string) ([]*models.APIKey, int, error) {
 	if page < 1 {
 		page = 1
@@ -160,39 +110,33 @@ func (r *Repo) GetApiKeysPageFiltered(page, pageSize int, scope, accountType, cr
 	}
 	where := " WHERE 1=1"
 	args := make([]any, 0, 6)
-	switch strings.ToLower(strings.TrimSpace(scope)) {
-	case "user":
-		where += " AND a.userId IS NOT NULL AND a.clientId IS NULL"
-	case "client":
-		where += " AND a.clientId IS NOT NULL"
-	case "gateway":
-		where += " AND a.userId IS NULL AND a.clientId IS NULL"
-	}
 	if accountType = strings.TrimSpace(accountType); accountType != "" && !strings.EqualFold(accountType, "all") {
-		where += " AND lower(COALESCE(a.accountTypeId,'')) = lower(?)"
+		where += " AND lower(COALESCE(accountTypeId,'')) = lower(?)"
 		args = append(args, accountType)
 	}
 	if createdFrom = strings.TrimSpace(createdFrom); createdFrom != "" {
-		where += " AND a.createdAt >= ?"
+		where += " AND createdAt >= ?"
 		args = append(args, createdFrom+"T00:00:00Z")
 	}
 	if createdTo = strings.TrimSpace(createdTo); createdTo != "" {
-		where += " AND a.createdAt < ?"
-		args = append(args, createdTo+"T23:59:59.999Z")
+		if parsed, err := time.Parse("2006-01-02", createdTo); err == nil {
+			where += " AND createdAt < ?"
+			args = append(args, parsed.AddDate(0, 0, 1).Format("2006-01-02")+"T00:00:00Z")
+		} else {
+			where += " AND createdAt <= ?"
+			args = append(args, createdTo+"T23:59:59Z")
+		}
 	}
 	var total int
-	if err := r.db.QueryRow(`SELECT COUNT(*) FROM apiKeys a`+where, args...).Scan(&total); err != nil {
+	if err := r.db.QueryRow(`SELECT COUNT(*) FROM apiKeys`+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	offset := (page - 1) * pageSize
 	queryArgs := append(append([]any{}, args...), pageSize, offset)
 	rows, err := r.db.Query(`
-		SELECT a.id, a.key, a.keyHash, a.name, a.machineId, a.isActive, a.restrictions,
-		       a.createdAt, a.clientId, a.policyId, a.userId, a.accountTypeId,
-		       u.telegramUserId, u.telegramUsername, u.displayName
-		FROM apiKeys a
-		LEFT JOIN users u ON u.id = a.userId
-		`+where+` ORDER BY a.createdAt DESC LIMIT ? OFFSET ?`, queryArgs...)
+		SELECT id, key, keyHash, COALESCE(encryptedKey, ''), name, machineId, isActive, restrictions, createdAt, accountTypeId
+		FROM apiKeys
+		`+where+` ORDER BY createdAt DESC LIMIT ? OFFSET ?`, queryArgs...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -200,36 +144,58 @@ func (r *Repo) GetApiKeysPageFiltered(page, pageSize int, scope, accountType, cr
 	keys := make([]*models.APIKey, 0, pageSize)
 	for rows.Next() {
 		var k models.APIKey
-		var userID, typeID, keyHash, tgID, tgUsername, tgDisplay sql.NullString
-		if err := rows.Scan(&k.ID, &k.Key, &keyHash, &k.Name, &k.MachineID, &k.IsActive, &k.Restrictions, &k.CreatedAt, &k.ClientID, &k.PolicyID, &userID, &typeID, &tgID, &tgUsername, &tgDisplay); err != nil {
+		var typeID, keyHash sql.NullString
+		var encKey string
+		if err := rows.Scan(&k.ID, &k.Key, &keyHash, &encKey, &k.Name, &k.MachineID, &k.IsActive, &k.Restrictions, &k.CreatedAt, &typeID); err != nil {
 			return nil, 0, err
 		}
 		if keyHash.Valid {
 			k.KeyHash = &keyHash.String
 		}
-		if userID.Valid {
-			k.UserID = &userID.String
+		if strings.TrimSpace(encKey) != "" {
+			k.Recoverable = true
 		}
 		if typeID.Valid {
 			k.AccountTypeID = &typeID.String
-		}
-		if tgID.Valid {
-			k.TelegramUserID = &tgID.String
-		}
-		if tgUsername.Valid {
-			k.TelegramUsername = &tgUsername.String
-		}
-		if tgDisplay.Valid {
-			k.TelegramDisplayName = &tgDisplay.String
 		}
 		keys = append(keys, &k)
 	}
 	return keys, total, rows.Err()
 }
 
+// CheckAPIKeyRateLimit checks persisted usage against a key's RPM and daily token limits.
+func (r *Repo) CheckAPIKeyRateLimit(keyOrID string, limit *models.KeyRateLimit, now time.Time) (bool, error) {
+	if limit == nil {
+		return true, nil
+	}
+	matchClause := `(json_extract(meta, '$.apiKeyId') = ? OR apiKey = ?)`
+	if limit.RequestsPerMinute > 0 {
+		var requests int
+		cutoff := now.UTC().Add(-time.Minute).Format(time.RFC3339)
+		if err := r.db.QueryRow(`SELECT COUNT(*) FROM usageHistory WHERE `+matchClause+` AND timestamp >= ?`, keyOrID, keyOrID, cutoff).Scan(&requests); err != nil {
+			return false, err
+		}
+		if requests >= limit.RequestsPerMinute {
+			return false, nil
+		}
+	}
+	if limit.TokensPerDay > 0 {
+		var tokens sql.NullInt64
+		start := time.Date(now.UTC().Year(), now.UTC().Month(), now.UTC().Day(), 0, 0, 0, 0, time.UTC).Format(time.RFC3339)
+		if err := r.db.QueryRow(`SELECT COALESCE(SUM(promptTokens + completionTokens), 0) FROM usageHistory WHERE `+matchClause+` AND timestamp >= ?`, keyOrID, keyOrID, start).Scan(&tokens); err != nil {
+			return false, err
+		}
+		if tokens.Int64 >= int64(limit.TokensPerDay) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // CreateApiKey inserts a new API key record with optional restrictions. The
-// raw secret is returned to the caller but only its prefix and one-way hash
-// are persisted.
+// raw secret is returned once to the caller; SQLite stores only a masked display
+// prefix, a one-way SHA-256 verification hash, and an AES-256-GCM sealed copy
+// encrypted with a separate host key.
 func (r *Repo) CreateApiKey(id, rawKey, name, machineID, accountTypeID string, restrictions *string) (*models.APIKey, error) {
 	if err := validateAliasRestrictions(restrictions); err != nil {
 		return nil, err
@@ -238,10 +204,15 @@ func (r *Repo) CreateApiKey(id, rawKey, name, machineID, accountTypeID string, r
 	if accountTypeID == "" {
 		accountTypeID = "administrator"
 	}
+	keyHash := HashUserSecret(rawKey)
+	sealed, err := r.sealAPIKey(id, keyHash, rawKey)
+	if err != nil {
+		return nil, fmt.Errorf("seal api key: %w", err)
+	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	_, err := r.db.Exec(
-		`INSERT INTO apiKeys (id, key, keyHash, name, machineId, isActive, restrictions, createdAt, accountTypeId) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)`,
-		id, keyPrefix(rawKey), HashUserSecret(rawKey), name, machineID, restrictions, now, accountTypeID,
+	_, err = r.db.Exec(
+		`INSERT INTO apiKeys (id, key, keyHash, encryptedKey, name, machineId, isActive, restrictions, createdAt, accountTypeId) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+		id, keyPrefix(rawKey), keyHash, sealed, name, machineID, restrictions, now, accountTypeID,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create api key: %w", err)
@@ -254,8 +225,62 @@ func (r *Repo) CreateApiKey(id, rawKey, name, machineID, accountTypeID string, r
 		IsActive:      1,
 		Restrictions:  restrictions,
 		AccountTypeID: &accountTypeID,
+		Recoverable:   true,
 		CreatedAt:     now,
 	}, nil
+}
+
+// RevealApiKeySecret decrypts and verifies the stored secret for an encrypted API key.
+func (r *Repo) RevealApiKeySecret(id string) (string, *models.APIKey, error) {
+	key, err := r.GetApiKeyByID(id)
+	if err != nil {
+		return "", nil, err
+	}
+	if key == nil {
+		return "", nil, ErrAPIKeyNotFound
+	}
+	if key.KeyHash == nil || strings.TrimSpace(*key.KeyHash) == "" || key.EncryptedKey == nil || strings.TrimSpace(*key.EncryptedKey) == "" {
+		return "", key, ErrLegacyKeyNotRecoverable
+	}
+	plaintext, err := r.unsealAPIKey(key.ID, *key.KeyHash, *key.EncryptedKey)
+	if err != nil {
+		return "", key, err
+	}
+	if HashUserSecret(plaintext) != *key.KeyHash {
+		return "", key, fmt.Errorf("api key integrity verification failed")
+	}
+	return plaintext, key, nil
+}
+
+// RotateApiKey replaces an API key's secret with a newly generated, sealed secret.
+func (r *Repo) RotateApiKey(id, newRawKey string) (*models.APIKey, error) {
+	existing, err := r.GetApiKeyByID(id)
+	if err != nil {
+		return nil, err
+	}
+	if existing == nil {
+		return nil, ErrAPIKeyNotFound
+	}
+	keyHash := HashUserSecret(newRawKey)
+	sealed, err := r.sealAPIKey(id, keyHash, newRawKey)
+	if err != nil {
+		return nil, fmt.Errorf("seal rotated api key: %w", err)
+	}
+	res, err := r.db.Exec(
+		`UPDATE apiKeys SET key = ?, keyHash = ?, encryptedKey = ? WHERE id = ?`,
+		keyPrefix(newRawKey), keyHash, sealed, id,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("rotate api key: %w", err)
+	}
+	if affected, _ := res.RowsAffected(); affected == 0 {
+		return nil, ErrAPIKeyNotFound
+	}
+	existing.Key = newRawKey
+	existing.KeyHash = &keyHash
+	existing.EncryptedKey = &sealed
+	existing.Recoverable = true
+	return existing, nil
 }
 
 // UpdateApiKey updates an existing API key's name, active state, account type, or restrictions.
@@ -320,27 +345,6 @@ func validateAliasRestrictions(raw *string) error {
 func (r *Repo) DeleteApiKey(id string) error {
 	_, err := r.db.Exec("DELETE FROM apiKeys WHERE id = ?", id)
 	return err
-}
-
-// ==========================================
-// Provider Connection Methods
-// ==========================================
-
-// CreateProviderConnection inserts a new provider connection.
-func (r *Repo) CreateProviderConnection(id, provider, authType, name string, apiKey string) error {
-	data, err := json.Marshal(map[string]string{"apiKey": apiKey})
-	if err != nil {
-		return fmt.Errorf("marshal provider connection data: %w", err)
-	}
-	now := time.Now().UTC().Format(time.RFC3339)
-	_, err = r.db.Exec(
-		`INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, ?, ?, ?, 1, ?, ?, ?)`,
-		id, provider, authType, name, string(data), now, now,
-	)
-	if err != nil {
-		return fmt.Errorf("create provider connection: %w", err)
-	}
-	return nil
 }
 
 // CreateProviderConnectionFull inserts a full provider connection record.
@@ -478,9 +482,7 @@ func (r *Repo) DeleteProviderConnection(id string) error {
 	return err
 }
 
-// ==========================================
 // Combo Methods
-// ==========================================
 
 // CreateCombo inserts a new combo.
 func (r *Repo) CreateCombo(combo *models.Combo) error {
@@ -569,9 +571,7 @@ func (r *Repo) DeleteCombo(id string) error {
 	return err
 }
 
-// ==========================================
 // KV & Aliases Methods
-// ==========================================
 
 // GetModelAlias retrieves the target model string for a given alias.
 func (r *Repo) GetModelAlias(alias string) (string, error) {
@@ -866,6 +866,27 @@ func (r *Repo) CreateCompositeAlias(alias string, combo *models.Combo, isActive 
 	return tx.Commit()
 }
 
+// GetModelAliasProviderCounts returns total aliases grouped by provider across all pages.
+func (r *Repo) GetModelAliasProviderCounts() (map[string]int, int, error) {
+	rows, err := r.db.Query(`SELECT COALESCE(NULLIF(provider, ''), 'custom') AS prov, COUNT(*) FROM modelAliases GROUP BY prov`)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	counts := make(map[string]int)
+	total := 0
+	for rows.Next() {
+		var prov string
+		var cnt int
+		if err := rows.Scan(&prov, &cnt); err != nil {
+			return nil, 0, err
+		}
+		counts[prov] += cnt
+		total += cnt
+	}
+	return counts, total, rows.Err()
+}
+
 // DeleteModelAlias removes a model alias.
 func (r *Repo) DeleteModelAlias(alias string) error {
 	if _, err := r.db.Exec("DELETE FROM modelAliases WHERE alias = ?", alias); err != nil {
@@ -875,9 +896,61 @@ func (r *Repo) DeleteModelAlias(alias string) error {
 	return err
 }
 
-// ==========================================
+// BulkDeleteModelAliases deletes multiple aliases inside a single transaction.
+func (r *Repo) BulkDeleteModelAliases(aliases []string) (int, error) {
+	if len(aliases) == 0 {
+		return 0, nil
+	}
+	tx, err := r.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	deleted := 0
+	for _, raw := range aliases {
+		alias := strings.TrimSpace(raw)
+		if alias == "" {
+			continue
+		}
+		res, err := tx.Exec("DELETE FROM modelAliases WHERE alias = ?", alias)
+		if err != nil {
+			return 0, err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			deleted += int(n)
+		}
+		if _, err := tx.Exec("DELETE FROM kv WHERE scope = 'modelAliases' AND key = ?", alias); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return deleted, nil
+}
+
+// DeleteAllModelAliases clears every alias in modelAliases and legacy kv registry.
+func (r *Repo) DeleteAllModelAliases() (int, error) {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec("DELETE FROM modelAliases")
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	if _, err := tx.Exec("DELETE FROM kv WHERE scope = 'modelAliases'"); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return int(n), nil
+}
+
 // Provider Nodes & Helpers
-// ==========================================
 
 type ProviderNodeData struct {
 	Prefix  string `json:"prefix"`

@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"zyrouter/backend/internal/auth"
-	"zyrouter/backend/internal/clientstream"
 	"zyrouter/backend/internal/handlerutil"
 	"zyrouter/backend/internal/log"
 	"zyrouter/backend/internal/middleware"
@@ -46,28 +45,12 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing model")
 		return
 	}
-	// Public requests must resolve through an admin-created alias before any
-	// synthetic-request bypass is considered.
-	if _, err := h.resolveClientModel(reqBody.Model); err != nil {
-		status := modelResolutionStatus(err)
-		handlerutil.WriteJSONError(w, status, err.Error())
-		return
-	}
-	// Bypass synthetic requests (Claude Code naming, warmup, keepalive)
-	if handleBypassRequest(w, body, reqBody.Model, reqBody.Stream) {
-		return
-	}
-
 	modelInfo, err := h.resolveClientModel(reqBody.Model)
 	if err != nil {
 		handlerutil.WriteJSONError(w, modelResolutionStatus(err), err.Error())
 		return
 	}
 	if err := h.validateRequestPolicy(r, reqBody.Model, modelInfo); err != nil {
-		if shouldWritePolicyNotice(r, err) {
-			writePolicyNotice(w, reqBody.Model, reqBody.Stream, false)
-			return
-		}
 		handlerutil.WriteJSONError(w, http.StatusForbidden, fmt.Sprintf("Forbidden: %v", err))
 		return
 	}
@@ -79,20 +62,11 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 		handlerutil.WriteJSONError(w, status, err.Error())
 		return
 	}
-	if err := h.reserveUserQuota(r, body); err != nil {
-		if shouldWritePolicyNotice(r, err) {
-			writePolicyNotice(w, reqBody.Model, reqBody.Stream, false)
-			return
-		}
-		status := http.StatusTooManyRequests
-		if !errors.Is(err, auth.ErrRateLimitExceeded) {
-			status = http.StatusInternalServerError
-		}
-		handlerutil.WriteJSONError(w, status, err.Error())
+	// Bypass synthetic requests (Claude Code naming, warmup, keepalive) after policy checks.
+	if handleBypassRequest(w, body, reqBody.Model, reqBody.Stream) {
 		return
 	}
 	ctx := context.WithValue(r.Context(), publicModelContextKey{}, reqBody.Model)
-	h.publishClientStarted(r, reqBody.Model)
 
 	if len(modelInfo.ComboModels) > 0 {
 		if modelInfo.Strategy == "fusion" {
@@ -113,28 +87,6 @@ func publicModelFromContext(ctx context.Context) string {
 		return value
 	}
 	return "unknown"
-}
-
-func clientStreamSubject(userID, clientID string) string {
-	if strings.TrimSpace(userID) != "" {
-		return "user:" + strings.TrimSpace(userID)
-	}
-	if strings.TrimSpace(clientID) != "" {
-		return "client:" + strings.TrimSpace(clientID)
-	}
-	return ""
-}
-
-func (h *ChatHandler) publishClientStarted(r *http.Request, model string) {
-	key := middleware.GetAuthenticatedApiKey(r)
-	if key == nil || key.UserID == nil || strings.TrimSpace(*key.UserID) == "" {
-		return
-	}
-	requestID := middleware.GetRequestID(r)
-	clientstream.Get().Publish(clientStreamSubject(valueOrEmpty(key.UserID), valueOrEmpty(key.ClientID)), clientstream.Event{
-		ID: requestID + ":started", Type: "request.started", RequestID: requestID,
-		Model: model, Status: "started", Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
-	})
 }
 
 // handleSingleModel resolves a single ModelInfo and forwards the request upstream.
@@ -195,10 +147,6 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.validateRequestPolicy(r, reqBody.Model, modelInfo); err != nil {
-		if shouldWritePolicyNotice(r, err) {
-			writePolicyNotice(w, reqBody.Model, reqBody.Stream, true)
-			return
-		}
 		handlerutil.WriteJSONError(w, http.StatusForbidden, fmt.Sprintf("Forbidden: %v", err))
 		return
 	}
@@ -232,20 +180,7 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	workingBody["stream"] = reqBody.Stream
-	if err := h.reserveUserQuota(r, body); err != nil {
-		if shouldWritePolicyNotice(r, err) {
-			writePolicyNotice(w, reqBody.Model, reqBody.Stream, true)
-			return
-		}
-		status := http.StatusTooManyRequests
-		if !errors.Is(err, auth.ErrRateLimitExceeded) {
-			status = http.StatusInternalServerError
-		}
-		handlerutil.WriteJSONError(w, status, err.Error())
-		return
-	}
 	ctx := context.WithValue(r.Context(), publicModelContextKey{}, reqBody.Model)
-	h.publishClientStarted(r, reqBody.Model)
 
 	if len(modelInfo.ComboModels) > 0 {
 		if modelInfo.Strategy == "fusion" {
@@ -288,7 +223,7 @@ func (h *ChatHandler) validateRequestPolicy(r *http.Request, requested string, i
 	if key.AccountTypeID != nil {
 		typeID = strings.TrimSpace(*key.AccountTypeID)
 	}
-	if typeID == "" && key.UserID == nil {
+	if typeID == "" {
 		typeID = "administrator"
 	}
 	if h.Repo != nil && typeID != "" && typeID != "administrator" {
@@ -352,7 +287,11 @@ func (h *ChatHandler) validateRequestRateLimit(r *http.Request) error {
 	if err != nil || restrictions == nil || restrictions.RateLimit == nil {
 		return nil
 	}
-	ok, err := h.Repo.CheckAPIKeyRateLimit(key.Key, restrictions.RateLimit, time.Now())
+	rateKey := key.ID
+	if rateKey == "" {
+		rateKey = key.Key
+	}
+	ok, err := h.Repo.CheckAPIKeyRateLimit(rateKey, restrictions.RateLimit, time.Now())
 	if err != nil {
 		return fmt.Errorf("rate limit lookup failed: %w", err)
 	}
@@ -380,11 +319,6 @@ func (h *ChatHandler) handleMessagesSingleModel(ctx context.Context, w http.Resp
 		}
 		handlerutil.WriteUpstreamError(cw)
 	}
-}
-
-// HandleHealth responds with a simple health check status.
-func (h *ChatHandler) HandleHealth(w http.ResponseWriter, r *http.Request) {
-	handlerutil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 // HandleVersion responds with the proxy version details and update status.

@@ -56,13 +56,10 @@ type Config struct {
 	InitialPassword        string
 	APIKeySecret           string
 	MachineIDSalt          string
-	RTKEnabled             bool
-	CavemanEnabled         bool
-	PonytailEnabled        bool
-	EnabledProviders       []string
-	TelegramBotToken       string
-	TelegramBotUsername    string
-	TelegramPollingEnabled bool
+	RTKEnabled       bool
+	CavemanEnabled   bool
+	PonytailEnabled  bool
+	EnabledProviders []string
 }
 
 // ResolveDataDir returns the base data directory: DATA_DIR env, else the
@@ -137,13 +134,10 @@ func LoadConfig() *Config {
 		InitialPassword:        initialPassword,
 		APIKeySecret:           apiKeySecret,
 		MachineIDSalt:          machineIDSalt,
-		RTKEnabled:             rtkEnabled,
-		CavemanEnabled:         cavemanEnabled,
-		PonytailEnabled:        ponytailEnabled,
-		EnabledProviders:       enabledProviders,
-		TelegramBotToken:       strings.TrimSpace(os.Getenv("TELEGRAM_BOT_TOKEN")),
-		TelegramBotUsername:    strings.TrimSpace(os.Getenv("TELEGRAM_BOT_USERNAME")),
-		TelegramPollingEnabled: strings.ToLower(strings.TrimSpace(os.Getenv("TELEGRAM_POLLING_ENABLED"))) != "false" && os.Getenv("TELEGRAM_POLLING_ENABLED") != "0",
+		RTKEnabled:       rtkEnabled,
+		CavemanEnabled:   cavemanEnabled,
+		PonytailEnabled:  ponytailEnabled,
+		EnabledProviders: enabledProviders,
 	}
 }
 
@@ -156,7 +150,9 @@ func loadJWTSecret(dataDir string) string {
 	secretFile := filepath.Join(dataDir, "jwt-secret")
 	data, err := os.ReadFile(secretFile)
 	if err == nil {
-		return string(data)
+		if trimmed := strings.TrimSpace(string(data)); trimmed != "" {
+			return trimmed
+		}
 	}
 
 	// Generate 32 cryptographically secure random bytes

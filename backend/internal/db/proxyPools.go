@@ -23,9 +23,19 @@ type ProxyPool struct {
 	NoProxy     string   `json:"noProxy"`
 	StrictProxy bool     `json:"strictProxy"`
 	index       uint64   // atomic counter for round-robin
+	counter     *uint64
 }
 
-var proxyPoolCache sync.Map // map[string]*ProxyPool
+var proxyPoolCounters sync.Map // map[string]*uint64
+
+func poolCounter(poolID string) *uint64 {
+	if v, ok := proxyPoolCounters.Load(poolID); ok {
+		return v.(*uint64)
+	}
+	c := new(uint64)
+	actual, _ := proxyPoolCounters.LoadOrStore(poolID, c)
+	return actual.(*uint64)
+}
 
 // GetProxyPool reads a proxy pool from the proxyPools table.
 func (r *Repo) GetProxyPool(poolID string) (*ProxyPool, error) {
@@ -76,7 +86,7 @@ func (r *Repo) GetProxyPool(poolID string) (*ProxyPool, error) {
 		pool.Strategy = "round-robin"
 	}
 
-	proxyPoolCache.Store(poolID, pool)
+	pool.counter = poolCounter(poolID)
 	return pool, nil
 }
 
@@ -85,7 +95,11 @@ func (p *ProxyPool) NextURL() string {
 	if len(p.URLs) == 0 {
 		return ""
 	}
-	idx := atomic.AddUint64(&p.index, 1)
+	target := p.counter
+	if target == nil {
+		target = &p.index
+	}
+	idx := atomic.AddUint64(target, 1)
 	return p.URLs[idx%uint64(len(p.URLs))]
 }
 

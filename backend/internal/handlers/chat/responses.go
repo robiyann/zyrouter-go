@@ -50,10 +50,6 @@ func (h *ChatHandler) HandleResponses(w http.ResponseWriter, r *http.Request) {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := h.reserveUserQuota(r, body); err != nil {
-		handlerutil.WriteJSONError(w, http.StatusTooManyRequests, err.Error())
-		return
-	}
 	recorder := httptest.NewRecorder()
 	forwardErr := h.handleAccountFallback(r.Context(), recorder, modelInfo.Provider, modelInfo.Model, modelInfo.ConnectionID, chatBody, false, false, "/v1/responses")
 	if forwardErr != nil {

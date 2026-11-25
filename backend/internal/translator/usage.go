@@ -47,10 +47,14 @@ func GetStreamUsage(sessionKey string) *OpenAIUsage {
 	delete(pendingJSON, sessionKey)
 	if state, ok := states[sessionKey]; ok {
 		delete(states, sessionKey)
+		state.mu.Lock()
+		var out *OpenAIUsage
 		if state.Usage != nil {
 			usage := *state.Usage
-			return &usage
+			out = &usage
 		}
+		state.mu.Unlock()
+		return out
 	}
 	return nil
 }

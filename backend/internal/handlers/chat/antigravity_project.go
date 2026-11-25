@@ -50,11 +50,26 @@ func cacheProjectMissing(connID string) {
 	if connID == "" {
 		return
 	}
-	if _, ok := projectNoCache.Load(connID); ok {
+	if projectProbeCached(connID) {
 		return // already known — don't repeat the guidance on every request
 	}
 	projectNoCache.Store(connID, time.Now().Add(projectNoCacheTTL).Unix())
 	log.Warn("antigravity", "no Antigravity project for this connection — onboard the account once via Antigravity IDE/CLI (antigravity.google), then re-login this connection", "conn", connID)
+}
+
+func sleepWithContext(ctx context.Context, d time.Duration) bool {
+	if ctx == nil {
+		time.Sleep(d)
+		return true
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
 }
 
 // fetchAntigravityProjectID probes Google's onboarding RPCs for a projectID.
@@ -145,19 +160,26 @@ func fetchAntigravityProjectID(ctx context.Context, client *http.Client, accessT
 
 func onboardAntigravityUser(ctx context.Context, client *http.Client, accessToken, tierID string) (pid string, authFailed, noProject bool) {
 	for attempt := 0; attempt < 3; attempt++ {
+		if ctx != nil && ctx.Err() != nil {
+			return "", false, false
+		}
 		payload, err := json.Marshal(map[string]any{
 			"tierId":   tierID,
 			"metadata": lcaMetadata,
 		})
 		if err != nil {
 			log.Error("antigravity", "onboardUser marshal failed", "error", err)
-			time.Sleep(antigravityProbeDelay)
+			if !sleepWithContext(ctx, antigravityProbeDelay) {
+				return "", false, false
+			}
 			continue
 		}
 		req, err := http.NewRequestWithContext(ctx, "POST", onboardUserURL, bytes.NewReader(payload))
 		if err != nil {
 			log.Error("antigravity", "onboardUser request failed", "error", err)
-			time.Sleep(antigravityProbeDelay)
+			if !sleepWithContext(ctx, antigravityProbeDelay) {
+				return "", false, false
+			}
 			continue
 		}
 		req.Header.Set("Content-Type", "application/json")
@@ -168,7 +190,9 @@ func onboardAntigravityUser(ctx context.Context, client *http.Client, accessToke
 		clientMetadata, err := json.Marshal(lcaMetadata)
 		if err != nil {
 			log.Error("antigravity", "marshal metadata failed", "error", err)
-			time.Sleep(antigravityProbeDelay)
+			if !sleepWithContext(ctx, antigravityProbeDelay) {
+				return "", false, false
+			}
 			continue
 		}
 		req.Header.Set("Client-Metadata", string(clientMetadata))
@@ -176,7 +200,9 @@ func onboardAntigravityUser(ctx context.Context, client *http.Client, accessToke
 		resp, err := client.Do(req)
 		if err != nil {
 			log.Error("antigravity", "onboardUser HTTP error", "attempt", attempt, "error", err)
-			time.Sleep(antigravityProbeDelay)
+			if !sleepWithContext(ctx, antigravityProbeDelay) {
+				return "", false, false
+			}
 			continue
 		}
 
@@ -184,7 +210,9 @@ func onboardAntigravityUser(ctx context.Context, client *http.Client, accessToke
 		resp.Body.Close()
 		if err != nil {
 			log.Error("antigravity", "onboardUser read failed", "error", err)
-			time.Sleep(antigravityProbeDelay)
+			if !sleepWithContext(ctx, antigravityProbeDelay) {
+				return "", false, false
+			}
 			continue
 		}
 
@@ -193,14 +221,18 @@ func onboardAntigravityUser(ctx context.Context, client *http.Client, accessToke
 			if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 				return "", true, false
 			}
-			time.Sleep(antigravityProbeDelay)
+			if !sleepWithContext(ctx, antigravityProbeDelay) {
+				return "", false, false
+			}
 			continue
 		}
 
 		var data map[string]any
 		if err := json.Unmarshal(body, &data); err != nil {
 			log.Error("antigravity", "onboardUser unmarshal failed", "error", err)
-			time.Sleep(antigravityProbeDelay)
+			if !sleepWithContext(ctx, antigravityProbeDelay) {
+				return "", false, false
+			}
 			continue
 		}
 
@@ -213,7 +245,9 @@ func onboardAntigravityUser(ctx context.Context, client *http.Client, accessToke
 			}
 			return "", false, true
 		}
-		time.Sleep(antigravityProbeDelay)
+		if !sleepWithContext(ctx, antigravityProbeDelay) {
+			return "", false, false
+		}
 	}
 	return "", false, false
 }

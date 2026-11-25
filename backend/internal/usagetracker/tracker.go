@@ -13,10 +13,7 @@ import (
 	"zyrouter/backend/internal/labels"
 )
 
-const (
-	pendingTimeout = 60 * time.Second
-	ringCap        = 50
-)
+const ringCap = 50
 
 // ActiveRequest matches the Next.js dashboard activeRequests item shape.
 type ActiveRequest struct {
@@ -324,7 +321,7 @@ func (t *Tracker) buildPayload(repo *db.Repo, snapshot trackerSnapshot) StreamPa
 		}
 	}
 	sort.SliceStable(recent, func(i, j int) bool {
-		return recentTimestampAfter(recent[i].Timestamp, recent[j].Timestamp, recent[i].ID, recent[j].ID)
+		return RecentTimestampAfter(recent[i].Timestamp, recent[j].Timestamp, recent[i].ID, recent[j].ID)
 	})
 
 	errProv := ""
@@ -343,17 +340,16 @@ func (t *Tracker) buildPayload(repo *db.Repo, snapshot trackerSnapshot) StreamPa
 	}
 }
 
-func recentTimestampAfter(left, right, leftID, rightID string) bool {
+// RecentTimestampAfter compares two RFC3339Nano timestamps descending, breaking ties lexically.
+func RecentTimestampAfter(left, right, leftID, rightID string) bool {
 	leftTime, leftErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(left))
 	rightTime, rightErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(right))
 	if leftErr == nil && rightErr == nil {
 		if !leftTime.Equal(rightTime) {
 			return leftTime.After(rightTime)
 		}
-	} else if leftErr == nil || rightErr != nil {
-		return true
-	} else if rightErr == nil {
-		return false
+	} else if leftErr != rightErr {
+		return leftErr == nil
 	}
 	if left != right {
 		return left > right
@@ -362,11 +358,8 @@ func recentTimestampAfter(left, right, leftID, rightID string) bool {
 }
 
 func parseModelKey(key string) (model, provider string) {
-	// key format: "modelName (providerName)"
-	var m, p string
-	if n, _ := fmt.Sscanf(key, "%s (%s)", &m, &p); n == 2 {
-		p = p[:len(p)-1] // remove trailing ')'
-		return m, p
+	if idx := strings.LastIndex(key, " ("); idx > 0 && strings.HasSuffix(key, ")") {
+		return key[:idx], key[idx+2 : len(key)-1]
 	}
 	return key, "unknown"
 }
@@ -378,11 +371,14 @@ func (t *Tracker) Subscribe() (chan []byte, func()) {
 	t.subscribers[ch] = struct{}{}
 	t.mu.Unlock()
 
+	var once sync.Once
 	unsubscribe := func() {
-		t.mu.Lock()
-		delete(t.subscribers, ch)
-		close(ch)
-		t.mu.Unlock()
+		once.Do(func() {
+			t.mu.Lock()
+			delete(t.subscribers, ch)
+			close(ch)
+			t.mu.Unlock()
+		})
 	}
 
 	return ch, unsubscribe
@@ -396,10 +392,6 @@ func (t *Tracker) scheduleBroadcastLocked(repo *db.Repo) {
 	t.broadcastDebounce = time.AfterFunc(50*time.Millisecond, func() {
 		t.mu.RLock()
 		snapshot := t.snapshotLocked()
-		subs := make([]chan []byte, 0, len(t.subscribers))
-		for ch := range t.subscribers {
-			subs = append(subs, ch)
-		}
 		t.mu.RUnlock()
 
 		payload := t.buildPayload(repo, snapshot)
@@ -408,11 +400,13 @@ func (t *Tracker) scheduleBroadcastLocked(repo *db.Repo) {
 			return
 		}
 
-		for _, ch := range subs {
+		t.mu.RLock()
+		for ch := range t.subscribers {
 			select {
 			case ch <- b:
 			default:
 			}
 		}
+		t.mu.RUnlock()
 	})
 }

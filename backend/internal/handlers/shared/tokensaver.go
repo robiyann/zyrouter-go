@@ -1,6 +1,10 @@
 package shared
 
-import "sync"
+import (
+	"sync"
+
+	"zyrouter/backend/internal/tokensaver"
+)
 
 // TokenSaverConfig holds runtime-configurable token saver flags and levels.
 // Thread-safe via RWMutex. Zero value = all off.
@@ -71,10 +75,7 @@ func (c *TokenSaverConfig) PonytailEnabled() bool {
 func (c *TokenSaverConfig) PonytailLevel() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	if c.ponytailLevel == "" {
-		return "full"
-	}
-	return c.ponytailLevel
+	return tokensaver.NormalizePonytailLevel(c.ponytailLevel)
 }
 
 func (c *TokenSaverConfig) SetPonytail(v bool, level ...string) {
@@ -82,7 +83,7 @@ func (c *TokenSaverConfig) SetPonytail(v bool, level ...string) {
 	defer c.mu.Unlock()
 	c.ponytailEnabled = v
 	if len(level) > 0 && level[0] != "" {
-		c.ponytailLevel = level[0]
+		c.ponytailLevel = tokensaver.NormalizePonytailLevel(level[0])
 	}
 }
 

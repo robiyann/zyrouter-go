@@ -184,37 +184,24 @@ func TestNormalizeAntigravityModel(t *testing.T) {
 		expected string
 		level    string
 	}{
-		{"gemini-default", "gemini-3.6-flash-tiered", "high"},
-		{"gemini-3.1-pro", "gemini-pro-agent", "high"},
-		{"claude-3-7-sonnet", "claude-sonnet-4-6", "high"},
-		{"gemini-3.7-flash-high", "gemini-3.7-flash-tiered", "high"},
-		{"gemini-3.7-flash-medium", "gemini-3.7-flash-tiered", "medium"},
-		{"gemini-3.7-flash-low", "gemini-3.7-flash-tiered", "low"},
 		{"gemini-3.8-flash-medium", "gemini-3.8-flash-medium", "medium"},
 		{"gemini-3.8-flash-high", "gemini-3.8-flash-high", "high"},
-		{"claude-opus-4-6-thinking", "claude-opus-4-6-thinking", "high"},
-		{"gemini-4-argon", "gemini-4-argon-high", "high"},
+		{"gemini-3.8-flash-tiered", "gemini-3.8-flash-tiered", "high"},
+		{"gemini-3.5-flash-lite", "gemini-3.5-flash-lite", "high"},
 		{"gemini-4-argon-high", "gemini-4-argon-high", "high"},
 		{"gemini-4-argon-medium", "gemini-4-argon-medium", "medium"},
 		{"gemini-4-argon-low", "gemini-4-argon-low", "low"},
-		{"argon", "gemini-4-argon-high", "high"},
-		{"argon-medium", "gemini-4-argon-medium", "medium"},
-		{"argon-low", "gemini-4-argon-low", "low"},
-		{"gemini-4-hydrogen", "gemini-4-hydrogen-sonar", "high"},
-		{"gemini-4-hydrogen-high", "gemini-4-hydrogen-sonar", "high"},
-		{"gemini-4-hydrogen-medium", "gemini-4-hydrogen-sonar", "medium"},
-		{"gemini-4-hydrogen-low", "gemini-4-hydrogen-sonar", "low"},
+		{"gemini-4-carbon-high", "gemini-4-carbon-high", "high"},
+		{"gemini-4-hydrogen-high", "gemini-4-hydrogen-high", "high"},
+		{"gemini-4-hydrogen-medium", "gemini-4-hydrogen-medium", "medium"},
+		{"gemini-4-hydrogen-low", "gemini-4-hydrogen-low", "low"},
+		{"gemini-4-hydrogen-xhigh", "gemini-4-hydrogen-xhigh", "high"},
 		{"gemini-4-hydrogen-sonar", "gemini-4-hydrogen-sonar", "high"},
-		{"gemini-4-hydrogen-sonar-high", "gemini-4-hydrogen-sonar", "high"},
-		{"gemini-4-hydrogen-sonar-medium", "gemini-4-hydrogen-sonar", "medium"},
-		{"gemini-4-hydrogen-sonar-low", "gemini-4-hydrogen-sonar", "low"},
-		{"hydrogen", "gemini-4-hydrogen-sonar", "high"},
-		{"hydrogen-medium", "gemini-4-hydrogen-sonar", "medium"},
-		{"hydrogen-low", "gemini-4-hydrogen-sonar", "low"},
-		{"hydrogen-sonar", "gemini-4-hydrogen-sonar", "high"},
-		{"sonar", "gemini-4-hydrogen-sonar", "high"},
+		{"gemini-4-neon-high", "gemini-4-neon-high", "high"},
+		{"gemini-4-neon-low", "gemini-4-neon-low", "low"},
 		{"claude-sonnet-5-5-high", "claude-sonnet-5-5-high", "high"},
 		{"claude-opus-5-5-medium", "claude-opus-5-5-medium", "medium"},
+		{"gemini-2.5-pro", "gemini-2.5-pro", "high"},
 	}
 
 	for _, tt := range tests {
@@ -338,18 +325,19 @@ func TestStripCompetitivePrompts(t *testing.T) {
 		t.Errorf("expected hermes competitive prompt removed from contents, got %s", stripped.Contents[0].Parts[1].Text)
 	}
 }
-func TestNormalizeAntigravityModel_TieredResolution(t *testing.T) {
+func TestNormalizeAntigravityModel_PassthroughPreservesExactID(t *testing.T) {
 	models := []string{
-		"gemini-3.7-flash-high",
-		"gemini-3.6-flash-high",
-		"gemini-3.5-flash-high",
+		"gemini-3.5-flash-lite",
+		"gemini-3.8-flash-high",
+		"gemini-4-argon-high",
+		"gemini-4-hydrogen-high",
+		"gemini-4-hydrogen-sonar",
 	}
 
-	want := []string{"gemini-3.7-flash-tiered", "gemini-3.6-flash-tiered", "gemini-3.6-flash-tiered"}
-	for i, m := range models {
+	for _, m := range models {
 		got, lvl := translator.NormalizeAntigravityModel(m)
-		if got != want[i] || lvl != "high" {
-			t.Errorf("expected %s tiered high for %s, got (%s, %s)", want[i], m, got, lvl)
+		if got != m || lvl != "high" {
+			t.Errorf("expected exact model passthrough for %s, got (%s, %s)", m, got, lvl)
 		}
 	}
 }

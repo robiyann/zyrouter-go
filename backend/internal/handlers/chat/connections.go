@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"zyrouter/backend/internal/constants"
@@ -294,8 +295,13 @@ func (h *ChatHandler) getProviderConfig(provider string, connData *ConnectionDat
 			AuthScheme: constants.AuthSchemeBearer,
 		}
 	} else if cfg, ok := providers.KnownProviders[provider]; ok {
-		// Clone config so per-request headers don't mutate global registry
 		cloned := cfg
+		if cfg.StaticHeaders != nil {
+			cloned.StaticHeaders = make(map[string]string, len(cfg.StaticHeaders))
+			for k, v := range cfg.StaticHeaders {
+				cloned.StaticHeaders[k] = v
+			}
+		}
 		baseCfg = &cloned
 	} else {
 		node, nodeData, err := h.Repo.GetProviderNodeByID(provider)
@@ -374,7 +380,20 @@ func ExtractAPIKey(connData *ConnectionData) string {
 	return extractAPIKey(connData)
 }
 
+var proxyHTTPClients sync.Map
+
+type strictProxyErrorTransport struct {
+	err error
+}
+
+func (t strictProxyErrorTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, t.err
+}
+
 func extractAPIKey(connData *ConnectionData) string {
+	if connData == nil {
+		return ""
+	}
 	if connData.APIKey != "" {
 		return connData.APIKey
 	}
@@ -395,7 +414,6 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) *http.Cli
 	var proxyType string
 	var strictProxy bool
 
-	// 1. Resolve from ProxyPool
 	if connData.ProxyPoolID != "" {
 		pool, err := h.Repo.GetProxyPool(connData.ProxyPoolID)
 		if err == nil && pool != nil && pool.IsActive {
@@ -405,7 +423,6 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) *http.Cli
 		}
 	}
 
-	// 2. Fallback to legacy connection proxy
 	if proxyURLStr == "" {
 		proxyEnabled := connData.ConnectionProxyEnabled
 		proxyURL := connData.ConnectionProxyURL
@@ -427,6 +444,9 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) *http.Cli
 	}
 
 	if proxyURLStr == "" {
+		if strictProxy {
+			return &http.Client{Transport: strictProxyErrorTransport{err: fmt.Errorf("strict proxy enabled but no proxy URL configured")}, Timeout: h.Client.Timeout}
+		}
 		return h.Client
 	}
 
@@ -434,24 +454,26 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) *http.Cli
 	if err != nil {
 		log.Warn("proxy", "invalid proxy pool url", "pool", connData.ProxyPoolID, "url", proxyURLStr, "error", err)
 		if strictProxy {
-			log.Error("proxy", "strict proxy enabled but proxy url invalid", "url", proxyURLStr)
+			return &http.Client{Transport: strictProxyErrorTransport{err: fmt.Errorf("strict proxy invalid url: %w", err)}, Timeout: h.Client.Timeout}
 		}
 		return h.Client
 	}
 
 	if proxyType == "http" || proxyType == "" {
+		if cached, ok := proxyHTTPClients.Load(proxyURLStr); ok {
+			return cached.(*http.Client)
+		}
 		transport := http.DefaultTransport.(*http.Transport).Clone()
 		transport.Proxy = http.ProxyURL(parsedURL)
-		// Bound proxy connection stalls without imposing a timeout on an
-		// already-established streaming response.
+		// Bound proxy connection stalls without cutting off established streams.
 		transport.ResponseHeaderTimeout = 10 * time.Second
-		return &http.Client{
+		client := &http.Client{
 			Transport: transport,
 			Timeout:   h.Client.Timeout,
 		}
+		actual, _ := proxyHTTPClients.LoadOrStore(proxyURLStr, client)
+		return actual.(*http.Client)
 	}
-	// For Edge Relays (vercel, cloudflare, deno), standard client is used because
-	// URL rewriting and x-relay headers are handled at request time.
 	return h.Client
 }
 

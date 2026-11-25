@@ -185,6 +185,7 @@ func (h *Handler) runVercelJob(ctx context.Context, job *vercelJob, requestedNam
 			select {
 			case <-ctx.Done():
 				timer.Stop()
+				h.jobs.update(job, func(j *vercelJob) { j.Status = "cancelled" })
 				return
 			case <-timer.C:
 			}
@@ -290,7 +291,7 @@ func (h *Handler) HandleVercelDeployJobStream(w http.ResponseWriter, r *http.Req
 		}
 		return err == nil
 	}
-	if !write(initial) {
+	if !write(initial) || initial.Status == "completed" || initial.Status == "failed" || initial.Status == "cancelled" {
 		return
 	}
 	for {

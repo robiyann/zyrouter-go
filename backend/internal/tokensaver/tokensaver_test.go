@@ -60,9 +60,7 @@ func longGenericText() string {
 	return b.String()
 }
 
-// ============================================================
 // CompressMessages
-// ============================================================
 
 func TestCompressMessages_InvalidJSON(t *testing.T) {
 	in := []byte("{invalid")
@@ -342,9 +340,7 @@ func TestCompressMessages_InputOnlyMessagesFallback(t *testing.T) {
 	assertContains(t, val, "... (")
 }
 
-// ============================================================
 // CompressText
-// ============================================================
 
 func TestCompressText_ShortText(t *testing.T) {
 	in := "short text"
@@ -400,9 +396,7 @@ func TestCompressText_TrimWhitespace(t *testing.T) {
 	assertContains(t, out, "... (")
 }
 
-// ============================================================
 // isGitDiff
-// ============================================================
 
 func TestIsGitDiff_Match(t *testing.T) {
 	tests := []struct {
@@ -443,9 +437,7 @@ func TestIsGitDiff_NoMatch(t *testing.T) {
 	}
 }
 
-// ============================================================
 // isGitLog
-// ============================================================
 
 func TestIsGitLog_Match(t *testing.T) {
 	tests := []struct {
@@ -488,9 +480,7 @@ func TestIsGitLog_NoMatch(t *testing.T) {
 	}
 }
 
-// ============================================================
 // isGrepOutput
-// ============================================================
 
 func TestIsGrepOutput_TooFewLines(t *testing.T) {
 	if isGrepOutput("single line without colon") {
@@ -510,9 +500,7 @@ func TestIsGrepOutput_Match(t *testing.T) {
 	}
 }
 
-// ============================================================
 // isTreeOutput
-// ============================================================
 
 func TestIsTreeOutput_MatchBoxDraw(t *testing.T) {
 	if !isTreeOutput("├── src") {
@@ -532,9 +520,7 @@ func TestIsTreeOutput_NoMatch(t *testing.T) {
 	}
 }
 
-// ============================================================
 // compressGitDiff
-// ============================================================
 
 func TestCompressGitDiff_UnderLimit(t *testing.T) {
 	in := "diff --git a/f b/f\n+line1\n+line2"
@@ -554,9 +540,7 @@ func TestCompressGitDiff_OverLimit(t *testing.T) {
 	}
 }
 
-// ============================================================
 // compressGitLog
-// ============================================================
 
 func TestCompressGitLog_UnderLimit(t *testing.T) {
 	in := "abc1234 message"
@@ -576,9 +560,7 @@ func TestCompressGitLog_OverLimit(t *testing.T) {
 	}
 }
 
-// ============================================================
 // compressGrep
-// ============================================================
 
 func TestCompressGrep_UnderLimit(t *testing.T) {
 	in := "file.go:1: content\nfile.go:2: content"
@@ -628,9 +610,7 @@ func TestCompressGrep_NoFilteringNeeded(t *testing.T) {
 	}
 }
 
-// ============================================================
 // compressTree
-// ============================================================
 
 func TestCompressTree_UnderLimit(t *testing.T) {
 	in := "├── file1\n└── file2"
@@ -650,9 +630,7 @@ func TestCompressTree_OverLimit(t *testing.T) {
 	}
 }
 
-// ============================================================
 // smartTruncate
-// ============================================================
 
 func TestSmartTruncate_UnderMin(t *testing.T) {
 	in := "line1\nline2\nline3"
@@ -691,9 +669,7 @@ func TestSmartTruncate_HeadTailStructure(t *testing.T) {
 	}
 }
 
-// ============================================================
 // itoa
-// ============================================================
 
 func TestItoa(t *testing.T) {
 	tests := []struct {
@@ -718,9 +694,7 @@ func TestItoa(t *testing.T) {
 	}
 }
 
-// ============================================================
 // InjectSystemPrompt
-// ============================================================
 
 func TestInjectSystemPrompt_InvalidJSON(t *testing.T) {
 	in := []byte("{invalid")
@@ -936,9 +910,7 @@ func TestInjectSystemPrompt_InputKeyInsertAtZero(t *testing.T) {
 	}
 }
 
-// ============================================================
 // toMessageArray
-// ============================================================
 
 func TestToMessageArray_Nil(t *testing.T) {
 	if got := toMessageArray(nil); got != nil {
@@ -960,5 +932,193 @@ func TestToMessageArray_ValidArray(t *testing.T) {
 	}
 	if len(got) != 1 {
 		t.Errorf("expected length 1, got %d", len(got))
+	}
+}
+
+func TestGetPonytailPrompt_LevelsAndNormalization(t *testing.T) {
+	if got := GetPonytailPrompt("lite"); got != PonytailLite {
+		t.Error("expected PonytailLite for lite")
+	}
+	if got := GetPonytailPrompt("full"); got != PonytailFull {
+		t.Error("expected PonytailFull for full")
+	}
+	if got := GetPonytailPrompt("ultra"); got != PonytailUltra {
+		t.Error("expected PonytailUltra for ultra")
+	}
+	if got := GetPonytailPrompt("  ULTRA "); got != PonytailUltra {
+		t.Error("expected PonytailUltra for trimmed uppercase ULTRA")
+	}
+	if got := GetPonytailPrompt("unknown"); got != PonytailFull {
+		t.Error("expected PonytailFull fallback for unknown level")
+	}
+	assertContains(t, PonytailFull, "`ponytail:`")
+	assertContains(t, PonytailFull, "`[code] → skipped: [X], add when [Y].`")
+}
+
+func TestInjectSystemPromptForFormat_Claude(t *testing.T) {
+	p := GetPonytailPrompt("full")
+
+	t.Run("string_system_and_idempotent", func(t *testing.T) {
+		in := []byte(`{"system":"base","messages":[{"role":"user","content":"hi"}]}`)
+		out, ok := InjectSystemPromptForFormat(in, "claude", p)
+		if !ok {
+			t.Fatal("expected modification")
+		}
+		var res map[string]any
+		if err := json.Unmarshal(out, &res); err != nil {
+			t.Fatal(err)
+		}
+		if res["system"] != "base\n\n"+p {
+			t.Fatalf("unexpected claude system: %v", res["system"])
+		}
+		msgs := res["messages"].([]any)
+		if len(msgs) != 1 || msgs[0].(map[string]any)["role"] != "user" {
+			t.Fatalf("messages[] must not receive role=system for claude: %v", msgs)
+		}
+		out2, ok2 := InjectSystemPromptForFormat(out, "claude", p)
+		if ok2 || string(out2) != string(out) {
+			t.Fatal("expected exact idempotent no-op on retry")
+		}
+	})
+
+	t.Run("array_inserts_before_last_cache_control", func(t *testing.T) {
+		in := []byte(`{"system":[{"type":"text","text":"a"},{"type":"text","text":"b","cache_control":{"type":"ephemeral"}},{"type":"text","text":"c","cache_control":{"type":"ephemeral"}}]}`)
+		out, ok := InjectSystemPromptForFormat(in, "claude", p)
+		if !ok {
+			t.Fatal("expected modification")
+		}
+		var res map[string]any
+		_ = json.Unmarshal(out, &res)
+		sys := res["system"].([]any)
+		if len(sys) != 4 {
+			t.Fatalf("expected 4 system blocks, got %d", len(sys))
+		}
+		if sys[2].(map[string]any)["text"] != p {
+			t.Fatalf("expected ponytail block before final cache_control block, got %v", sys[2])
+		}
+		if sys[3].(map[string]any)["text"] != "c" {
+			t.Fatalf("expected final cache_control block preserved at end, got %v", sys[3])
+		}
+	})
+
+	t.Run("absent_system_creates_system_never_messages", func(t *testing.T) {
+		in := []byte(`{"messages":[{"role":"user","content":"hi"}]}`)
+		out, ok := InjectSystemPromptForFormat(in, "claude", p)
+		if !ok {
+			t.Fatal("expected modification")
+		}
+		var res map[string]any
+		_ = json.Unmarshal(out, &res)
+		if res["system"] != p {
+			t.Fatalf("expected top-level system=%q, got %v", p, res["system"])
+		}
+		msgs := res["messages"].([]any)
+		if len(msgs) != 1 {
+			t.Fatalf("expected messages unchanged, got %v", msgs)
+		}
+	})
+}
+
+func TestInjectSystemPromptForFormat_GeminiAndAntigravity(t *testing.T) {
+	p := GetPonytailPrompt("ultra")
+
+	inSnake := []byte(`{"system_instruction":{"parts":[{"text":"base"}]}}`)
+	outSnake, ok := InjectSystemPromptForFormat(inSnake, "gemini", p)
+	if !ok {
+		t.Fatal("expected gemini snake_case modification")
+	}
+	var resSnake map[string]any
+	_ = json.Unmarshal(outSnake, &resSnake)
+	if _, hasCamel := resSnake["systemInstruction"]; hasCamel {
+		t.Fatal("must preserve snake_case system_instruction")
+	}
+	parts := resSnake["system_instruction"].(map[string]any)["parts"].([]any)
+	if len(parts) != 2 || parts[1].(map[string]any)["text"] != p {
+		t.Fatalf("unexpected gemini parts: %v", parts)
+	}
+
+	inAG := []byte(`{"request":{"systemInstruction":{"parts":[{"text":"base"}]}}}`)
+	outAG, ok := InjectSystemPromptForFormat(inAG, "antigravity", p)
+	if !ok {
+		t.Fatal("expected antigravity wrapper modification")
+	}
+	var resAG map[string]any
+	_ = json.Unmarshal(outAG, &resAG)
+	agParts := resAG["request"].(map[string]any)["systemInstruction"].(map[string]any)["parts"].([]any)
+	if len(agParts) != 2 || agParts[1].(map[string]any)["text"] != p {
+		t.Fatalf("unexpected antigravity parts: %v", agParts)
+	}
+}
+
+func TestInjectSystemPromptForFormat_Kiro(t *testing.T) {
+	p := GetPonytailPrompt("lite")
+	in := []byte(`{"conversationState":{"history":[{"userInputMessage":{"content":"hello","modelId":"m"}}],"currentMessage":{"userInputMessage":{"content":"cur","modelId":"m"}}}}`)
+	out, ok := InjectSystemPromptForFormat(in, "kiro", p)
+	if !ok {
+		t.Fatal("expected kiro modification")
+	}
+	var res map[string]any
+	_ = json.Unmarshal(out, &res)
+	if _, hasSys := res["systemPrompt"]; hasSys {
+		t.Fatal("must never write top-level systemPrompt for kiro")
+	}
+	cs := res["conversationState"].(map[string]any)
+	histContent := cs["history"].([]any)[0].(map[string]any)["userInputMessage"].(map[string]any)["content"]
+	if histContent != "hello\n\n"+p {
+		t.Fatalf("unexpected kiro history content: %v", histContent)
+	}
+	if _, ok2 := InjectSystemPromptForFormat(out, "kiro", p); ok2 {
+		t.Fatal("expected kiro injection to be idempotent on retry")
+	}
+}
+
+func TestInjectSystemPromptForFormat_IdempotentAndStackable(t *testing.T) {
+	in := []byte(`{"messages":[{"role":"system","content":"You are RULE follower"}]}`)
+	// Substring "RULE" must not suppress injecting "RULE" as its own segment.
+	out1, ok1 := InjectSystemPromptForFormat(in, "", "RULE")
+	if !ok1 {
+		t.Fatal("expected injection when only substring matched")
+	}
+	var res1 map[string]any
+	_ = json.Unmarshal(out1, &res1)
+	if res1["messages"].([]any)[0].(map[string]any)["content"] != "You are RULE follower\n\nRULE" {
+		t.Fatalf("unexpected content: %v", res1["messages"].([]any)[0])
+	}
+
+	// Stacking Caveman + Ponytail both apply, and repeating Ponytail is idempotent.
+	cOut, okC := InjectSystemPromptForFormat(in, "", CavemanFull)
+	if !okC {
+		t.Fatal("expected caveman injection")
+	}
+	pOut, okP := InjectSystemPromptForFormat(cOut, "", PonytailFull)
+	if !okP {
+		t.Fatal("expected ponytail injection after caveman")
+	}
+	pOut2, okP2 := InjectSystemPromptForFormat(pOut, "", PonytailFull)
+	if okP2 || string(pOut2) != string(pOut) {
+		t.Fatal("expected repeated ponytail injection to be a no-op")
+	}
+}
+
+func TestInjectSystemPromptForFormat_ResponsesTypedInputUsesInputText(t *testing.T) {
+	p := GetPonytailPrompt("full")
+	in := []byte(`{"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}]}`)
+	out, ok := InjectSystemPromptForFormat(in, "", p)
+	if !ok {
+		t.Fatal("expected responses input modification")
+	}
+	var res map[string]any
+	_ = json.Unmarshal(out, &res)
+	items := res["input"].([]any)
+	if len(items) != 2 {
+		t.Fatalf("expected 2 items, got %d", len(items))
+	}
+	sys := items[0].(map[string]any)
+	if sys["type"] != "message" || sys["role"] != "system" {
+		t.Fatalf("unexpected typed system item: %v", sys)
+	}
+	blk := sys["content"].([]any)[0].(map[string]any)
+	if blk["type"] != "input_text" || blk["text"] != p {
+		t.Fatalf("expected input_text block with prompt, got %v", blk)
 	}
 }

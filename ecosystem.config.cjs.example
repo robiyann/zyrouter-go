@@ -47,13 +47,7 @@ module.exports = {
         HOST: '127.0.0.1',
         PORT: '20128',
         FRONTEND_DIR: path.join(projectRoot, 'frontend'),
-        DB_PATH: process.env.DB_PATH || '/root/.9router/db/data.sqlite',
-        CF_EDGE_SHARED_SECRET: process.env.CF_EDGE_SHARED_SECRET || '',
-        TELEGRAM_BOT_TOKEN: process.env.TELEGRAM_BOT_TOKEN || '',
-        TELEGRAM_BOT_USERNAME: process.env.TELEGRAM_BOT_USERNAME || '',
-        TELEGRAM_POLLING_ENABLED: process.env.TELEGRAM_POLLING_ENABLED || 'true',
-        TELEGRAM_QUOTA_BOT_TOKEN: process.env.TELEGRAM_QUOTA_BOT_TOKEN || '',
-        TELEGRAM_QUOTA_ALLOWED_USER_IDS: process.env.TELEGRAM_QUOTA_ALLOWED_USER_IDS || '6276972957'
+        DB_PATH: process.env.DB_PATH || '/root/.9router/db/data.sqlite'
       }
     }
   ]

@@ -10,11 +10,9 @@ import (
 	"zyrouter/backend/internal/db"
 	"zyrouter/backend/internal/handlers/admin"
 	"zyrouter/backend/internal/handlers/chat"
-	clienthandlers "zyrouter/backend/internal/handlers/client"
 	"zyrouter/backend/internal/handlers/deployment"
 	"zyrouter/backend/internal/handlers/oauth"
 	"zyrouter/backend/internal/handlers/shared"
-	userhandlers "zyrouter/backend/internal/handlers/user"
 	"zyrouter/backend/internal/handlerutil"
 	"zyrouter/backend/internal/middleware"
 )
@@ -43,7 +41,8 @@ func SetupRoutes(r interface {
 
 	// Admin CRUD & Governance Domain
 	r.Get("/api/keys", adminH.HandleGetKeys)
-	r.Get("/api/keys/{id}/reveal", adminH.HandleRevealKey)
+	r.Post("/api/keys/{id}/reveal", adminH.HandleRevealKey)
+	r.Post("/api/keys/{id}/rotate", adminH.HandleRotateKey)
 	r.Post("/api/keys", adminH.HandleCreateKey)
 	r.Put("/api/keys/{id}", adminH.HandleUpdateKey)
 	r.Delete("/api/keys/{id}", adminH.HandleDeleteKey)
@@ -54,6 +53,7 @@ func SetupRoutes(r interface {
 	r.Put("/api/providers/{id}", adminH.HandleUpdateProvider)
 	r.Delete("/api/providers/{id}", adminH.HandleDeleteProvider)
 	r.Get("/api/providers/{id}/models", adminH.HandleFetchProviderConnectionModels)
+	r.Delete("/api/providers/{id}/models", adminH.HandleDeleteProviderInventoryModel)
 	r.Post("/api/providers/{id}/test-model", adminH.HandleTestProviderModel)
 	r.Get("/api/combos", adminH.HandleGetCombos)
 	r.Post("/api/combos", adminH.HandleCreateCombo)
@@ -76,6 +76,7 @@ func SetupRoutes(r interface {
 	r.Post("/api/proxy-pools/{id}/test", adminH.HandleTestProxyPool)
 	r.Get("/api/model-aliases", adminH.HandleGetModelAliases)
 	r.Post("/api/model-aliases", adminH.HandleSetModelAlias)
+	r.Post("/api/model-aliases/bulk-delete", adminH.HandleBulkDeleteModelAliases)
 	r.Put("/api/model-aliases/{alias}", adminH.HandleSetModelAlias)
 	r.Delete("/api/model-aliases/{alias}", adminH.HandleDeleteModelAlias)
 	r.Post("/api/model-aliases/{alias}/test", adminH.HandleTestModelAlias)
@@ -173,8 +174,7 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) {
 	chatH := chat.NewChatHandler(repo, ts)
 	adminH := admin.NewAdminHandler(repo)
 	adminH.SetChatTester(chatH)
-	clientH := clienthandlers.NewHandler(repo)
-	userH := userhandlers.NewHandler(repo)
+	adminH.SetTokenSaver(ts)
 	// Public (unauthenticated) endpoints
 	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
@@ -188,63 +188,17 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) {
 			w.Write([]byte(`{"status":"ok","message":"hello"}`))
 		}
 	})
-	r.Get("/api/public/telemetry/stats", HandlePublicTelemetryStats(repo))
-	r.Get("/api/public/telemetry/stream", HandlePublicTelemetryStream(repo))
-	r.Options("/api/public/telemetry/stats", HandlePublicTelemetryStats(repo))
-	r.Options("/api/public/telemetry/stream", HandlePublicTelemetryStream(repo))
 
 	r.Post("/api/auth/login", HandleAuthLogin(repo))
 	logoutHandler := middleware.RequireBrowserCSRF(HandleAuthLogout())
 	r.Post("/api/auth/logout", logoutHandler.ServeHTTP)
 	r.Get("/api/auth/status", HandleAuthStatus(repo))
 
-	// Telegram verification is public only for challenge creation/status and the
-	// locked bot webhook. No database or admin data is exposed by these routes.
-	r.Post("/api/user/verification/start", userH.StartVerification)
-	r.Get("/api/user/verification/{id}", userH.VerificationStatus)
-	r.Post("/api/user/verification/complete", userH.CompleteVerification)
-	r.Post("/api/telegram/webhook", userH.TelegramWebhook)
-	r.Group(func(r chi.Router) {
-		r.Use(middleware.RequireUserSession(repo))
-		r.Use(middleware.RequireBrowserCSRF)
-		r.Get("/api/user/profile", userH.Profile)
-		r.Get("/api/user/usage", userH.Usage)
-		r.Get("/api/user/logs", userH.Logs)
-		r.Get("/api/user/logs/stream", userH.LogsStream)
-		r.Get("/api/user/features", userH.Features)
-		r.Put("/api/user/features", userH.UpdateFeatures)
-		r.Get("/api/user/key", userH.GetKey)
-		r.Post("/api/user/key", userH.GenerateKey)
-		r.Post("/api/user/key/rotate", userH.RotateKey)
-		r.Delete("/api/user/key", userH.RevokeKey)
-		r.Post("/api/user/logout", userH.Logout)
-		r.Get("/api/user/global-usage", HandleClientTelemetryStats(repo))
-		r.Get("/api/user/global-usage/stream", HandleClientTelemetryStream(repo))
-	})
-
-	// Future client dashboard API. It is intentionally isolated from admin/API-key routes.
-	r.Group(func(r chi.Router) {
-		r.Use(middleware.RequireClientAccess(repo))
-		r.Use(middleware.RequireBrowserCSRF)
-		r.Get("/api/client/profile", clientH.HandleProfile)
-		r.Get("/api/client/policy", clientH.HandlePolicy)
-		r.Get("/api/client/keys", clientH.HandleKeys)
-		r.Post("/api/client/keys", clientH.HandleCreateKey)
-		r.Delete("/api/client/keys/{id}", clientH.HandleRevokeKey)
-		r.Get("/api/client/usage", clientH.HandleUsage)
-		r.Get("/api/client/logs", clientH.HandleLogs)
-		r.Get("/api/client/logs/stream", clientH.HandleLogsStream)
-		r.Get("/api/client/global-usage", HandleClientTelemetryStats(repo))
-		r.Get("/api/client/global-usage/stream", HandleClientTelemetryStream(repo))
-	})
-
 	// API-key / Dashboard session protected domain routes
 	r.Group(func(r chi.Router) {
 		r.Use(middleware.RequireAdminAccess(repo))
 		r.Use(middleware.RequireBrowserCSRF)
 		r.Post("/api/auth/change-password", HandleAuthChangePassword(repo))
-		r.Post("/api/admin/client-policies", adminH.HandleCreateClientPolicy)
-		r.Post("/api/admin/clients", adminH.HandleCreateClient)
 		r.Get("/api/admin/account-types", adminH.HandleGetAccountTypes)
 		r.Post("/api/admin/account-types", adminH.HandleUpsertAccountType)
 		r.Put("/api/admin/account-types/{id}", adminH.HandleUpsertAccountType)
@@ -253,10 +207,6 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) {
 		r.Post("/api/admin/account-types/{id}/models", adminH.HandleSetAccountTypeModels)
 		r.Post("/api/admin/model-policy/preview", adminH.HandlePreviewModelPolicy)
 		r.Get("/api/admin/security/summary", adminH.HandleSecuritySummary)
-		r.Get("/api/admin/users", adminH.HandleGetUsers)
-		r.Put("/api/admin/users/{id}/account-type", adminH.HandleUpdateUserAccountType)
-		r.Delete("/api/admin/users/{id}/key", adminH.HandleRevokeUserKey)
-		r.Put("/api/admin/users/telegram/{telegramUserId}/ban", adminH.HandleSetUserBan)
 		// Health reset endpoint for the admin dashboard.
 		r.Post("/admin/health/reset", func(w http.ResponseWriter, r *http.Request) {
 			provider := r.URL.Query().Get("provider")

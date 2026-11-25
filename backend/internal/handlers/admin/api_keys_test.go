@@ -10,10 +10,11 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"zyrouter/backend/internal/auth"
 	"zyrouter/backend/internal/db"
 )
 
-func TestAdminAPIKeyIsHashedAndNotRevealable(t *testing.T) {
+func TestAdminAPIKeyIsHashedAndSealedAtRest(t *testing.T) {
 	file, err := os.CreateTemp("", "admin-key-*.sqlite")
 	if err != nil {
 		t.Fatal(err)
@@ -26,7 +27,8 @@ func TestAdminAPIKeyIsHashedAndNotRevealable(t *testing.T) {
 	}
 	defer database.Close()
 
-	h := NewAdminHandler(db.NewRepo(database))
+	repo := db.NewRepo(database)
+	h := NewAdminHandler(repo)
 	req := httptest.NewRequest(http.MethodPost, "/api/keys", strings.NewReader(`{"name":"production"}`))
 	created := httptest.NewRecorder()
 	h.HandleCreateKey(created, req)
@@ -44,21 +46,90 @@ func TestAdminAPIKeyIsHashedAndNotRevealable(t *testing.T) {
 		t.Fatalf("unexpected create response: %+v", response)
 	}
 
-	var storedKey, storedHash, accountType string
-	if err := database.QueryRow(`SELECT key, keyHash, accountTypeId FROM apiKeys WHERE id = ?`, response.ID).Scan(&storedKey, &storedHash, &accountType); err != nil {
+	var storedKey, storedHash, storedEnc, accountType string
+	if err := database.QueryRow(`SELECT key, keyHash, COALESCE(encryptedKey,''), accountTypeId FROM apiKeys WHERE id = ?`, response.ID).Scan(&storedKey, &storedHash, &storedEnc, &accountType); err != nil {
 		t.Fatal(err)
 	}
-	if storedKey == response.Key || storedHash != db.HashUserSecret(response.Key) || accountType != "administrator" {
-		t.Fatalf("secret was not stored safely: key=%q hashSet=%t type=%q", storedKey, storedHash != "", accountType)
+	if storedKey == response.Key || storedHash != db.HashUserSecret(response.Key) || !strings.HasPrefix(storedEnc, "v1:") || storedEnc == response.Key || accountType != "administrator" {
+		t.Fatalf("secret was not stored safely: key=%q hashSet=%t encPrefix=%t type=%q", storedKey, storedHash != "", strings.HasPrefix(storedEnc, "v1:"), accountType)
 	}
 
-	reveal := httptest.NewRecorder()
 	router := chi.NewRouter()
-	router.Get("/api/keys/{id}/reveal", h.HandleRevealKey)
-	router.ServeHTTP(reveal, httptest.NewRequest(http.MethodGet, "/api/keys/"+response.ID+"/reveal", nil))
-	if reveal.Code != http.StatusGone || strings.Contains(reveal.Body.String(), response.Key) {
-		t.Fatalf("reveal endpoint exposed or misreported secret: status=%d body=%s", reveal.Code, reveal.Body.String())
+	router.Post("/api/keys/{id}/reveal", h.HandleRevealKey)
+	router.Post("/api/keys/{id}/rotate", h.HandleRotateKey)
+
+	// Unauthenticated POST & GET requests must never reveal the secret.
+	unauthRec := httptest.NewRecorder()
+	router.ServeHTTP(unauthRec, httptest.NewRequest(http.MethodPost, "/api/keys/"+response.ID+"/reveal", nil))
+	if unauthRec.Code != http.StatusUnauthorized || strings.Contains(unauthRec.Body.String(), response.Key) {
+		t.Fatalf("unauthenticated reveal must be rejected with 401: status=%d body=%s", unauthRec.Code, unauthRec.Body.String())
 	}
+	getRec := httptest.NewRecorder()
+	router.ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, "/api/keys/"+response.ID+"/reveal", nil))
+	if getRec.Code != http.StatusMethodNotAllowed || strings.Contains(getRec.Body.String(), response.Key) {
+		t.Fatalf("GET reveal must be rejected with 405: status=%d body=%s", getRec.Code, getRec.Body.String())
+	}
+
+	// Authenticated dashboard session must succeed with no-store headers and return exact secret.
+	sessionToken := auth.CreateSession()
+	defer auth.InvalidateSession(sessionToken)
+
+	// Cross-site request even with session cookie must be rejected.
+	crossSiteReq := httptest.NewRequest(http.MethodPost, "/api/keys/"+response.ID+"/reveal", nil)
+	crossSiteReq.AddCookie(&http.Cookie{Name: "auth_token", Value: sessionToken})
+	crossSiteReq.Header.Set("Sec-Fetch-Site", "cross-site")
+	crossSiteRec := httptest.NewRecorder()
+	router.ServeHTTP(crossSiteRec, crossSiteReq)
+	if crossSiteRec.Code != http.StatusForbidden || strings.Contains(crossSiteRec.Body.String(), response.Key) {
+		t.Fatalf("cross-site reveal must be denied: status=%d body=%s", crossSiteRec.Code, crossSiteRec.Body.String())
+	}
+
+	authReq := httptest.NewRequest(http.MethodPost, "/api/keys/"+response.ID+"/reveal", nil)
+	authReq.AddCookie(&http.Cookie{Name: "auth_token", Value: sessionToken})
+	authRec := httptest.NewRecorder()
+	router.ServeHTTP(authRec, authReq)
+	if authRec.Code != http.StatusOK {
+		t.Fatalf("authenticated reveal failed: status=%d body=%s", authRec.Code, authRec.Body.String())
+	}
+	if !strings.Contains(authRec.Header().Get("Cache-Control"), "no-store") {
+		t.Fatalf("expected no-store Cache-Control header, got %q", authRec.Header().Get("Cache-Control"))
+	}
+	var revealed struct {
+		Key string `json:"key"`
+	}
+	if err := json.Unmarshal(authRec.Body.Bytes(), &revealed); err != nil || revealed.Key != response.Key {
+		t.Fatalf("unexpected revealed secret: got=%q want=%q err=%v", revealed.Key, response.Key, err)
+	}
+
+	// Rotation must replace hash + encrypted secret and invalidate the old key.
+	rotateReq := httptest.NewRequest(http.MethodPost, "/api/keys/"+response.ID+"/rotate", nil)
+	rotateReq.AddCookie(&http.Cookie{Name: "auth_token", Value: sessionToken})
+	rotateRec := httptest.NewRecorder()
+	router.ServeHTTP(rotateRec, rotateReq)
+	if rotateRec.Code != http.StatusOK {
+		t.Fatalf("rotate failed: status=%d body=%s", rotateRec.Code, rotateRec.Body.String())
+	}
+	var rotated struct {
+		Key string `json:"key"`
+	}
+	if err := json.Unmarshal(rotateRec.Body.Bytes(), &rotated); err != nil || rotated.Key == "" || rotated.Key == response.Key {
+		t.Fatalf("expected new rotated key, got %+v err=%v", rotated, err)
+	}
+	if oldFound, err := repo.GetApiKeyByKey(response.Key); err != nil || oldFound != nil {
+		t.Fatalf("old key must no longer authenticate after rotation: found=%v err=%v", oldFound != nil, err)
+	}
+	if newFound, err := repo.GetApiKeyByKey(rotated.Key); err != nil || newFound == nil || newFound.ID != response.ID {
+		t.Fatalf("rotated key must authenticate: found=%v err=%v", newFound, err)
+	}
+
+	// Tampered ciphertext must fail AES-GCM authentication.
+	if _, err := database.Exec(`UPDATE apiKeys SET encryptedKey = 'v1:AAAA' WHERE id = ?`, response.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := repo.RevealApiKeySecret(response.ID); err == nil {
+		t.Fatalf("expected tampered encryptedKey to fail decryption")
+	}
+
 	if err := h.repo.SetModelAliasRecord("fast-gemini", "google", "gemini-2.5-pro", nil, []string{"chat"}, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -173,22 +244,19 @@ func TestAdminAPIKeySupportsAccountTypeID(t *testing.T) {
 	}
 }
 
-func TestAdminKeyListIncludesTelegramIdentityAndPagination(t *testing.T) {
+func TestAdminKeyListPagination(t *testing.T) {
 	repo, cleanup := setupAdminTestDB(t)
 	defer cleanup()
 	database := repo.RawDB()
-	if _, err := database.Exec(`INSERT INTO users (id, telegramUserId, telegramUsername, displayName, accountTypeId, isActive, verifiedAt, createdAt, updatedAt) VALUES ('usr-tg', '123456789', 'alice', 'Alice', 'user', 1, '2026-09-08T00:00:00Z', '2026-09-08T00:00:00Z', '2026-09-08T00:00:00Z')`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := database.Exec(`INSERT INTO apiKeys (id, key, keyHash, name, isActive, createdAt, userId, accountTypeId) VALUES ('key-tg', 'zy_1234567', ?, 'Telegram key', 1, '2026-09-08T02:00:00Z', 'usr-tg', 'user'), ('key-admin', 'zy_7654321', ?, 'Admin key', 1, '2026-09-08T01:00:00Z', NULL, 'administrator')`, db.HashUserSecret("zy_1234567"), db.HashUserSecret("zy_7654321")); err != nil {
+	if _, err := database.Exec(`INSERT INTO apiKeys (id, key, keyHash, name, isActive, createdAt, accountTypeId) VALUES ('key-user', 'zy_1234567', ?, 'User tier key', 1, '2026-09-08T02:00:00Z', 'user'), ('key-admin', 'zy_7654321', ?, 'Admin key', 1, '2026-09-08T01:00:00Z', 'administrator')`, db.HashUserSecret("zy_1234567"), db.HashUserSecret("zy_7654321")); err != nil {
 		t.Fatal(err)
 	}
 
 	rec := httptest.NewRecorder()
 	h := NewAdminHandler(repo)
 	h.HandleGetKeys(rec, httptest.NewRequest(http.MethodGet, "/api/keys?page=1&pageSize=1", nil))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"total":2`) || !strings.Contains(rec.Body.String(), `"telegramUserId":"123456789"`) || !strings.Contains(rec.Body.String(), `"telegramUsername":"alice"`) {
-		t.Fatalf("key pagination or Telegram identity missing: status=%d body=%s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"total":2`) || !strings.Contains(rec.Body.String(), `"accountTypeId":"user"`) {
+		t.Fatalf("key pagination failed: status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
 

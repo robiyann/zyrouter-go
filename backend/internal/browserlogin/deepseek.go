@@ -294,8 +294,17 @@ func readDeepSeekUserToken(ctx context.Context, webSocketURL string) (string, bo
 // is a detail of how the value was read and not a difference of credential.
 func DeepSeekUserTokenFromLocalStorage(raw string) string {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
+	if trimmed == "" || trimmed == "null" {
 		return ""
+	}
+	if strings.HasPrefix(trimmed, "\"") {
+		var value string
+		if err := json.Unmarshal([]byte(trimmed), &value); err == nil {
+			trimmed = strings.TrimSpace(value)
+			if trimmed == "" || trimmed == "null" {
+				return ""
+			}
+		}
 	}
 	if strings.HasPrefix(trimmed, "{") {
 		var stored struct {
@@ -311,12 +320,5 @@ func DeepSeekUserTokenFromLocalStorage(raw string) string {
 		}
 		return strings.TrimSpace(*stored.Value)
 	}
-	if !strings.HasPrefix(trimmed, "\"") {
-		return trimmed
-	}
-	var value string
-	if err := json.Unmarshal([]byte(trimmed), &value); err != nil {
-		return trimmed
-	}
-	return strings.TrimSpace(value)
+	return trimmed
 }

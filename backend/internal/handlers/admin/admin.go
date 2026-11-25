@@ -7,13 +7,16 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -21,20 +24,29 @@ import (
 
 	"zyrouter/backend/internal/auditlog"
 	"zyrouter/backend/internal/auth"
+	"zyrouter/backend/internal/authlog"
 	"zyrouter/backend/internal/db"
 	"zyrouter/backend/internal/handlers/chat"
+	"zyrouter/backend/internal/handlers/shared"
 	"zyrouter/backend/internal/handlerutil"
+	"zyrouter/backend/internal/middleware"
 	"zyrouter/backend/internal/models"
 	"zyrouter/backend/internal/providers"
+	"zyrouter/backend/internal/proxy/oauth"
 )
 
 type ChatTester interface {
 	TestProviderModel(ctx context.Context, provider, pinnedConnID, model, prompt string) (*chat.UpstreamTestResult, error)
 }
 
+func decodeJSON(r *http.Request, dst any) error {
+	return handlerutil.DecodeJSON(r, dst)
+}
+
 type AdminHandler struct {
 	repo       *db.Repo
 	chatTester ChatTester
+	tokenSaver *shared.TokenSaverConfig
 }
 
 func NewAdminHandler(repo *db.Repo) *AdminHandler {
@@ -43,6 +55,12 @@ func NewAdminHandler(repo *db.Repo) *AdminHandler {
 
 func (h *AdminHandler) SetChatTester(tester ChatTester) {
 	h.chatTester = tester
+}
+
+// SetTokenSaver attaches the live runtime TokenSaverConfig so settings updates
+// take effect immediately without requiring a server restart.
+func (h *AdminHandler) SetTokenSaver(ts *shared.TokenSaverConfig) {
+	h.tokenSaver = ts
 }
 
 // GenerateRandomKey generates a secure random API key starting with "zy_".
@@ -54,9 +72,7 @@ func GenerateRandomKey() (string, error) {
 	return "zy_" + hex.EncodeToString(bytes), nil
 }
 
-// ==========================================
 // API Keys Management Handlers
-// ==========================================
 
 func (h *AdminHandler) HandleGetKeys(w http.ResponseWriter, r *http.Request) {
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
@@ -97,22 +113,202 @@ func (h *AdminHandler) HandleGetKeys(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// HandleRevealKey returns one full key only when an authenticated admin
-// explicitly requests it for a copy action. List responses never contain it.
+const (
+	secretActionWindow = time.Minute
+	secretActionLimit  = 30
+)
+
+var secretRevealLimiter = struct {
+	mu      sync.Mutex
+	buckets map[string][]time.Time
+}{buckets: make(map[string][]time.Time)}
+
+func allowSecretReveal(ip string, now time.Time) bool {
+	secretRevealLimiter.mu.Lock()
+	defer secretRevealLimiter.mu.Unlock()
+	cutoff := now.Add(-secretActionWindow)
+	if len(secretRevealLimiter.buckets) > 2048 {
+		for k, stamps := range secretRevealLimiter.buckets {
+			if len(stamps) == 0 || stamps[len(stamps)-1].Before(cutoff) {
+				delete(secretRevealLimiter.buckets, k)
+			}
+		}
+	}
+	existing := secretRevealLimiter.buckets[ip]
+	kept := existing[:0]
+	for _, ts := range existing {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	if len(kept) >= secretActionLimit {
+		secretRevealLimiter.buckets[ip] = kept
+		return false
+	}
+	kept = append(kept, now)
+	secretRevealLimiter.buckets[ip] = kept
+	return true
+}
+
+func setSecretNoStoreHeaders(w http.ResponseWriter) {
+	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate, private")
+	w.Header().Set("Pragma", "no-cache")
+	w.Header().Set("Expires", "0")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+}
+
+func requireVerifiedAdminSession(w http.ResponseWriter, r *http.Request) bool {
+	setSecretNoStoreHeaders(w)
+	ip := middleware.RequestClientIP(r)
+	recordDenied := func(status int, detail string) {
+		authlog.Record(db.AuthLogEntry{
+			Event:     "api_key_reveal_denied",
+			IP:        ip,
+			Method:    r.Method,
+			Path:      r.URL.Path,
+			Status:    status,
+			RequestID: middleware.GetRequestID(r),
+			UserAgent: r.UserAgent(),
+			Referer:   r.Referer(),
+			Detail:    detail,
+		})
+	}
+
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		recordDenied(http.StatusMethodNotAllowed, "non-POST request rejected")
+		handlerutil.WriteJSONError(w, http.StatusMethodNotAllowed, "POST method required")
+		return false
+	}
+	if fetchSite := strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")); fetchSite != "" && strings.EqualFold(fetchSite, "cross-site") {
+		recordDenied(http.StatusForbidden, "cross-site secret reveal rejected")
+		handlerutil.WriteJSONError(w, http.StatusForbidden, "cross-site requests cannot reveal API keys")
+		return false
+	}
+	if !middleware.BrowserOriginAllowed(r) {
+		recordDenied(http.StatusForbidden, "untrusted browser origin rejected")
+		handlerutil.WriteJSONError(w, http.StatusForbidden, "csrf_origin_forbidden")
+		return false
+	}
+
+	cred := middleware.GetAuthenticatedApiKey(r)
+	if cred != nil && cred.ID != "session-admin" {
+		if cred.ID == "local-loopback" {
+			recordDenied(http.StatusUnauthorized, "loopback without dashboard login rejected")
+			handlerutil.WriteJSONError(w, http.StatusUnauthorized, "Authenticated dashboard login session required to reveal or rotate API keys")
+			return false
+		}
+		recordDenied(http.StatusForbidden, "non-admin key attempted secret reveal")
+		handlerutil.WriteJSONError(w, http.StatusForbidden, "administrator dashboard session required")
+		return false
+	}
+
+	token := middleware.ExtractAuthToken(r)
+	if token == "" || !auth.ValidateSession(token) {
+		recordDenied(http.StatusUnauthorized, "missing or invalid dashboard session token")
+		handlerutil.WriteJSONError(w, http.StatusUnauthorized, "Authenticated dashboard login session required to reveal or rotate API keys")
+		return false
+	}
+
+	if !allowSecretReveal(ip, time.Now()) {
+		recordDenied(http.StatusTooManyRequests, "secret reveal rate limit exceeded")
+		w.Header().Set("Retry-After", "60")
+		handlerutil.WriteJSONError(w, http.StatusTooManyRequests, "Too many key reveal requests. Please wait a minute.")
+		return false
+	}
+	return true
+}
+
+// HandleRevealKey decrypts and returns a single API key exclusively for a verified
+// authenticated dashboard login session over POST with anti-CSRF & no-store headers.
 func (h *AdminHandler) HandleRevealKey(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
-	key, err := h.repo.GetApiKeyByID(id)
+	if !requireVerifiedAdminSession(w, r) {
+		return
+	}
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	if id == "" {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing key id")
+		return
+	}
+	secret, keyMeta, err := h.repo.RevealApiKeySecret(id)
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		switch {
+		case errors.Is(err, db.ErrAPIKeyNotFound):
+			handlerutil.WriteJSONError(w, http.StatusNotFound, "API key not found")
+		case errors.Is(err, db.ErrLegacyKeyNotRecoverable):
+			handlerutil.WriteJSONError(w, http.StatusGone, "Legacy hash-only key cannot be recovered; rotate this key to generate a copyable encrypted secret")
+		default:
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to decrypt API key")
+		}
 		return
 	}
-	if key == nil {
-		handlerutil.WriteJSONError(w, http.StatusNotFound, "API key not found")
+	name := ""
+	if keyMeta != nil && keyMeta.Name != nil {
+		name = *keyMeta.Name
+	}
+	authlog.Record(db.AuthLogEntry{
+		Event:     "api_key_revealed",
+		IP:        middleware.RequestClientIP(r),
+		Method:    r.Method,
+		Path:      r.URL.Path,
+		Status:    http.StatusOK,
+		RequestID: middleware.GetRequestID(r),
+		UserAgent: r.UserAgent(),
+		Referer:   r.Referer(),
+		Detail:    fmt.Sprintf("keyId=%s name=%s", id, name),
+	})
+	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+		"id":  id,
+		"key": secret,
+	})
+}
+
+// HandleRotateKey generates a fresh secret for an existing API key while keeping its
+// ID, name, active state, tier, and policy restrictions intact.
+func (h *AdminHandler) HandleRotateKey(w http.ResponseWriter, r *http.Request) {
+	if !requireVerifiedAdminSession(w, r) {
 		return
 	}
-	// A hash-backed key can never be revealed. The only full secret response is
-	// returned by the create endpoint, once, in the same request that generated it.
-	handlerutil.WriteJSONError(w, http.StatusGone, "API key secret is not recoverable; rotate the key")
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	if id == "" {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing key id")
+		return
+	}
+	newSecret, err := GenerateRandomKey()
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to generate rotated api key")
+		return
+	}
+	updated, err := h.repo.RotateApiKey(id, newSecret)
+	if err != nil {
+		if errors.Is(err, db.ErrAPIKeyNotFound) {
+			handlerutil.WriteJSONError(w, http.StatusNotFound, "API key not found")
+			return
+		}
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to rotate API key")
+		return
+	}
+	name := ""
+	if updated.Name != nil {
+		name = *updated.Name
+	}
+	authlog.Record(db.AuthLogEntry{
+		Event:     "api_key_rotated",
+		IP:        middleware.RequestClientIP(r),
+		Method:    r.Method,
+		Path:      r.URL.Path,
+		Status:    http.StatusOK,
+		RequestID: middleware.GetRequestID(r),
+		UserAgent: r.UserAgent(),
+		Referer:   r.Referer(),
+		Detail:    fmt.Sprintf("keyId=%s name=%s", id, name),
+	})
+	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+		"id":          updated.ID,
+		"name":        updated.Name,
+		"key":         newSecret,
+		"recoverable": true,
+	})
 }
 
 func maskAPIKey(value string) string {
@@ -173,7 +369,8 @@ func (h *AdminHandler) HandleCreateKey(w http.ResponseWriter, r *http.Request) {
 		"id": apiKey.ID, "name": apiKey.Name, "key": keyStr,
 		"accountTypeId": accountTypeVal, "isActive": apiKey.IsActive,
 		"restrictions": apiKey.Restrictions, "createdAt": apiKey.CreatedAt,
-		"warning": "Store this key securely. It will not be shown again.",
+		"recoverable": true,
+		"warning":     "Key encrypted at rest. Only authenticated dashboard sessions can reveal or copy it.",
 	})
 }
 
@@ -232,9 +429,7 @@ func (h *AdminHandler) HandleDeleteKey(w http.ResponseWriter, r *http.Request) {
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-// ==========================================
 // Provider Connections Handlers
-// ==========================================
 
 func (h *AdminHandler) HandleGetProviders(w http.ResponseWriter, r *http.Request) {
 	provider := r.URL.Query().Get("provider")
@@ -509,6 +704,9 @@ func (h *AdminHandler) HandleFetchProviderConnectionModels(w http.ResponseWriter
 	}
 
 	apiKey, _ := connData["apiKey"].(string)
+	if accessToken, _ := connData["accessToken"].(string); accessToken != "" {
+		apiKey = accessToken
+	}
 	baseUrl, _ := connData["baseUrl"].(string)
 	provider := id
 	if conn != nil {
@@ -586,11 +784,38 @@ func (h *AdminHandler) HandleFetchProviderConnectionModels(w http.ResponseWriter
 			"source": source,
 		})
 	}
+	liveFetchAttempted := false
 	liveFetchSucceeded := false
 	liveFetchStatus := 0
+	cachedOnly := r.URL.Query().Get("cached") == "1"
 
-	// 1. Try Live fetch if baseUrl is available
-	if baseUrl != "" {
+	// 1. Load persisted upstream inventory or fetch live from upstream
+	if cachedOnly {
+		if saved, ok, err := h.repo.GetProviderFetchedInventory(canonical); err == nil && ok {
+			liveFetchSucceeded = true
+			for _, mID := range saved {
+				addModel(mID, "upstream")
+			}
+		} else if canonical != provider {
+			if saved, ok, err := h.repo.GetProviderFetchedInventory(provider); err == nil && ok {
+				liveFetchSucceeded = true
+				for _, mID := range saved {
+					addModel(mID, "upstream")
+				}
+			}
+		}
+	} else if canonical == "antigravity" && conn != nil {
+		liveFetchAttempted = true
+		agModels, status, ok := fetchAntigravityAvailableModels(r.Context(), h.repo, conn, connData)
+		liveFetchStatus = status
+		if ok {
+			liveFetchSucceeded = true
+			for _, mID := range agModels {
+				addModel(mID, "upstream")
+			}
+		}
+	} else if baseUrl != "" {
+		liveFetchAttempted = true
 		client := &http.Client{Timeout: 10 * time.Second}
 		url := strings.TrimRight(baseUrl, "/") + "/models"
 		req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, url, nil)
@@ -627,13 +852,27 @@ func (h *AdminHandler) HandleFetchProviderConnectionModels(w http.ResponseWriter
 		}
 	}
 
-	// 2. Add catalog models for canonical and provider
-	for _, catModel := range providers.OfficialProviderModels[canonical] {
-		addModel(catModel, "catalog")
+	if !cachedOnly && liveFetchSucceeded {
+		upstreamIDs := make([]string, 0, len(result))
+		for _, item := range result {
+			if item["source"] == "upstream" {
+				if mID, ok := item["id"].(string); ok && mID != "" {
+					upstreamIDs = append(upstreamIDs, mID)
+				}
+			}
+		}
+		_ = h.repo.SetProviderFetchedInventory(canonical, upstreamIDs)
 	}
-	if canonical != provider {
-		for _, catModel := range providers.OfficialProviderModels[provider] {
+
+	// 2. Add catalog models as fallback when no persisted/live upstream models exist
+	if !(liveFetchSucceeded && (cachedOnly || canonical == "antigravity")) {
+		for _, catModel := range providers.OfficialProviderModels[canonical] {
 			addModel(catModel, "catalog")
+		}
+		if canonical != provider {
+			for _, catModel := range providers.OfficialProviderModels[provider] {
+				addModel(catModel, "catalog")
+			}
 		}
 	}
 
@@ -661,12 +900,128 @@ func (h *AdminHandler) HandleFetchProviderConnectionModels(w http.ResponseWriter
 		"provider": provider,
 		"models":   result,
 		"inventory": map[string]any{
-			"liveFetchAttempted": baseUrl != "",
+			"liveFetchAttempted": liveFetchAttempted,
 			"liveFetchSucceeded": liveFetchSucceeded,
 			"liveFetchStatus":    liveFetchStatus,
 			"sourceCounts":       sourceCounts,
 		},
 	})
+}
+
+func fetchAntigravityAvailableModels(ctx context.Context, repo *db.Repo, conn *models.ProviderConnection, connData map[string]any) ([]string, int, bool) {
+	oauthData := providers.ParseOAuthConnection(connData)
+	if oauthData == nil {
+		return nil, 0, false
+	}
+	token := oauthData.AccessToken
+	if token == "" {
+		token, _ = connData["apiKey"].(string)
+	}
+	projectID := oauthData.ProjectID
+	client := &http.Client{Timeout: 12 * time.Second}
+
+	refreshToken := func() bool {
+		if oauthData.RefreshToken == "" {
+			return false
+		}
+		refresher := oauth.Get("antigravity")
+		if refresher == nil {
+			return false
+		}
+		res, err := refresher(ctx, &oauth.Params{
+			Client:       client,
+			Provider:     "antigravity",
+			RefreshToken: oauthData.RefreshToken,
+			AccessToken:  token,
+		})
+		if err != nil || res == nil || res.AccessToken == "" {
+			return false
+		}
+		token = res.AccessToken
+		if res.ProjectID != "" {
+			projectID = res.ProjectID
+		}
+		if repo != nil && conn != nil && repo.RawDB() != nil {
+			update := oauth.BuildConnectionUpdate(res)
+			for k, v := range update {
+				connData[k] = v
+			}
+			if res.ProjectID != "" {
+				connData["projectId"] = res.ProjectID
+			}
+			if raw, err := json.Marshal(connData); err == nil {
+				_, _ = repo.RawDB().Exec("UPDATE providerConnections SET data = ?, updatedAt = ? WHERE id = ?",
+					string(raw), time.Now().UTC().Format(time.RFC3339), conn.ID)
+			}
+		}
+		return true
+	}
+
+	if (token == "" || oauthData.IsExpired()) && !refreshToken() && token == "" {
+		return nil, http.StatusUnauthorized, false
+	}
+
+	endpoints := []string{
+		"https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels",
+		"https://cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels",
+	}
+	reqBody := []byte("{}")
+	if projectID != "" {
+		if b, err := json.Marshal(map[string]string{"project": projectID}); err == nil {
+			reqBody = b
+		}
+	}
+
+	lastStatus := 0
+	refreshedAfterUnauthorized := false
+	for _, endpoint := range endpoints {
+		for attempt := 0; attempt < 2; attempt++ {
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(reqBody))
+			if err != nil {
+				break
+			}
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("User-Agent", "antigravity/hub/2.33.0 darwin/arm64")
+			req.Header.Set("X-Client-Name", "antigravity")
+
+			resp, err := client.Do(req)
+			if err != nil {
+				break
+			}
+			lastStatus = resp.StatusCode
+			body, readErr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+			resp.Body.Close()
+
+			if (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) && !refreshedAfterUnauthorized && refreshToken() {
+				refreshedAfterUnauthorized = true
+				continue
+			}
+			if resp.StatusCode >= 400 || readErr != nil {
+				break
+			}
+
+			var decoded struct {
+				Models map[string]struct {
+					IsInternal bool `json:"isInternal"`
+				} `json:"models"`
+			}
+			if err := json.Unmarshal(body, &decoded); err != nil || len(decoded.Models) == 0 {
+				break
+			}
+
+			ids := make([]string, 0, len(decoded.Models))
+			for id, info := range decoded.Models {
+				if info.IsInternal || strings.HasPrefix(id, "chat_") || strings.HasPrefix(id, "tab_") {
+					continue
+				}
+				ids = append(ids, id)
+			}
+			sort.Strings(ids)
+			return ids, resp.StatusCode, true
+		}
+	}
+	return nil, lastStatus, false
 }
 
 // ProviderTestResult represents the outcome of an upstream model ping test.
@@ -743,6 +1098,9 @@ func (h *AdminHandler) testProviderModel(ctx context.Context, id, model, prompt 
 	}
 
 	apiKey, _ := connData["apiKey"].(string)
+	if accessToken, _ := connData["accessToken"].(string); accessToken != "" {
+		apiKey = accessToken
+	}
 	baseUrl, _ := connData["baseUrl"].(string)
 	proxyPoolId, _ := connData["proxyPoolId"].(string)
 
@@ -944,9 +1302,7 @@ func (h *AdminHandler) HandleDeleteProvider(w http.ResponseWriter, r *http.Reque
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-// ==========================================
 // Combos Handlers
-// ==========================================
 
 func (h *AdminHandler) HandleGetCombos(w http.ResponseWriter, r *http.Request) {
 	combos, err := h.repo.GetCombos()
@@ -1040,14 +1396,18 @@ func (h *AdminHandler) HandleDeleteCombo(w http.ResponseWriter, r *http.Request)
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-// ==========================================
 // Settings Handlers
-// ==========================================
 
 func (h *AdminHandler) HandleGetSettings(w http.ResponseWriter, r *http.Request) {
 	settings, err := h.repo.GetSettings()
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if settings != nil {
+		copySettings := *settings
+		copySettings.Password = nil
+		handlerutil.WriteJSON(w, http.StatusOK, &copySettings)
 		return
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, settings)
@@ -1060,17 +1420,31 @@ func (h *AdminHandler) HandleUpdateSettings(w http.ResponseWriter, r *http.Reque
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	b, _ := json.Marshal(body)
+	// Preserve the stored password hash so settings updates cannot wipe or overwrite it raw.
+	delete(body, "password")
+	if existing, err := h.repo.GetSettings(); err == nil && existing != nil && existing.Password != nil && *existing.Password != "" {
+		body["password"] = *existing.Password
+	}
+	b, err := json.Marshal(body)
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to encode settings")
+		return
+	}
 	if err := h.repo.SaveSettings(&models.Setting{ID: 1, Data: string(b)}); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if h.tokenSaver != nil {
+		if saved, err := h.repo.GetSettings(); err == nil && saved != nil {
+			h.tokenSaver.SetRTK(saved.RTKEnabled)
+			h.tokenSaver.SetCaveman(saved.CavemanEnabled, saved.CavemanLevel)
+			h.tokenSaver.SetPonytail(saved.PonytailEnabled, saved.PonytailLevel)
+		}
+	}
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-// ==========================================
 // Proxy Pools Handlers
-// ==========================================
 
 func (h *AdminHandler) HandleGetProxyPools(w http.ResponseWriter, r *http.Request) {
 	pools, err := h.repo.GetProxyPools()
@@ -1182,6 +1556,16 @@ func (h *AdminHandler) HandleTestProxyPool(w http.ResponseWriter, r *http.Reques
 	if proxyUrl == "" {
 		proxyUrl, _ = extra["url"].(string)
 	}
+	if proxyUrl == "" {
+		if urls, ok := extra["urls"].([]any); ok {
+			for _, u := range urls {
+				if s, ok := u.(string); ok && strings.TrimSpace(s) != "" {
+					proxyUrl = strings.TrimSpace(s)
+					break
+				}
+			}
+		}
+	}
 	pType, _ := extra["type"].(string)
 	if pType == "" {
 		pType = "http"
@@ -1270,10 +1654,13 @@ func (h *AdminHandler) HandleTestProxyPool(w http.ResponseWriter, r *http.Reques
 	}
 	pool.UpdatedAt = now
 
-	h.repo.RawDB().Exec(
+	if _, err := h.repo.RawDB().Exec(
 		`UPDATE proxyPools SET isActive = ?, testStatus = ?, data = ?, updatedAt = ? WHERE id = ?`,
 		pool.IsActive, testStatusStr, pool.Data, pool.UpdatedAt, pool.ID,
-	)
+	); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 		"ok":         testOk,
@@ -1285,9 +1672,7 @@ func (h *AdminHandler) HandleTestProxyPool(w http.ResponseWriter, r *http.Reques
 	})
 }
 
-// ==========================================
 // Model Aliases Handlers
-// ==========================================
 
 func (h *AdminHandler) HandleGetModelAliases(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("page") != "" {
@@ -1315,7 +1700,23 @@ func (h *AdminHandler) HandleGetModelAliases(w http.ResponseWriter, r *http.Requ
 		if pageSize < 1 || pageSize > 100 {
 			pageSize = 25
 		}
-		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"aliases": aliases, "records": records, "page": page, "pageSize": pageSize, "total": total, "totalPages": (total + pageSize - 1) / pageSize, "q": r.URL.Query().Get("q"), "provider": r.URL.Query().Get("provider")})
+		totalPages := (total + pageSize - 1) / pageSize
+		if totalPages < 1 {
+			totalPages = 1
+		}
+		providerCounts, totalAll, _ := h.repo.GetModelAliasProviderCounts()
+		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+			"aliases":        aliases,
+			"records":        records,
+			"page":           page,
+			"pageSize":       pageSize,
+			"total":          total,
+			"totalAll":       totalAll,
+			"totalPages":     totalPages,
+			"providerCounts": providerCounts,
+			"q":              r.URL.Query().Get("q"),
+			"provider":       r.URL.Query().Get("provider"),
+		})
 		return
 	}
 	aliases, err := h.repo.GetModelAliases()
@@ -1374,6 +1775,9 @@ func (h *AdminHandler) HandleSetModelAlias(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if !strings.EqualFold(strings.TrimSpace(body.Kind), "composite") {
+		if strings.TrimSpace(body.Target) == "" && strings.TrimSpace(body.Provider) != "" && strings.TrimSpace(body.UpstreamModel) != "" {
+			body.Target = strings.TrimSpace(body.Provider) + "/" + strings.TrimSpace(body.UpstreamModel)
+		}
 		if strings.HasPrefix(strings.ToLower(body.Target), "combo:") {
 			if strings.TrimSpace(body.Target[len("combo:"):]) == "" {
 				handlerutil.WriteJSONError(w, http.StatusBadRequest, "combo alias target must name a combo")
@@ -1435,7 +1839,7 @@ func (h *AdminHandler) HandleSetModelAlias(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	var setErr error
-	if strings.TrimSpace(body.Provider) != "" || strings.TrimSpace(body.UpstreamModel) != "" {
+	if strings.TrimSpace(body.Provider) != "" && strings.TrimSpace(body.UpstreamModel) != "" {
 		active := 1
 		if body.IsActive != nil {
 			active = *body.IsActive
@@ -1456,6 +1860,76 @@ func (h *AdminHandler) HandleDeleteModelAlias(w http.ResponseWriter, r *http.Req
 	if err := h.repo.DeleteModelAlias(alias); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	handlerutil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (h *AdminHandler) HandleBulkDeleteModelAliases(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Aliases   []string `json:"aliases"`
+		DeleteAll bool     `json:"deleteAll"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if body.DeleteAll {
+		deleted, err := h.repo.DeleteAllModelAliases()
+		if err != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "deleted": deleted})
+		return
+	}
+	if len(body.Aliases) == 0 {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "aliases list must not be empty")
+		return
+	}
+	deleted, err := h.repo.BulkDeleteModelAliases(body.Aliases)
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "deleted": deleted})
+}
+
+func (h *AdminHandler) HandleDeleteProviderInventoryModel(w http.ResponseWriter, r *http.Request) {
+	provider := strings.TrimSpace(chi.URLParam(r, "id"))
+	modelID := strings.TrimSpace(r.URL.Query().Get("model"))
+	if modelID == "" {
+		var body struct {
+			Model string `json:"model"`
+			ID    string `json:"id"`
+		}
+		if err := decodeJSON(r, &body); err == nil {
+			modelID = strings.TrimSpace(body.Model)
+			if modelID == "" {
+				modelID = strings.TrimSpace(body.ID)
+			}
+		}
+	}
+	if provider == "" || modelID == "" {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "provider and model are required")
+		return
+	}
+	canonical := strings.ToLower(provider)
+	if mapped, ok := providers.ProviderAliasMap[canonical]; ok {
+		canonical = mapped
+	}
+	if canonical == "google" {
+		canonical = "gemini"
+	}
+	_ = h.repo.DeleteCustomModel(provider, modelID, "llm")
+	if canonical != provider {
+		_ = h.repo.DeleteCustomModel(canonical, modelID, "llm")
+	}
+	if err := h.repo.DeleteProviderFetchedInventoryModel(canonical, modelID); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if canonical != provider {
+		_ = h.repo.DeleteProviderFetchedInventoryModel(provider, modelID)
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
@@ -1586,6 +2060,7 @@ func (h *AdminHandler) HandleSecuritySummary(w http.ResponseWriter, r *http.Requ
 	queries := map[string]string{
 		"totalKeys":              `SELECT COUNT(*) FROM apiKeys`,
 		"hashedKeys":             `SELECT COUNT(*) FROM apiKeys WHERE keyHash IS NOT NULL AND trim(keyHash)<>''`,
+		"encryptedKeys":          `SELECT COUNT(*) FROM apiKeys WHERE encryptedKey IS NOT NULL AND trim(encryptedKey)<>''`,
 		"legacyGatewayPlaintext": `SELECT COUNT(*) FROM apiKeys WHERE userId IS NULL AND (clientId IS NULL OR trim(clientId)='') AND keyHash IS NULL AND key IS NOT NULL`,
 		"legacyGatewayHashed":    `SELECT COUNT(*) FROM apiKeys WHERE userId IS NULL AND (clientId IS NULL OR trim(clientId)='') AND keyHash IS NOT NULL`,
 		"clientKeys":             `SELECT COUNT(*) FROM apiKeys WHERE clientId IS NOT NULL AND trim(clientId)<>''`,
@@ -1609,9 +2084,7 @@ func (h *AdminHandler) HandleSecuritySummary(w http.ResponseWriter, r *http.Requ
 	handlerutil.WriteJSON(w, http.StatusOK, result)
 }
 
-// ==========================================
 // Custom Models Handlers
-// ==========================================
 
 func (h *AdminHandler) HandleGetCustomModels(w http.ResponseWriter, r *http.Request) {
 	provider := r.URL.Query().Get("provider")
@@ -1766,9 +2239,7 @@ func (h *AdminHandler) HandleDeleteCustomModel(w http.ResponseWriter, r *http.Re
 	handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing provider and id")
 }
 
-// ==========================================
 // Provider Nodes (OpenAI & Anthropic Compatible)
-// ==========================================
 
 func (h *AdminHandler) HandleGetProviderNodes(w http.ResponseWriter, r *http.Request) {
 	nodes, err := h.repo.GetProviderNodes()
@@ -2014,9 +2485,7 @@ func (h *AdminHandler) HandleValidateProviderNode(w http.ResponseWriter, r *http
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"valid": false, "error": "Endpoint unreachable or invalid response"})
 }
 
-// ==========================================
 // Provider Prefixes Handlers
-// ==========================================
 
 func (h *AdminHandler) HandleGetProviderPrefixes(w http.ResponseWriter, r *http.Request) {
 	prefixes, err := h.repo.GetProviderPrefixes()
@@ -2068,9 +2537,7 @@ func (h *AdminHandler) HandleDeleteProviderPrefix(w http.ResponseWriter, r *http
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-// ==========================================
 // Full Database Backup & Migration Handlers
-// ==========================================
 
 func (h *AdminHandler) HandleExportDatabase(w http.ResponseWriter, r *http.Request) {
 	backup, err := h.repo.ExportDB()
@@ -2095,9 +2562,7 @@ func (h *AdminHandler) HandleImportDatabase(w http.ResponseWriter, r *http.Reque
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"success": true, "message": "Database restored successfully"})
 }
 
-// ==========================================
 // Audit Logs REST Endpoints
-// ==========================================
 
 // HandleListAuditFiles returns the list of historical and active audit log files.
 // GET /api/audit-logs/files
@@ -2122,8 +2587,9 @@ func (h *AdminHandler) HandleDownloadAuditFile(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	safeName := strings.NewReplacer(`"`, "", "\r", "", "\n", "").Replace(filename)
 	w.Header().Set("Content-Type", "application/x-ndjson")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, safeName))
 	http.ServeFile(w, r, filePath)
 }
 
@@ -2156,10 +2622,4 @@ func (h *AdminHandler) HandleDeleteAllAuditFiles(w http.ResponseWriter, r *http.
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 		"success": true, "deleted": deleted,
 	})
-}
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }

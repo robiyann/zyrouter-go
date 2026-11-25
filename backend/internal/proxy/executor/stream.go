@@ -175,42 +175,62 @@ func handleCodexStream(w http.ResponseWriter, req *Request, upstream io.Reader) 
 	buf := make([]byte, 64*1024)
 	var leftover string
 
+	processLine := func(line string) (bool, error) {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			return false, nil
+		}
+		if strings.HasPrefix(line, "event: ") {
+			state.CurrentEvent = line[7:]
+			return false, nil
+		}
+		if strings.HasPrefix(line, "data: ") {
+			data := line[6:]
+			if data == "[DONE]" {
+				return true, writeSSEFinish(w, flusher, req, state, responseID, created)
+			}
+			out := ProcessCodexEvent(data, state, responseID, created)
+			for _, chunk := range out {
+				if _, werr := w.Write([]byte(chunk)); werr != nil {
+					return true, werr
+				}
+			}
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+		return false, nil
+	}
+
 	for {
 		n, err := upstream.Read(buf)
 		if n > 0 {
 			text := leftover + string(buf[:n])
-			leftover = ""
+			lines := strings.Split(text, "\n")
+			if err == nil && !strings.HasSuffix(text, "\n") {
+				leftover = lines[len(lines)-1]
+				lines = lines[:len(lines)-1]
+			} else {
+				leftover = ""
+			}
 
-			for _, line := range strings.Split(text, "\n") {
-				line = strings.TrimSpace(line)
-				if line == "" {
-					continue
-				}
-
-				if strings.HasPrefix(line, "event: ") {
-					state.CurrentEvent = line[7:]
-					continue
-				}
-
-				if strings.HasPrefix(line, "data: ") {
-					data := line[6:]
-					if data == "[DONE]" {
-						return writeSSEFinish(w, flusher, req, state, responseID, created)
-					}
-					out := ProcessCodexEvent(data, state, responseID, created)
-					for _, chunk := range out {
-						if _, werr := w.Write([]byte(chunk)); werr != nil {
-							return werr
-						}
-					}
-					if flusher != nil {
-						flusher.Flush()
-					}
+			for _, line := range lines {
+				done, lerr := processLine(line)
+				if done {
+					return lerr
 				}
 			}
 		}
 		if err != nil {
+			if err != io.EOF {
+				return err
+			}
 			break
+		}
+	}
+	if leftover != "" {
+		if done, lerr := processLine(leftover); done {
+			return lerr
 		}
 	}
 

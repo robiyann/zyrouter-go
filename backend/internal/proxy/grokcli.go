@@ -112,16 +112,3 @@ func ForwardAzure(ctx context.Context, client *http.Client, cfg *providers.Provi
 	streamHeaders(headers, isStream)
 	return DoRequest(ctx, client, "POST", endpoint, headers, body)
 }
-
-// ForwardCommandcode forwards to CommandCode with custom headers and forced streaming.
-// Body transformation (force stream=true) is done by the caller.
-func ForwardCommandcode(ctx context.Context, client *http.Client, cfg *providers.ProviderConfig, apiKey string, body []byte) (*http.Response, error) {
-	headers := map[string]string{
-		"Content-Type":           "application/json",
-		"Authorization":          "Bearer " + apiKey,
-		"x-command-code-version": "0.25.7",
-		"x-cli-environment":      "cli",
-		"Accept":                 "text/event-stream",
-	}
-	return DoRequest(ctx, client, "POST", cfg.BaseURL, headers, body)
-}

@@ -262,6 +262,9 @@ func wsDecodeDoneChunk(buf []byte) (int, int) {
 		} else if wireType == 2 {
 			ln, o := wsReadVarint(usage, off)
 			off = o
+			if ln > uint64(len(usage)-off) {
+				break
+			}
 			off += int(ln)
 		} else {
 			break

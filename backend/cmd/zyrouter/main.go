@@ -27,7 +27,6 @@ import (
 	"zyrouter/backend/internal/middleware"
 	"zyrouter/backend/internal/providers"
 	"zyrouter/backend/internal/shutdown"
-	"zyrouter/backend/internal/telegram"
 	"zyrouter/backend/internal/updater"
 )
 
@@ -69,13 +68,13 @@ func main() {
 				Action: func(cCtx *cli.Context) error {
 					info, err := updater.CheckUpdate(cCtx.Context)
 					if err != nil {
-						fmt.Printf("9router-go version %s (%s/%s)\nUpdate check failed: %v\n", updater.CurrentVersion, runtime.GOOS, runtime.GOARCH, err)
+						fmt.Printf("zyrouter version %s (%s/%s)\nUpdate check failed: %v\n", updater.CurrentVersion, runtime.GOOS, runtime.GOARCH, err)
 						return nil
 					}
-					fmt.Printf("9router-go version %s (%s/%s)\n", info.CurrentVersion, info.OS, info.Arch)
+					fmt.Printf("zyrouter version %s (%s/%s)\n", info.CurrentVersion, info.OS, info.Arch)
 					fmt.Printf("Latest version: %s\n", info.LatestVersion)
 					if info.HasUpdate {
-						fmt.Printf("\n🚀 NEW UPDATE AVAILABLE! (%s)\nNotes: %s\nRun '9router-go update' to install.\n", info.LatestVersion, info.ReleaseNotes)
+						fmt.Printf("\nNEW UPDATE AVAILABLE! (%s)\nNotes: %s\nRun 'zyrouter update' to install.\n", info.LatestVersion, info.ReleaseNotes)
 					} else {
 						fmt.Println("App is up to date.")
 					}
@@ -92,14 +91,14 @@ func main() {
 						return fmt.Errorf("update check failed: %w", err)
 					}
 					if !info.HasUpdate {
-						fmt.Printf("9router-go is already on the latest version (%s).\n", info.CurrentVersion)
+						fmt.Printf("zyrouter is already on the latest version (%s).\n", info.CurrentVersion)
 						return nil
 					}
 					fmt.Printf("Downloading update v%s...\n", info.LatestVersion)
 					if err := updater.PerformSelfUpdate(info.DownloadURL); err != nil {
 						return fmt.Errorf("update failed: %w", err)
 					}
-					fmt.Println("✅ 9router-go updated successfully!")
+					fmt.Println("zyrouter updated successfully!")
 					return nil
 				},
 			},
@@ -138,7 +137,8 @@ func runServer(cCtx *cli.Context) error {
 
 	repo := db.NewRepo(conn)
 	authlog.Init(repo)
-	if settings, sErr := repo.GetSettings(); sErr == nil && settings != nil && settings.Password == nil && cfg.InitialPassword != "" {
+	settings, sErr := repo.GetSettings()
+	if sErr == nil && settings != nil && settings.Password == nil && cfg.InitialPassword != "" {
 		hash := auth.HashPassword(cfg.InitialPassword)
 		settings.Password = &hash
 		if err := repo.UpdateSettingsData(settings); err != nil {
@@ -149,7 +149,7 @@ func runServer(cCtx *cli.Context) error {
 	auth.InitSessionStore(repo)
 	auditlog.InitGlobalLogger("")
 	ts := handlers.NewTokenSaverConfig(cCtx.Bool("rtk"), cCtx.Bool("caveman"), cCtx.Bool("ponytail"))
-	if settings, sErr := repo.GetSettings(); sErr == nil && settings != nil {
+	if sErr == nil && settings != nil {
 		rtk := settings.RTKEnabled
 		if cCtx.IsSet("rtk") {
 			rtk = cCtx.Bool("rtk")
@@ -200,18 +200,10 @@ func runServer(cCtx *cli.Context) error {
 		}
 	}()
 
-	fmt.Fprintf(os.Stdout, "\n  🚀 Zyrouter AI Gateway (%s) listening on %s\n\n", updater.CurrentVersion, addr)
-	botCtx, botCancel := context.WithCancel(context.Background())
-	defer botCancel()
-	defer botCancel()
-	if cfg.TelegramBotToken != "" && cfg.TelegramPollingEnabled {
-		tgBot := telegram.NewBotService(repo, cfg.TelegramBotToken, cfg.TelegramBotUsername)
-		go tgBot.Start(botCtx)
-	}
+	fmt.Fprintf(os.Stdout, "\n  Zyrouter AI Gateway (%s) listening on %s\n\n", updater.CurrentVersion, addr)
 
 	<-signals // first signal → begin graceful shutdown
 	fmt.Fprintln(os.Stdout, "\n  Shutting down...")
-	botCancel()
 
 	// Signal in-flight SSE streams to end promptly: the stall reader closes each
 	// upstream body, handlers emit a final [DONE], and Shutdown completes well

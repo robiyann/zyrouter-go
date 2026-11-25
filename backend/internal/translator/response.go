@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 )
@@ -267,7 +268,11 @@ func TranslateOpenAIToClaude(openaiResp []byte) ([]byte, *OpenAIUsage, error) {
 		var input json.RawMessage
 		if tc.Function != nil && tc.Function.Arguments != "" {
 			sanitized := sanitizeToolArgs(toolName, tc.Function.Arguments)
-			input = json.RawMessage(sanitized)
+			if json.Valid([]byte(sanitized)) {
+				input = json.RawMessage(sanitized)
+			} else {
+				input = json.RawMessage("{}")
+			}
 		} else {
 			input = json.RawMessage("{}")
 		}
@@ -372,6 +377,8 @@ func TranslateOpenAIToClaudeStreamSession(sessionKey string, openaiChunk []byte)
 		} else {
 			dataPart = []byte(dataStr)
 		}
+	} else if bytes.HasPrefix(trimmed, []byte(":")) || bytes.HasPrefix(trimmed, []byte("event:")) || bytes.HasPrefix(trimmed, []byte("id:")) || bytes.HasPrefix(trimmed, []byte("retry:")) {
+		return nil, nil
 	} else {
 		dataPart = trimmed
 	}
@@ -439,6 +446,9 @@ func TranslateOpenAIToClaudeStreamSession(sessionKey string, openaiChunk []byte)
 		states[stateKey] = state
 	}
 	statesMu.Unlock()
+
+	state.mu.Lock()
+	defer state.mu.Unlock()
 
 	if chunk.Usage != nil {
 		if state.Usage == nil {
@@ -593,7 +603,13 @@ func TranslateOpenAIToClaudeStreamSession(sessionKey string, openaiChunk []byte)
 	if choice.FinishReason != nil {
 		stopThinkingBlock(state, &results)
 		stopTextBlock(state, &results)
-		for idx, toolInfo := range state.ToolCalls {
+		toolIndices := make([]int, 0, len(state.ToolCalls))
+		for idx := range state.ToolCalls {
+			toolIndices = append(toolIndices, idx)
+		}
+		sort.Ints(toolIndices)
+		for _, idx := range toolIndices {
+			toolInfo := state.ToolCalls[idx]
 			buffered := state.ToolArgBuffers[idx]
 			sanitized := sanitizeToolArgs(toolInfo.Name, buffered)
 			results = append(results, map[string]any{

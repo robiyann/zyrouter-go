@@ -2,11 +2,13 @@ package translator
 
 import (
 	"encoding/json"
+	"sync"
 	"time"
 )
 
 // StreamState holds translation state for a single SSE stream.
 type StreamState struct {
+	mu                   sync.Mutex
 	CreatedAt            time.Time
 	MessageStartSent     bool
 	MessageId            string

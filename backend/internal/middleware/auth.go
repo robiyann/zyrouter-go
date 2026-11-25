@@ -37,7 +37,7 @@ func isLoopbackHost(hostOrIP string) bool {
 	}
 	host = strings.Trim(host, "[]")
 	host = strings.ToLower(strings.TrimSpace(host))
-	if host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "0.0.0.0" {
+	if host == "localhost" || host == "127.0.0.1" || host == "::1" {
 		return true
 	}
 	ip := net.ParseIP(host)
@@ -149,11 +149,6 @@ func RequireApiKey(repo *db.Repo) func(http.Handler) http.Handler {
 			if apiKeyObj.KeyHash != nil {
 				apiKeyObj.Key = tokenString
 			}
-			if apiKeyObj.UserID != nil && strings.TrimSpace(*apiKeyObj.UserID) != "" {
-				if settings, settingsErr := repo.GetUserSettings(*apiKeyObj.UserID); settingsErr == nil {
-					apiKeyObj.UserFeatures = settings
-				}
-			}
 
 			if apiKeyObj.IsActive != 1 {
 				handlerutil.WriteJSONError(w, http.StatusUnauthorized, "Invalid or inactive API key.")
@@ -191,7 +186,7 @@ func RequireAdminAccess(repo *db.Repo) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ww := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 			protected.ServeHTTP(ww, r)
-			if isAdminRoute(r.URL.Path) && ww.status >= http.StatusUnauthorized {
+			if isAdminRoute(r.URL.Path) && (ww.status == http.StatusUnauthorized || ww.status == http.StatusForbidden) {
 				authlog.Record(db.AuthLogEntry{Event: "admin_access_denied", IP: requestClientIP(r), Method: r.Method, Path: r.URL.Path, Status: ww.status, RequestID: GetRequestID(r), UserAgent: r.UserAgent(), Referer: r.Referer(), Detail: "admin route rejected"})
 			}
 		})

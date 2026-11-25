@@ -69,9 +69,14 @@ func NewStallReaderWithContext(ctx context.Context, rc io.ReadCloser, timeout ti
 	return s
 }
 
-// Read implements io.Reader. Each call resets the stall timer.
+// Read implements io.Reader. Each call resets the stall timer unless already closed.
 func (s *StallReader) Read(p []byte) (int, error) {
-	s.timer.Reset(s.timeout)
+	select {
+	case <-s.done:
+		return 0, io.EOF
+	default:
+		s.timer.Reset(s.timeout)
+	}
 	n, err := s.reader.Read(p)
 	if err != nil {
 		s.timer.Stop()
