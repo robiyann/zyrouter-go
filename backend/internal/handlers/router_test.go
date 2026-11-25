@@ -111,13 +111,11 @@ func TestApiKeyWithAdministratorTierCannotAccessAdminOrAuditRoutes(t *testing.T)
 		method string
 		path   string
 	}{
-		{http.MethodDelete, "/api/audit-logs/files"},
-		{http.MethodDelete, "/api/audit-logs/files/audit-2026-10-02-0001.jsonl"},
-		{http.MethodGet, "/api/audit-logs/files"},
 		{http.MethodGet, "/api/keys"},
 		{http.MethodGet, "/api/settings/database"},
 		{http.MethodGet, "/api/auth-logs"},
 		{http.MethodGet, "/api/system/overview"},
+		{http.MethodGet, "/api/topology/map"},
 		{http.MethodPost, "/proxy-pools/vercel-deploy"},
 	} {
 		req := httptest.NewRequest(route.method, "http://example.invalid"+route.path, nil)

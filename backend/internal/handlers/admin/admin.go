@@ -12,7 +12,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,7 +21,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
-	"zyrouter/backend/internal/auditlog"
 	"zyrouter/backend/internal/auth"
 	"zyrouter/backend/internal/authlog"
 	"zyrouter/backend/internal/db"
@@ -2560,66 +2558,4 @@ func (h *AdminHandler) HandleImportDatabase(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"success": true, "message": "Database restored successfully"})
-}
-
-// Audit Logs REST Endpoints
-
-// HandleListAuditFiles returns the list of historical and active audit log files.
-// GET /api/audit-logs/files
-func (h *AdminHandler) HandleListAuditFiles(w http.ResponseWriter, r *http.Request) {
-	files, err := auditlog.Get().ListLogFiles()
-	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
-		"files": files,
-	})
-}
-
-// HandleDownloadAuditFile serves a specific audit log file for download or inspection.
-// GET /api/audit-logs/files/{filename}
-func (h *AdminHandler) HandleDownloadAuditFile(w http.ResponseWriter, r *http.Request) {
-	filename := chi.URLParam(r, "filename")
-	filePath, err := auditlog.Get().GetLogFilePath(filename)
-	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusNotFound, "audit log file not found")
-		return
-	}
-
-	safeName := strings.NewReplacer(`"`, "", "\r", "", "\n", "").Replace(filename)
-	w.Header().Set("Content-Type", "application/x-ndjson")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, safeName))
-	http.ServeFile(w, r, filePath)
-}
-
-// HandleDeleteAuditFile deletes one archived or active audit log file.
-// DELETE /api/audit-logs/files/{filename}
-func (h *AdminHandler) HandleDeleteAuditFile(w http.ResponseWriter, r *http.Request) {
-	filename := chi.URLParam(r, "filename")
-	if err := auditlog.Get().DeleteLogFile(filename); err != nil {
-		status := http.StatusBadRequest
-		if os.IsNotExist(err) {
-			status = http.StatusNotFound
-		}
-		handlerutil.WriteJSONError(w, status, err.Error())
-		return
-	}
-	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
-		"success": true, "filename": filename,
-	})
-}
-
-// HandleDeleteAllAuditFiles clears all audit log files and starts a fresh
-// empty active file so recording can continue without restarting the gateway.
-// DELETE /api/audit-logs/files
-func (h *AdminHandler) HandleDeleteAllAuditFiles(w http.ResponseWriter, r *http.Request) {
-	deleted, err := auditlog.Get().DeleteAllLogFiles()
-	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
-		"success": true, "deleted": deleted,
-	})
 }

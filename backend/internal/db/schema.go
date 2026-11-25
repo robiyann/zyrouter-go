@@ -280,6 +280,17 @@ func EnsureSchema(db *sql.DB) error {
 			key   TEXT PRIMARY KEY,
 			value TEXT NOT NULL
 		);`,
+		`CREATE TABLE IF NOT EXISTS ipGeoCache (
+			ip          TEXT PRIMARY KEY,
+			country     TEXT,
+			countryCode TEXT,
+			city        TEXT,
+			lat         REAL NOT NULL,
+			lon         REAL NOT NULL,
+			isp         TEXT,
+			isPrivate   INTEGER DEFAULT 0,
+			updatedAt   TEXT NOT NULL
+		);`,
 	}
 
 	for _, q := range queries {
