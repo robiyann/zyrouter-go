@@ -475,8 +475,59 @@ try {
     console.log('  -> PASS: provider test-model and catalog discovery verified');
   }
 
+  // Scenario 15: Authenticated API Key Reveal, Anti-Loopback Guard & Key Rotation
+  {
+    console.log('[TEST 15] Testing secure API key reveal & rotation boundaries...');
+    const createRes = await fetch(`${baseUrl}/api/keys`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieHeader },
+      body: JSON.stringify({ name: 'e2e-reveal-key' }),
+    });
+    assert.equal(createRes.status, 201);
+    const createdKey = await createRes.json();
+    assert.equal(createdKey.recoverable, true);
+
+    // 1. Unauthenticated loopback MUST be blocked (401) even on 127.0.0.1
+    const unauthReveal = await fetch(`${baseUrl}/api/keys/${createdKey.id}/reveal`, {
+      method: 'POST',
+    });
+    assert.equal(unauthReveal.status, 401, 'Loopback reveal without session must return 401');
+
+    // 2. Gateway API key MUST be blocked (403)
+    const keyReveal = await fetch(`${baseUrl}/api/keys/${createdKey.id}/reveal`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${createdKey.key}` },
+    });
+    assert.equal(keyReveal.status, 403, 'API key reveal attempt must return 403');
+
+    // 3. Authenticated dashboard session succeeds with Cache-Control: no-store
+    const authReveal = await fetch(`${baseUrl}/api/keys/${createdKey.id}/reveal`, {
+      method: 'POST',
+      headers: { Cookie: cookieHeader },
+    });
+    assert.equal(authReveal.status, 200);
+    assert.ok((authReveal.headers.get('cache-control') || '').includes('no-store'));
+    const revealed = await authReveal.json();
+    assert.equal(revealed.key, createdKey.key);
+
+    // 4. Rotation replaces key and invalidates previous key
+    const rotRes = await fetch(`${baseUrl}/api/keys/${createdKey.id}/rotate`, {
+      method: 'POST',
+      headers: { Cookie: cookieHeader },
+    });
+    assert.equal(rotRes.status, 200);
+    const rotated = await rotRes.json();
+    assert.ok(rotated.key.startsWith('zy_') && rotated.key !== createdKey.key);
+
+    const oldAuthChat = await fetch(`${baseUrl}/v1/models`, {
+      headers: { Authorization: `Bearer ${createdKey.key}` },
+    });
+    assert.equal(oldAuthChat.status, 401, 'Old key must be rejected immediately after rotation');
+    console.log('  -> PASS: secure reveal, anti-loopback guard, and rotation verified');
+  }
+
   console.log('================================================================');
-  console.log('🎉 ALL 14 E2E PROXY & GOVERNANCE INTEGRATION SCENARIOS PASSED! 🎉');
+  console.log('🎉 ALL 15 E2E PROXY & GOVERNANCE INTEGRATION SCENARIOS PASSED! 🎉');
   console.log('================================================================');
 } finally {
   // Graceful teardown
@@ -484,7 +535,7 @@ try {
   proxyProcess.kill('SIGTERM');
   mockServer.close();
 
-  // Wait a moment for SQLite locks to release, then delete test sqlite files
+  // Wait a moment for SQLite locks to release, then delete test sqlite & key files
   await new Promise((r) => setTimeout(r, 800));
   for (const suffix of ['', '-wal', '-shm']) {
     try {
@@ -493,4 +544,10 @@ try {
       }
     } catch {}
   }
+  const sealKeyPath = path.join(__dirname, 'api-key-seal.key');
+  try {
+    if (existsSync(sealKeyPath)) {
+      await rm(sealKeyPath, { force: true });
+    }
+  } catch {}
 }

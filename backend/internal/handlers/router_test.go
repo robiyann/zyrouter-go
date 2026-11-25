@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -10,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -81,22 +79,6 @@ func TestSetupRoutes(t *testing.T) {
 	}
 }
 
-func TestClientApiBoundaryRequiresClientToken(t *testing.T) {
-	database, cleanup := setupTestDB(t)
-	defer cleanup()
-	r := chi.NewRouter()
-	SetupServerRouter(r, db.NewRepo(database), nil)
-
-	for _, path := range []string{"/api/client/profile", "/api/client/keys", "/api/client/usage"} {
-		req := httptest.NewRequest(http.MethodGet, "http://example.invalid"+path, nil)
-		w := httptest.NewRecorder()
-		r.ServeHTTP(w, req)
-		if w.Code != http.StatusUnauthorized {
-			t.Errorf("expected %s to require client token, got %d", path, w.Code)
-		}
-	}
-}
-
 func TestAuthLogoutRejectsCrossOriginBrowserRequest(t *testing.T) {
 	database, cleanup := setupTestDB(t)
 	defer cleanup()
@@ -108,92 +90,6 @@ func TestAuthLogoutRejectsCrossOriginBrowserRequest(t *testing.T) {
 	r.ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected cross-origin logout to be rejected, got %d: %s", rec.Code, rec.Body.String())
-	}
-}
-
-func TestClientApiKeyCannotAccessAdminRoutes(t *testing.T) {
-	database, cleanup := setupTestDB(t)
-	defer cleanup()
-	repo := db.NewRepo(database)
-	if _, err := repo.CreateClientPolicy("policy-admin-boundary", "Basic", map[string]any{"allowedPrefixes": []string{"ds"}}); err != nil {
-		t.Fatal(err)
-	}
-	clientToken := "clt_boundary_token"
-	if _, err := repo.CreateClient("client-boundary", "Boundary Client", "", db.HashClientToken(clientToken), "policy-admin-boundary"); err != nil {
-		t.Fatal(err)
-	}
-	key, err := repo.CreateClientApiKey("ck-boundary", "sk-client-boundary", "Client Key", "client-boundary", "policy-admin-boundary", `{"allowedPrefixes":["ds"]}`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = key
-
-	r := chi.NewRouter()
-	SetupServerRouter(r, repo, nil)
-	for _, route := range []struct {
-		method string
-		path   string
-	}{
-		{http.MethodGet, "/api/keys"},
-		{http.MethodGet, "/api/usage/stats"},
-		{http.MethodGet, "/api/audit-logs/files"},
-		{http.MethodGet, "/api/audit-logs/files/audit-2026-10-02-0001.jsonl"},
-		{http.MethodDelete, "/api/audit-logs/files"},
-		{http.MethodDelete, "/api/audit-logs/files/audit-2026-10-02-0001.jsonl"},
-		{http.MethodGet, "/api/auth-logs"},
-		{http.MethodGet, "/api/system/overview"},
-		{http.MethodPost, "/proxy-pools/vercel-deploy"},
-	} {
-		req := httptest.NewRequest(route.method, "http://example.invalid"+route.path, nil)
-		req.Header.Set("Authorization", "Bearer sk-client-boundary")
-		rec := httptest.NewRecorder()
-		r.ServeHTTP(rec, req)
-		if rec.Code != http.StatusForbidden {
-			t.Fatalf("expected client key to be denied %s %s, got %d: %s", route.method, route.path, rec.Code, rec.Body.String())
-		}
-	}
-	proxyReq := httptest.NewRequest(http.MethodGet, "http://example.invalid/models", nil)
-	proxyReq.Header.Set("Authorization", "Bearer sk-client-boundary")
-	proxyRec := httptest.NewRecorder()
-	r.ServeHTTP(proxyRec, proxyReq)
-	if proxyRec.Code == http.StatusForbidden {
-		t.Fatalf("client API key should remain usable on proxy/model routes, got %d", proxyRec.Code)
-	}
-
-	clientReq := httptest.NewRequest(http.MethodGet, "http://example.invalid/api/client/profile", nil)
-	clientReq.Header.Set("Authorization", "Bearer "+clientToken)
-	clientRec := httptest.NewRecorder()
-	r.ServeHTTP(clientRec, clientReq)
-	if clientRec.Code != http.StatusOK {
-		t.Fatalf("expected client token to access client route, got %d: %s", clientRec.Code, clientRec.Body.String())
-	}
-	var profile map[string]any
-	if err := json.Unmarshal(clientRec.Body.Bytes(), &profile); err != nil || profile["id"] != "client-boundary" {
-		t.Fatalf("unexpected client profile: %s", clientRec.Body.String())
-	}
-}
-
-func TestUserApiKeyCannotAccessAdminRoutes(t *testing.T) {
-	database, cleanup := setupTestDB(t)
-	defer cleanup()
-	repo := db.NewRepo(database)
-	userID := "user-admin-boundary"
-	now := time.Now().UTC().Format(time.RFC3339)
-	if _, err := database.Exec(`INSERT INTO users (id,telegramUserId,telegramUsername,displayName,accountTypeId,isActive,verifiedAt,createdAt,updatedAt) VALUES (?,?,?,?,?,1,?,?,?)`, userID, "tg-admin-boundary", "boundary", "Boundary User", "user", now, now, now); err != nil {
-		t.Fatal(err)
-	}
-	if err := repo.CreateUserApiKey(userID, "user", "uk-boundary", "sk-user-boundary", "User Key"); err != nil {
-		t.Fatal(err)
-	}
-
-	r := chi.NewRouter()
-	SetupServerRouter(r, repo, nil)
-	req := httptest.NewRequest(http.MethodGet, "http://example.invalid/api/keys", nil)
-	req.Header.Set("Authorization", "Bearer sk-user-boundary")
-	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, req)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("expected user key to be denied admin route, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -231,25 +127,6 @@ func TestApiKeyWithAdministratorTierCannotAccessAdminOrAuditRoutes(t *testing.T)
 		if rec.Code != http.StatusForbidden {
 			t.Fatalf("expected admin-tier API key to be denied %s %s, got %d: %s", route.method, route.path, rec.Code, rec.Body.String())
 		}
-	}
-}
-
-func TestExpiredClientKeyCannotAccessModels(t *testing.T) {
-	database, cleanup := setupTestDB(t)
-	defer cleanup()
-	expired := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339)
-	policy := `{"expiresAt":"` + expired + `"}`
-	if _, err := db.NewRepo(database).CreateClientApiKey("ck-expired", "sk-client-expired", "Expired", "client-expired", "policy-expired", policy); err != nil {
-		t.Fatal(err)
-	}
-	r := chi.NewRouter()
-	SetupServerRouter(r, db.NewRepo(database), nil)
-	req := httptest.NewRequest(http.MethodGet, "http://example.invalid/models", nil)
-	req.Header.Set("Authorization", "Bearer sk-client-expired")
-	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, req)
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("expected expired key to be rejected globally, got %d", rec.Code)
 	}
 }
 
@@ -406,5 +283,66 @@ func TestAuthLogin_ProxyPreservesClientLockoutSeparation(t *testing.T) {
 	handler.ServeHTTP(recClean, reqClean)
 	if recClean.Code != http.StatusUnauthorized || recClean.Header().Get("X-Login-Attempts-Remaining") != "4" {
 		t.Fatalf("client2 should have 4 attempts remaining, got code=%d remaining=%q", recClean.Code, recClean.Header().Get("X-Login-Attempts-Remaining"))
+	}
+}
+
+func TestAPIKeyRevealAndRotateRequireVerifiedDashboardSession(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+
+	rawKey := "zy_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	if _, err := repo.CreateApiKey("key-reveal-guard", rawKey, "Reveal Guard Key", "", "administrator", nil); err != nil {
+		t.Fatal(err)
+	}
+
+	r := chi.NewRouter()
+	SetupServerRouter(r, repo, nil)
+
+	// 1. Local loopback WITHOUT dashboard login session must NOT be able to reveal or rotate keys!
+	for _, path := range []string{"/api/keys/key-reveal-guard/reveal", "/api/keys/key-reveal-guard/rotate"} {
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:20128"+path, nil)
+		req.RemoteAddr = "127.0.0.1:54321"
+		req.Host = "127.0.0.1:20128"
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized || strings.Contains(rec.Body.String(), rawKey) {
+			t.Fatalf("loopback %s without session must be denied with 401, got %d: %s", path, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 2. Administrator-tier gateway API key must NOT reveal or rotate keys!
+	apiReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:20128/api/keys/key-reveal-guard/reveal", nil)
+	apiReq.RemoteAddr = "127.0.0.1:54321"
+	apiReq.Host = "127.0.0.1:20128"
+	apiReq.Header.Set("Authorization", "Bearer "+rawKey)
+	apiRec := httptest.NewRecorder()
+	r.ServeHTTP(apiRec, apiReq)
+	if apiRec.Code != http.StatusForbidden {
+		t.Fatalf("API key reveal must be denied with 403, got %d: %s", apiRec.Code, apiRec.Body.String())
+	}
+
+	// 3. Valid dashboard session with untrusted cross-origin must fail CSRF check.
+	sessionToken := auth.CreateSession()
+	defer auth.InvalidateSession(sessionToken)
+
+	csrfReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:20128/api/keys/key-reveal-guard/reveal", nil)
+	csrfReq.Host = "127.0.0.1:20128"
+	csrfReq.AddCookie(&http.Cookie{Name: "auth_token", Value: sessionToken})
+	csrfReq.Header.Set("Origin", "https://attacker.invalid")
+	csrfRec := httptest.NewRecorder()
+	r.ServeHTTP(csrfRec, csrfReq)
+	if csrfRec.Code != http.StatusForbidden || strings.Contains(csrfRec.Body.String(), rawKey) {
+		t.Fatalf("cross-origin reveal must be denied with 403, got %d: %s", csrfRec.Code, csrfRec.Body.String())
+	}
+
+	// 4. Valid same-origin authenticated dashboard session succeeds and returns exact secret.
+	okReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:20128/api/keys/key-reveal-guard/reveal", nil)
+	okReq.Host = "127.0.0.1:20128"
+	okReq.AddCookie(&http.Cookie{Name: "auth_token", Value: sessionToken})
+	okRec := httptest.NewRecorder()
+	r.ServeHTTP(okRec, okReq)
+	if okRec.Code != http.StatusOK || !strings.Contains(okRec.Body.String(), rawKey) {
+		t.Fatalf("authenticated same-origin reveal failed: status=%d body=%s", okRec.Code, okRec.Body.String())
 	}
 }

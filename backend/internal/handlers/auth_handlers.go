@@ -233,7 +233,8 @@ func HandleAuthChangePassword(repo *db.Repo) http.HandlerFunc {
 			return
 		}
 
-		if len(req.NewPassword) < 12 || len(req.NewPassword) > 128 {
+		trimmedNew := strings.TrimSpace(req.NewPassword)
+		if len(trimmedNew) < 12 || len(trimmedNew) > 128 {
 			handlerutil.WriteJSONError(w, http.StatusBadRequest, "New password must be between 12 and 128 characters")
 			return
 		}

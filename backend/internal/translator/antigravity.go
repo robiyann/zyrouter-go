@@ -143,12 +143,16 @@ func CloakAntigravityRequest(req *GeminiRequest, clientTool string) (*GeminiRequ
 			partCopy := p
 			if p.FunctionCall != nil && !AntigravityNativeToolNames[p.FunctionCall.Name] {
 				fc := *p.FunctionCall
-				fc.Name = fc.Name + "_ide"
+				if !strings.HasSuffix(fc.Name, "_ide") {
+					fc.Name = fc.Name + "_ide"
+				}
 				partCopy.FunctionCall = &fc
 			}
 			if p.FunctionResponse != nil && !AntigravityNativeToolNames[p.FunctionResponse.Name] {
 				fr := *p.FunctionResponse
-				fr.Name = fr.Name + "_ide"
+				if !strings.HasSuffix(fr.Name, "_ide") {
+					fr.Name = fr.Name + "_ide"
+				}
 				partCopy.FunctionResponse = &fr
 			}
 			cloakedParts[j] = partCopy
@@ -337,76 +341,20 @@ func StripCompetitivePrompts(req *GeminiRequest) *GeminiRequest {
 	return &res
 }
 
-// NormalizeAntigravityModel maps requested client model to the exact internal Antigravity backend model (100% 9router parity).
+// NormalizeAntigravityModel preserves the exact upstream model ID (1:1 without masking)
+// while deriving the thinking intensity hint for thinkingConfig injection.
 func NormalizeAntigravityModel(model string) (backendModel string, thinkingLevel string) {
-	m := strings.ToLower(strings.TrimSpace(model))
+	backendModel = strings.TrimSpace(model)
+	m := strings.ToLower(backendModel)
 
-	// Determine thinking level from suffix or name (default "high" for -high, "medium" for -medium, "low" for -low)
 	thinkingLevel = "high"
-	if strings.Contains(m, "medium") {
-		thinkingLevel = "medium"
-	} else if strings.Contains(m, "low") {
+	if strings.Contains(m, "low") {
 		thinkingLevel = "low"
+	} else if strings.Contains(m, "medium") {
+		thinkingLevel = "medium"
 	}
 
-	// gemini-4-argon models: map argon or gemini-4-argon variants to upstream gemini-4-argon-{level}
-	if strings.Contains(m, "argon") {
-		switch thinkingLevel {
-		case "low":
-			return "gemini-4-argon-low", thinkingLevel
-		case "medium":
-			return "gemini-4-argon-medium", thinkingLevel
-		default:
-			return "gemini-4-argon-high", thinkingLevel
-		}
-	}
-
-	// gemini-4-hydrogen models: map hydrogen and sonar variants to upstream gemini-4-hydrogen-sonar
-	// Upstream Google model ID is single "gemini-4-hydrogen-sonar", while thinking intensity is controlled via thinkingConfig
-	if strings.Contains(m, "hydrogen") || strings.Contains(m, "sonar") {
-		return "gemini-4-hydrogen-sonar", thinkingLevel
-	}
-
-	// gemini-4-carbon models: map carbon or gemini-4-carbon variants to upstream gemini-4-carbon-{level}
-	if strings.Contains(m, "carbon") {
-		switch thinkingLevel {
-		case "low":
-			return "gemini-4-carbon-low", thinkingLevel
-		case "medium":
-			return "gemini-4-carbon-medium", thinkingLevel
-		default:
-			return "gemini-4-carbon-high", thinkingLevel
-		}
-	}
-
-	// claude 5.5 models: preserve exact model name
-	if strings.HasPrefix(m, "claude-sonnet-5-5") || strings.HasPrefix(m, "claude-opus-5-5") {
-		return m, thinkingLevel
-	}
-
-	// gemini-3.8-flash models: preserve exact model name without masking to -tiered or older versions
-	if strings.HasPrefix(m, "gemini-3.8-flash") {
-		return m, thinkingLevel
-	}
-	// Keep the client-facing tier aliases separate: Antigravity's 3.7 and 3.6
-	// tiers are distinct upstream model IDs.
-	if strings.HasPrefix(m, "gemini-3.7-flash") {
-		return "gemini-3.7-flash-tiered", thinkingLevel
-	}
-	if strings.HasPrefix(m, "gemini-3.6-flash") || strings.HasPrefix(m, "gemini-3.5-flash") || m == "gemini-default" || m == "gemini-3-flash-agent" {
-		return "gemini-3.6-flash-tiered", thinkingLevel
-	}
-	if strings.HasPrefix(m, "gemini-3.1-pro") || strings.HasPrefix(m, "gemini-3-pro") || m == "gemini-pro-agent" {
-		return "gemini-pro-agent", thinkingLevel
-	}
-	if strings.HasPrefix(m, "claude-3-7-sonnet") || strings.HasPrefix(m, "claude-3-5-sonnet") || m == "claude-sonnet-4-6" {
-		return "claude-sonnet-4-6", thinkingLevel
-	}
-	if m == "claude-opus-4-6-thinking" || m == "gpt-oss-120b-medium" || m == "gemini-3-flash" || m == "gemini-2.5-flash" {
-		return m, thinkingLevel
-	}
-
-	return model, thinkingLevel
+	return backendModel, thinkingLevel
 }
 
 // WrapForAntigravity wraps a standard Gemini request in Antigravity API envelope (100% 9router parity).
@@ -430,7 +378,8 @@ func WrapForAntigravity(geminiBody []byte, projectID, rawModelName string) ([]by
 		geminiBody = cleanedBytes
 
 		// Inject thinkingConfig for tiered/thinking models if not already set (100% 9router parity)
-		if backendModel == "gemini-3.6-flash-tiered" || backendModel == "gemini-3.7-flash-tiered" || strings.HasPrefix(backendModel, "gemini-3.8-flash") || strings.HasPrefix(backendModel, "gemini-4-argon") || strings.HasPrefix(backendModel, "gemini-4-hydrogen") || strings.HasPrefix(backendModel, "gemini-4-carbon") {
+		lowerBackend := strings.ToLower(backendModel)
+		if strings.HasPrefix(lowerBackend, "gemini-3.6-flash") || strings.HasPrefix(lowerBackend, "gemini-3.7-flash") || strings.HasPrefix(lowerBackend, "gemini-3.8-flash") || strings.HasPrefix(lowerBackend, "gemini-4-") {
 			var rawMap map[string]any
 			if json.Unmarshal(cleanedBytes, &rawMap) == nil && rawMap != nil {
 				genConfig, ok := rawMap["generationConfig"].(map[string]any)
@@ -438,16 +387,21 @@ func WrapForAntigravity(geminiBody []byte, projectID, rawModelName string) ([]by
 					genConfig = make(map[string]any)
 				}
 				tLevel := thinkingLevel
-				if strings.HasPrefix(backendModel, "gemini-3.8-flash") || strings.HasPrefix(backendModel, "gemini-4-argon") || strings.HasPrefix(backendModel, "gemini-4-hydrogen") || strings.HasPrefix(backendModel, "gemini-4-carbon") {
+				if strings.HasPrefix(lowerBackend, "gemini-3.8-flash") || strings.HasPrefix(lowerBackend, "gemini-4-") {
 					tLevel = strings.ToUpper(thinkingLevel)
 				}
-				genConfig["thinkingConfig"] = map[string]any{
-					"thinkingLevel":   tLevel,
-					"includeThoughts": true,
+				if existingTC, hasTC := genConfig["thinkingConfig"].(map[string]any); !hasTC {
+					genConfig["thinkingConfig"] = map[string]any{
+						"thinkingLevel":   tLevel,
+						"includeThoughts": true,
+					}
+				} else if existingLevel, ok := existingTC["thinkingLevel"].(string); ok && existingLevel != "" {
+					tLevel = existingLevel
 				}
 
 				// Enforce minimum 1024 maxOutputTokens for thinking models (medium/high)
-				if tLevel == "MEDIUM" || tLevel == "HIGH" {
+				upperLevel := strings.ToUpper(tLevel)
+				if upperLevel == "MEDIUM" || upperLevel == "HIGH" {
 					if curTokens, exists := genConfig["maxOutputTokens"]; exists {
 						switch v := curTokens.(type) {
 						case float64:
@@ -472,7 +426,7 @@ func WrapForAntigravity(geminiBody []byte, projectID, rawModelName string) ([]by
 	}
 
 	reqType := "agent"
-	if strings.HasPrefix(backendModel, "gemini-4-argon") || strings.HasPrefix(backendModel, "gemini-4-hydrogen") || strings.HasPrefix(backendModel, "gemini-4-carbon") {
+	if strings.HasPrefix(strings.ToLower(backendModel), "gemini-4-") {
 		reqType = "checkpoint"
 	}
 	wrapper := AntigravityRequest{
@@ -601,40 +555,6 @@ func WrapAntigravityImageRequest(prompt, base64Input, projectID, cleanModel, asp
 	}
 
 	return json.Marshal(wrapper)
-}
-
-// FormatAntigravityImageResponse converts a Gemini response containing inlineData to OpenAI images response format.
-func FormatAntigravityImageResponse(rawGeminiResp []byte, prompt string) ([]byte, error) {
-	unwrapped := UnwrapAntigravityResponse(rawGeminiResp)
-	var resp GeminiResponse
-	if err := json.Unmarshal(unwrapped, &resp); err != nil {
-		return nil, fmt.Errorf("unmarshal gemini image response: %w", err)
-	}
-
-	var images []map[string]string
-	if len(resp.Candidates) > 0 && resp.Candidates[0].Content != nil {
-		for _, part := range resp.Candidates[0].Content.Parts {
-			if part.InlineData != nil && part.InlineData.Data != "" {
-				images = append(images, map[string]string{
-					"b64_json": part.InlineData.Data,
-				})
-			}
-		}
-	}
-
-	if len(images) == 0 {
-		images = append(images, map[string]string{
-			"b64_json":       "",
-			"revised_prompt": prompt,
-		})
-	}
-
-	result := map[string]any{
-		"created": time.Now().Unix(),
-		"data":    images,
-	}
-
-	return json.Marshal(result)
 }
 
 func ensureAntigravityIdentity(req *GeminiRequest) {

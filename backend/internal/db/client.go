@@ -78,15 +78,13 @@ PRAGMA busy_timeout = 5000;
 	return db, nil
 }
 
-// sqliteDSN applies connection-local pragmas to every connection created by
-// database/sql. Executing PRAGMA busy_timeout once through db.Exec only
-// configures the one connection that happened to be selected at that moment.
+// sqliteDSN applies connection-local pragmas to every connection created by database/sql.
 func sqliteDSN(path string) string {
 	separator := "?"
 	if strings.Contains(path, "?") {
 		separator = "&"
 	}
-	return path + separator + "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
+	return path + separator + "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)"
 }
 
 // InitGlobalDatabase initializes the global database connection instance.

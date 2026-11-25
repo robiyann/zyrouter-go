@@ -163,7 +163,9 @@ func scanEvents(r io.Reader, w *idleWatch, onEvent func(SSEEvent) bool) error {
 			if len(chunk) > 0 && chunk[0] == ' ' {
 				chunk = chunk[1:]
 			}
-			dataLines = append(dataLines, chunk)
+			copied := make([]byte, len(chunk))
+			copy(copied, chunk)
+			dataLines = append(dataLines, copied)
 		case bytes.HasPrefix(line, []byte("event:")):
 			event = sseFieldValue(line, "event:")
 		case bytes.HasPrefix(line, []byte("id:")):

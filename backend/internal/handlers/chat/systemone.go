@@ -65,14 +65,12 @@ func (h *ChatHandler) HandleSystemOne(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if err := h.reserveUserQuota(r, body); err != nil {
-		handlerutil.WriteJSONError(w, http.StatusTooManyRequests, err.Error())
-		return
-	}
-
-	forwardErr := h.handleAccountFallback(r.Context(), w, modelInfo.Provider, modelInfo.Model, modelInfo.ConnectionID, body, false, false, "/v1/systemone")
+	cw := newCommittedResponseWriter(w)
+	forwardErr := h.handleAccountFallback(r.Context(), cw, modelInfo.Provider, modelInfo.Model, modelInfo.ConnectionID, body, false, false, "/v1/systemone")
 	if forwardErr != nil {
-		handlerutil.WriteUpstreamError(w)
+		if !cw.IsCommitted() {
+			handlerutil.WriteUpstreamError(cw)
+		}
 		return
 	}
 }

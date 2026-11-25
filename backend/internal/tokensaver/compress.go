@@ -39,10 +39,10 @@ func CompressMessages(body []byte) ([]byte, bool) {
 	}
 
 	itemsRaw, ok := m["messages"]
-	if !ok {
+	if !ok || itemsRaw == nil {
 		itemsRaw, ok = m["input"]
 	}
-	if !ok {
+	if !ok || itemsRaw == nil {
 		return body, false
 	}
 
@@ -161,8 +161,12 @@ func isGrepOutput(s string) bool {
 	if len(lines) < 2 {
 		return false
 	}
+	limit := len(lines)
+	if limit > 3 {
+		limit = 3
+	}
 	count := 0
-	for _, l := range lines[:3] {
+	for _, l := range lines[:limit] {
 		if len(strings.SplitN(l, ":", 3)) >= 2 {
 			count++
 		}

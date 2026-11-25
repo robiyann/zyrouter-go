@@ -30,31 +30,36 @@ func ForwardCodebuddyCN(w http.ResponseWriter, req *Request) error {
 		return fmt.Errorf("transform codebuddy body: %w", err)
 	}
 
-	// Inject latest upstream CodeBuddy channel verification headers
-	if req.Config.StaticHeaders == nil {
-		req.Config.StaticHeaders = make(map[string]string)
+	if req.Config == nil {
+		return fmt.Errorf("ForwardCodebuddyCN: missing provider config")
 	}
+	cfg := *req.Config
+	clonedHeaders := make(map[string]string, len(cfg.StaticHeaders)+13)
+	for k, v := range cfg.StaticHeaders {
+		clonedHeaders[k] = v
+	}
+	cfg.StaticHeaders = clonedHeaders
 	convID := req.SessionID
 	if convID == "" {
 		convID = fmt.Sprintf("cb_session_%d", time.Now().UnixNano())
 	}
-	req.Config.StaticHeaders["Origin"] = "https://www.codebuddy.ai"
-	req.Config.StaticHeaders["X-Domain"] = "www.codebuddy.ai"
-	req.Config.StaticHeaders["User-Agent"] = "CLI/2.137.1 CodeBuddy/2.137.1"
-	req.Config.StaticHeaders["X-Conversation-ID"] = convID
-	req.Config.StaticHeaders["X-Conversation-Request-ID"] = convID
-	req.Config.StaticHeaders["X-Conversation-Message-ID"] = convID
-	req.Config.StaticHeaders["X-Request-ID"] = convID
-	req.Config.StaticHeaders["X-IDE-Type"] = "cli"
-	req.Config.StaticHeaders["X-IDE-Name"] = "codebuddy-cli"
-	req.Config.StaticHeaders["X-IDE-Version"] = "2.137.1"
-	req.Config.StaticHeaders["X-Agent-Intent"] = "craft"
-	req.Config.StaticHeaders["X-Agent-Runtime"] = "local-agent"
-	req.Config.StaticHeaders["X-Product"] = "SaaS"
+	cfg.StaticHeaders["Origin"] = "https://www.codebuddy.ai"
+	cfg.StaticHeaders["X-Domain"] = "www.codebuddy.ai"
+	cfg.StaticHeaders["User-Agent"] = "CLI/2.137.1 CodeBuddy/2.137.1"
+	cfg.StaticHeaders["X-Conversation-ID"] = convID
+	cfg.StaticHeaders["X-Conversation-Request-ID"] = convID
+	cfg.StaticHeaders["X-Conversation-Message-ID"] = convID
+	cfg.StaticHeaders["X-Request-ID"] = convID
+	cfg.StaticHeaders["X-IDE-Type"] = "cli"
+	cfg.StaticHeaders["X-IDE-Name"] = "codebuddy-cli"
+	cfg.StaticHeaders["X-IDE-Version"] = "2.137.1"
+	cfg.StaticHeaders["X-Agent-Intent"] = "craft"
+	cfg.StaticHeaders["X-Agent-Runtime"] = "local-agent"
+	cfg.StaticHeaders["X-Product"] = "SaaS"
 
 	ctx := req.Ctx
-	// Always forward as stream — CodeBuddy rejects stream=false
-	resp, err := proxy.ForwardOpenAI(ctx, req.Client, req.Config, req.APIKey, body, true)
+	// CodeBuddy rejects stream=false upstream.
+	resp, err := proxy.ForwardOpenAI(ctx, req.Client, &cfg, req.APIKey, body, true)
 	if err != nil {
 		return fmt.Errorf("ForwardCodebuddyCN upstream: %w", err)
 	}

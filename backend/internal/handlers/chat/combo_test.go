@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -352,7 +353,7 @@ func TestCollectPanel_allFast(t *testing.T) {
 		func() *fusionResult { return &fusionResult{ok: true, body: []byte("c")} },
 	}
 	ft := FusionTuning{MinPanel: 2, StragglerGraceMs: 5000, PanelHardTimeoutMs: 30000}
-	results := collectPanel(calls, ft)
+	results := collectPanel(context.Background(), calls, ft)
 	if len(results) != 3 {
 		t.Fatalf("expected 3 results, got %d", len(results))
 	}
@@ -372,7 +373,7 @@ func TestCollectPanel_oneSlow(t *testing.T) {
 		},
 	}
 	ft := FusionTuning{MinPanel: 1, StragglerGraceMs: 100, PanelHardTimeoutMs: 5000}
-	results := collectPanel(calls, ft)
+	results := collectPanel(context.Background(), calls, ft)
 	if len(results) != 2 {
 		t.Fatalf("expected 2 results, got %d", len(results))
 	}
@@ -380,7 +381,7 @@ func TestCollectPanel_oneSlow(t *testing.T) {
 
 func TestCollectPanel_empty(t *testing.T) {
 	ft := FusionTuning{MinPanel: 2, StragglerGraceMs: 100, PanelHardTimeoutMs: 100}
-	if got := collectPanel(nil, ft); got != nil {
+	if got := collectPanel(context.Background(), nil, ft); got != nil {
 		t.Errorf("expected nil for empty, got %v", got)
 	}
 }
@@ -391,7 +392,7 @@ func TestCollectPanel_allFail(t *testing.T) {
 		func() *fusionResult { return &fusionResult{ok: false, err: fmt.Errorf("fail")} },
 	}
 	ft := FusionTuning{MinPanel: 2, StragglerGraceMs: 100, PanelHardTimeoutMs: 5000}
-	results := collectPanel(calls, ft)
+	results := collectPanel(context.Background(), calls, ft)
 	if len(results) != 2 {
 		t.Fatalf("expected 2 results, got %d", len(results))
 	}

@@ -1,8 +1,6 @@
 package shared
 
 import (
-	"net/http"
-
 	"zyrouter/backend/internal/proxy"
 )
 
@@ -39,7 +37,6 @@ type UsageLogInfo struct {
 	Model        string
 	PublicModel  string
 	RequestID    string
-	ClientID     string
 	ConnectionID string
 	ProxyPoolID  string
 	APIKey       string
@@ -50,8 +47,6 @@ type UsageLogInfo struct {
 	ClientIdentity string
 	ClientIP       string
 	Endpoint       string
-	UserID         string
-	ReservedTokens int64
 }
 
 // ResponseCaptureMax is the maximum response content retained for token
@@ -100,16 +95,5 @@ type StreamMetrics struct {
 	ResponseBuf ResponseBuf // accumulated response content (capped)
 }
 
-// UpstreamError is an alias for proxy.UpstreamError — retryable errors from upstream.
+// UpstreamError is an alias for proxy.UpstreamError.
 type UpstreamError = proxy.UpstreamError
-
-// StatusWriter intercepts HTTP status code for logging.
-type StatusWriter struct {
-	http.ResponseWriter
-	Status int
-}
-
-func (w *StatusWriter) WriteHeader(status int) {
-	w.Status = status
-	w.ResponseWriter.WriteHeader(status)
-}

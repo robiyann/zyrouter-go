@@ -471,10 +471,16 @@ func zcodePostWithRetry(req *Request, jwt string, body []byte, sessionID, reques
 			break
 		}
 		wait := time.Duration(1<<attempt) * time.Second
+		ctx := req.Ctx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		t := time.NewTimer(wait)
 		select {
-		case <-req.Ctx.Done():
+		case <-ctx.Done():
+			t.Stop()
 			return resp, nil
-		case <-time.After(wait):
+		case <-t.C:
 		}
 	}
 	return lastResp, nil
@@ -508,6 +514,9 @@ func zcodeEnvelopeError(resp *http.Response) ([]byte, int, bool) {
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		return body, resp.StatusCode, resp.StatusCode >= 400
+	}
+	if strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
+		return nil, resp.StatusCode, false
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {

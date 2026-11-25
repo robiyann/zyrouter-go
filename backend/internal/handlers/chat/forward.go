@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"zyrouter/backend/internal/handlerutil"
 	"zyrouter/backend/internal/log"
 	"zyrouter/backend/internal/providers"
 	internalproxy "zyrouter/backend/internal/proxy"
@@ -201,7 +200,6 @@ func (h *ChatHandler) handleJSONResponse(ctx context.Context, w http.ResponseWri
 			errMsg = errMsg + ": " + err.Error()
 		}
 		log.Error("json", "translate error", "msg", errMsg)
-		handlerutil.WriteUpstreamError(w)
 		return &upstreamError{StatusCode: http.StatusBadGateway, Body: []byte(`{"error":{"message":"response translation failed"}}`)}
 	}
 

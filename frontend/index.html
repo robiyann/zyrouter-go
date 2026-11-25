@@ -1,80 +1,121 @@
 <!doctype html>
-<html lang="id">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#07090e" />
+    <meta name="theme-color" content="#080b14" />
     <title>Zyrouter / Control Center</title>
-    <link id="favicon-link" rel="icon" type="image/svg+xml" data-default-href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23090d12'/%3E%3Cpath d='M16 15h32v8H25v9h20v8H25v9h23v8H16z' fill='%23c8ff63'/%3E%3C/svg%3E" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23090d12'/%3E%3Cpath d='M16 15h32v8H25v9h20v8H25v9h23v8H16z' fill='%23c8ff63'/%3E%3C/svg%3E" />
+    <script>
+      (() => {
+        try {
+          const saved = localStorage.getItem('zyrouter.themeMode') || 'auto';
+          const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          const resolved = saved === 'light' || saved === 'dark' ? saved : (prefersDark ? 'dark' : 'light');
+          document.documentElement.dataset.themeMode = saved;
+          document.documentElement.dataset.theme = resolved;
+          const meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', resolved === 'light' ? '#edf3fc' : '#080b14');
+        } catch {}
+      })();
+    </script>
+    <link id="favicon-link" rel="icon" type="image/svg+xml" data-default-href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230b1222'/%3E%3Cpath d='M18 19h28v6.5L26.5 41H46v6H18v-6.5L37.5 25H18z' fill='%2338bdf8'/%3E%3C/svg%3E" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230b1222'/%3E%3Cpath d='M18 19h28v6.5L26.5 41H46v6H18v-6.5L37.5 25H18z' fill='%2338bdf8'/%3E%3C/svg%3E" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" />
     <link rel="stylesheet" href="https://fonts.googleapis.com/icon?family=Material+Icons" />
-    <link rel="stylesheet" href="./styles.css?v=2.9.15" />
+    <link rel="stylesheet" href="./styles.css?v=2.12.2" />
   </head>
   <body>
+    <canvas id="liquid-glass-canvas" aria-hidden="true"></canvas>
     <div id="theme-background" class="theme-background" aria-hidden="true"></div>
-    <div class="room-shell">
-      <!-- SIDEBAR -->
-      <aside class="dock" aria-label="Navigasi utama">
+    <div class="room-shell" id="room-shell">
+      <script>
+        (() => {
+          try {
+            const shell = document.getElementById('room-shell');
+            if (shell && window.innerWidth >= 1101 && localStorage.getItem('zyrouter.sidebarExpanded') !== '1') {
+              shell.classList.add('sidebar-collapsed');
+            }
+          } catch {}
+        })();
+      </script>
+
+      <!-- MACOS FLOATING LIQUID GLASS SLIM RAIL / SIDEBAR -->
+      <aside class="dock" aria-label="Main navigation">
+        <div class="mac-window-chrome" aria-hidden="true">
+          <span class="mac-dot mac-dot-red"></span>
+          <span class="mac-dot mac-dot-amber"></span>
+          <span class="mac-dot mac-dot-green"></span>
+        </div>
+
         <div class="sidebar-brand">
-          <a class="logo" href="#overview" aria-label="Zyrouter overview">
+          <a class="logo" href="#overview" aria-label="Zyrouter overview" title="Zyrouter Control Center">
             <span class="logo-symbol">Z</span>
           </a>
           <div class="brand-text">
             <div class="brand-title"><span id="brand-title-text">Zyrouter</span> <span class="brand-badge">CORE</span></div>
             <div class="brand-sub" id="brand-subtitle">AI Routing Gateway</div>
           </div>
-          <button class="sidebar-close-button" id="btn-sidebar-close" aria-label="Close navigation sidebar" title="Close navigation sidebar">
+          <button type="button" class="sidebar-close-button" id="btn-sidebar-close" aria-label="Close navigation sidebar" title="Close navigation sidebar">
             <span class="material-symbols-outlined">close</span>
           </button>
         </div>
 
         <div class="sidebar-scroll">
           <div class="nav-group">
-            <div class="nav-group-title">ROUTING</div>
+            <div class="nav-group-title">Gateway</div>
             <nav class="dock-nav">
-              <button class="dock-item active" data-view="overview">
-                <span class="material-symbols-outlined nav-icon">dashboard</span>
+              <button type="button" class="dock-item active" data-view="overview" title="Overview" aria-label="Overview">
+                <span class="material-symbols-outlined nav-icon">space_dashboard</span>
                 <span class="dock-label">Overview</span>
               </button>
-              <button class="dock-item" data-view="labs">
+              <button type="button" class="dock-item" data-view="labs" title="Model Labs" aria-label="Model Labs">
                 <span class="material-symbols-outlined nav-icon">science</span>
                 <span class="dock-label">Model Labs</span>
               </button>
-              <button class="dock-item" data-view="providers">
+              <button type="button" class="dock-item" data-view="providers" title="Providers" aria-label="Providers">
                 <span class="material-symbols-outlined nav-icon">hub</span>
                 <span class="dock-label">Providers</span>
                 <span class="nav-badge" id="nav-badge-providers">--</span>
               </button>
-              <button class="dock-item" data-view="orchestrator">
+              <button type="button" class="dock-item" data-view="orchestrator" title="Combos & Flows" aria-label="Combos and Flows">
                 <span class="material-symbols-outlined nav-icon">alt_route</span>
                 <span class="dock-label">Combos &amp; Flows</span>
-              </button>
-              <button class="dock-item" data-view="keys">
-                <span class="material-symbols-outlined nav-icon">key</span>
-                <span class="dock-label">API Keys</span>
-              </button>
-              <button class="dock-item" data-view="account-types">
-                <span class="material-symbols-outlined nav-icon">badge</span>
-                <span class="dock-label">Account Types</span>
               </button>
             </nav>
           </div>
 
           <div class="nav-group">
-            <div class="nav-group-title">OBSERVABILITY</div>
+            <div class="nav-group-title">Access</div>
             <nav class="dock-nav">
-              <button class="dock-item" data-view="usage">
+              <button type="button" class="dock-item" data-view="keys" title="API Keys" aria-label="API Keys">
+                <span class="material-symbols-outlined nav-icon">key</span>
+                <span class="dock-label">API Keys</span>
+              </button>
+              <button type="button" class="dock-item" data-view="account-types" title="Account Types" aria-label="Account Types">
+                <span class="material-symbols-outlined nav-icon">badge</span>
+                <span class="dock-label">Account Types</span>
+              </button>
+              <button type="button" class="dock-item" data-view="aliases" title="Model Aliases" aria-label="Model Aliases">
+                <span class="material-symbols-outlined nav-icon">label</span>
+                <span class="dock-label">Model Aliases</span>
+              </button>
+            </nav>
+          </div>
+
+          <div class="nav-group">
+            <div class="nav-group-title">Telemetry</div>
+            <nav class="dock-nav">
+              <button type="button" class="dock-item" data-view="usage" title="Usage Ledger" aria-label="Usage Ledger">
                 <span class="material-symbols-outlined nav-icon">analytics</span>
                 <span class="dock-label">Usage Ledger</span>
               </button>
-              <button class="dock-item" data-view="logs">
+              <button type="button" class="dock-item" data-view="logs" title="Console Stream" aria-label="Console Stream">
                 <span class="material-symbols-outlined nav-icon">terminal</span>
                 <span class="dock-label">Console Stream</span>
               </button>
-              <button class="dock-item" data-view="authlogs">
+              <button type="button" class="dock-item" data-view="authlogs" title="Auth Log" aria-label="Auth Log">
                 <span class="material-symbols-outlined nav-icon">security</span>
                 <span class="dock-label">Auth Log</span>
               </button>
@@ -82,17 +123,13 @@
           </div>
 
           <div class="nav-group">
-            <div class="nav-group-title">CONFIG</div>
+            <div class="nav-group-title">System</div>
             <nav class="dock-nav">
-              <button class="dock-item" data-view="pools">
+              <button type="button" class="dock-item" data-view="pools" title="Proxy Pools" aria-label="Proxy Pools">
                 <span class="material-symbols-outlined nav-icon">language</span>
                 <span class="dock-label">Proxy Pools</span>
               </button>
-              <button class="dock-item" data-view="aliases">
-                <span class="material-symbols-outlined nav-icon">label</span>
-                <span class="dock-label">Model Aliases</span>
-              </button>
-              <button class="dock-item" data-view="settings">
+              <button type="button" class="dock-item" data-view="settings" title="Settings" aria-label="Settings">
                 <span class="material-symbols-outlined nav-icon">settings</span>
                 <span class="dock-label">Settings</span>
               </button>
@@ -106,313 +143,279 @@
               <span class="pulse-ring"></span>
               <span class="status-label">Engine Online</span>
             </div>
-            <span class="engine-port-badge" id="engine-port-badge">:--</span>
+            <span class="engine-port-badge engine-port-mirror">:--</span>
           </div>
-          <button class="avatar" title="Manage authentication key" aria-label="Account">
-            <span class="material-symbols-outlined" style="font-size:16px;">admin_panel_settings</span>
+          <span class="rail-status-dot" title="Engine Online" aria-hidden="true"></span>
+          <button type="button" class="avatar" title="Session & sign out" aria-label="Account and sign out">
+            <span class="material-symbols-outlined">admin_panel_settings</span>
           </button>
         </div>
       </aside>
       <div class="sidebar-scrim" id="sidebar-scrim" aria-hidden="true"></div>
 
-      <!-- MAIN APP WORKSPACE -->
+      <!-- MAIN SPATIAL WORKSPACE -->
       <main class="room-main">
         <header class="room-header">
-          <button class="command-button sidebar-toggle-button" id="btn-sidebar-toggle" aria-label="Toggle navigation sidebar" title="Toggle navigation sidebar">
-            <span class="material-symbols-outlined" style="font-size:15px;">menu</span>
-          </button>
-          <div class="header-context">
-            <span class="material-symbols-outlined" style="font-size:14px; color:var(--lime);">radio_button_checked</span>
-            <span>Zyrouter</span>
-            <b>/</b>
-            <strong id="breadcrumb">OVERVIEW</strong>
-          </div>
-          <div class="header-tools">
-            <button class="command-button" aria-label="Open command menu">
-              <span style="font-size:9px; opacity:0.6;">⌘</span> K
+          <div class="header-left">
+            <button type="button" class="command-button sidebar-toggle-button" id="btn-sidebar-toggle" aria-label="Toggle navigation sidebar" title="Expand or collapse sidebar">
+              <span class="material-symbols-outlined">dock_to_left</span>
             </button>
-            <button class="secondary-button" id="refresh-button">
-              <span class="material-symbols-outlined" style="font-size:13px;">refresh</span> Sync
+            <div class="header-context">
+              <strong id="breadcrumb">OVERVIEW</strong>
+              <span class="header-live-date" id="header-live-date"></span>
+            </div>
+          </div>
+
+          <div class="header-center">
+            <button type="button" class="command-button spotlight-pill-trigger" id="btn-command-palette" aria-label="Open Spotlight command menu" title="Quick jump (Cmd/Ctrl+K)">
+              <span class="material-symbols-outlined">search</span>
+              <span class="spotlight-pill-text">Search models, providers, views...</span>
+              <span class="command-kbd">⌘K</span>
+            </button>
+          </div>
+
+          <div class="header-tools">
+            <button type="button" class="command-button theme-toggle-button" id="btn-theme-toggle" aria-label="Switch theme appearance" title="Switch appearance (Auto / Dark / Light)">
+              <span class="theme-glyph-pair" aria-hidden="true">
+                <span class="material-symbols-outlined theme-glyph-sun">light_mode</span>
+                <span class="material-symbols-outlined theme-glyph-moon">dark_mode</span>
+              </span>
+              <span class="material-symbols-outlined theme-mode-icon-fallback" id="theme-toggle-icon" aria-hidden="true">contrast</span>
+              <span id="theme-toggle-label">Auto</span>
+            </button>
+            <button type="button" class="secondary-button header-sync-pill" id="refresh-button" title="Refresh overview metrics" aria-label="Refresh overview metrics">
+              <span class="material-symbols-outlined">refresh</span>
+              <span>Sync</span>
+            </button>
+            <button type="button" class="avatar header-avatar" title="Session & sign out" aria-label="Account and sign out">
+              <span class="material-symbols-outlined">admin_panel_settings</span>
             </button>
           </div>
         </header>
 
-        <!-- VIEW 1: OVERVIEW -->
+        <!-- VIEW 1: OVERVIEW (ASYMMETRIC 3-ROW LIQUID GLASS BENTO) -->
         <section class="view" id="view-overview">
-          <div class="hero-line">
-            <div>
-              <h1>Overview</h1>
-              <p class="hero-subtext">Real-time routing metrics, active nodes, and token telemetry.</p>
-            </div>
-            <div class="hero-actions">
-              <button class="solid-button" data-view="providers">
-                <span class="material-symbols-outlined" style="font-size:14px;">add</span> Add Provider
-              </button>
-              <button class="secondary-button" data-view="orchestrator">
-                <span class="material-symbols-outlined" style="font-size:14px;">alt_route</span> Manage Combos
-              </button>
-            </div>
-          </div>
-
-          <!-- SYSTEM OVERVIEW -->
-          <section class="card system-overview-card" id="system-overview-card" style="padding:14px 16px; margin-bottom:14px;">
-            <div class="card-top" style="margin-bottom:10px;">
-              <div>
-                <span class="kicker">SYSTEM OVERVIEW</span>
-                <h2 style="font-size:14px; margin:2px 0 0;">Runtime health &amp; upstream capacity</h2>
-                <p style="font-size:10px; color:var(--muted); margin:2px 0 0;">Process memory, request latency, proxy capacity, and gateway uptime.</p>
+          <!-- BENTO ROW 1: HERO GATEWAY STATUS + SMOOTH AREA TREND CHART -->
+          <div class="bento-top-row">
+            <article class="card bento-hero-card">
+              <div class="bento-hero-top">
+                <span class="overview-hero-pill">
+                  <span class="pulse-dot emerald"></span>
+                  <span>Engine Online</span>
+                  <span class="engine-port-badge bento-hero-port" id="engine-port-badge">:--</span>
+                </span>
               </div>
-              <button type="button" class="secondary-button" id="btn-system-overview-refresh" style="font-size:10px; padding:5px 9px;">
-                <span class="material-symbols-outlined" style="font-size:12px;">refresh</span> Refresh
-              </button>
-            </div>
-            <div class="system-overview-grid" style="display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px;">
-              <article class="system-overview-tile" style="padding:10px 11px;">
-                <div class="system-overview-tile-head"><span class="material-symbols-outlined system-overview-icon purple">memory</span><span class="stat-card-kicker">RAM &amp; MEMORY</span></div>
-                <strong class="system-overview-value" id="system-memory-value">--</strong>
-                <span class="system-overview-label" id="system-memory-sub">Go heap allocated</span>
-                <div class="system-overview-progress"><span id="system-memory-bar" style="width:0%; background:#c084fc;"></span></div>
-                <small class="system-overview-detail" id="system-memory-detail">Waiting for runtime telemetry</small>
-              </article>
-              <article class="system-overview-tile" style="padding:10px 11px;">
-                <div class="system-overview-tile-head"><span class="material-symbols-outlined system-overview-icon cyan">speed</span><span class="stat-card-kicker">REQUEST LATENCY</span></div>
-                <strong class="system-overview-value" id="system-latency-p95">--</strong>
-                <span class="system-overview-label">p95 recent upstream</span>
-                <div class="system-overview-inline-stats"><span>AVG <b id="system-latency-avg">--</b></span><span>ERRORS <b id="system-latency-errors">--</b></span></div>
-                <small class="system-overview-detail" id="system-latency-detail">No completed traces yet</small>
-              </article>
-              <article class="system-overview-tile" style="padding:10px 11px;">
-                <div class="system-overview-tile-head"><span class="material-symbols-outlined system-overview-icon orange">dns</span><span class="stat-card-kicker">PROXY POOL</span></div>
-                <strong class="system-overview-value" id="system-proxy-value">--</strong>
-                <span class="system-overview-label" id="system-proxy-sub">active endpoints</span>
-                <div class="system-overview-progress"><span id="system-proxy-bar" style="width:0%; background:#38bdf8;"></span></div>
-                <small class="system-overview-detail" id="system-proxy-detail">No proxy pool telemetry yet</small>
-              </article>
-              <article class="system-overview-tile" style="padding:10px 11px;">
-                <div class="system-overview-tile-head"><span class="material-symbols-outlined system-overview-icon lime">schedule</span><span class="stat-card-kicker">UPTIME</span></div>
-                <strong class="system-overview-value" id="system-uptime-value">--</strong>
-                <span class="system-overview-label">gateway process uptime</span>
-                <div class="system-overview-inline-stats"><span>CPU <b id="system-uptime-cpu">--</b></span><span>GOROUTINES <b id="system-uptime-goroutines">--</b></span></div>
-                <small class="system-overview-detail" id="system-uptime-detail">Runtime details unavailable</small>
-              </article>
-            </div>
-          </section>
 
-          <!-- 4-COLUMN STATS (High-Density Metric Cards) -->
-          <div class="stats-matrix-grid">
-            <!-- 1. REALTIME THROUGHPUT -->
-            <article class="card stat-card-v2">
-              <div class="stat-card-top">
-                <span class="stat-kicker">REALTIME THROUGHPUT</span>
-                <div class="stat-chip-pill emerald">
-                  <span class="pulse-dot emerald" style="width:6px; height:6px;"></span>
-                  <span>LIVE</span>
-                  <span class="material-symbols-outlined" style="font-size:12px;">memory</span>
+              <div class="bento-hero-body">
+                <div class="bento-hero-metrics">
+                  <div class="bento-hero-primary">
+                    <span class="bento-hero-slo" id="slo-rate-value">--</span>
+                  </div>
+                  <div class="bento-hero-subline">
+                    <span class="bento-metric-chip">
+                      <span class="pulse-dot emerald"></span>
+                      <b id="realtime-tok-rate">0</b> tok/s
+                    </span>
+                    <span class="bento-metric-chip" id="slo-avg-latency">-- avg</span>
+                    <span class="bento-metric-chip" id="slo-total-reqs">0 Reqs</span>
+                    <span class="bento-sr-only" id="slo-total-sub">0 Total</span>
+                  </div>
                 </div>
               </div>
-              <div class="stat-main-metric">
-                <span class="stat-value" id="realtime-tok-rate">0</span>
-                <span class="stat-unit">tok/s</span>
-                <div class="stat-mini-spark emerald" id="spark-throughput"></div>
-              </div>
-              <div class="stat-bottom-meta">
-                <span class="trend-badge green" id="throughput-trend-badge">&bull; Real-time</span>
-                <span class="trend-sub" id="throughput-trend-sub">Live token output</span>
-                <span class="stat-desc">Aggregated streaming throughput</span>
+
+              <div class="hero-actions bento-hero-actions">
+                <button type="button" class="solid-button" data-view="providers">
+                  <span class="material-symbols-outlined">add</span>
+                  <span>Add Provider</span>
+                </button>
+                <button type="button" class="secondary-button" data-view="orchestrator">
+                  <span class="material-symbols-outlined">alt_route</span>
+                  <span>Combos</span>
+                </button>
+                <button type="button" class="secondary-button" data-view="keys">
+                  <span class="material-symbols-outlined">vpn_key</span>
+                  <span>Issue Gateway API Key</span>
+                </button>
               </div>
             </article>
 
-            <!-- 2. TOTAL TOKEN USAGE -->
-            <article class="card stat-card-v2">
-              <div class="stat-card-top">
-                <span class="stat-kicker">TOTAL TOKEN USAGE</span>
-                <div class="stat-chip-pill emerald">
-                  <span>Tokens</span>
-                  <span class="material-symbols-outlined" style="font-size:12px;">memory</span>
+            <article class="card bento-trend-card">
+              <div class="bento-card-head">
+                <div class="bento-card-head-copy">
+                  <h2>Traffic &amp; Token Trend</h2>
+                </div>
+                <div class="bento-trend-controls">
+                  <span class="bento-trend-summary" id="overview-trend-summary">0 tokens</span>
+                  <div class="bento-segment-pill" id="overview-trend-toggle" role="tablist" aria-label="Trend chart metric">
+                    <button type="button" class="bento-segment-btn active" data-trend-metric="tokens" role="tab" aria-selected="true">Tokens</button>
+                    <button type="button" class="bento-segment-btn" data-trend-metric="requests" role="tab" aria-selected="false">Requests</button>
+                  </div>
                 </div>
               </div>
-              <div class="stat-main-metric">
-                <span class="stat-value" id="cost-saved-value">0</span>
-                <span class="stat-unit">Total</span>
-                <div class="stat-mini-spark emerald" id="spark-cost"></div>
-              </div>
-              <div class="stat-bottom-meta">
-                <span class="trend-badge green" id="tokens-in-out-ratio">&bull; Prompt + Comp</span>
-                <span class="trend-sub" id="total-tokens-sub">In SQLite ledger</span>
-                <span class="stat-desc">Historical usage from usageHistory</span>
-              </div>
-            </article>
-
-            <!-- 3. ACTIVE UPSTREAM PROVIDERS -->
-            <article class="card stat-card-v2">
-              <div class="stat-card-top">
-                <span class="stat-kicker">ACTIVE UPSTREAM PROVIDERS</span>
-                <div class="stat-chip-pill purple">
-                  <span>Topology</span>
-                  <span class="material-symbols-outlined" style="font-size:12px;">show_chart</span>
-                </div>
-              </div>
-              <div class="stat-main-metric">
-                <span class="stat-value" id="providers-count-v2">0/0</span>
-                <span class="stat-unit">Providers</span>
-              </div>
-              <div class="stat-bottom-meta">
-                <div class="nodes-sub-stat">
-                  <span class="cooldown-txt" id="cooldown-nodes-txt">&bull; 0 in Cooldown</span>
-                  <span class="degraded-txt" id="active-accounts-txt">0 Accounts Active</span>
-                </div>
-                <span class="stat-desc">Unique upstream providers with configured connections</span>
-              </div>
-            </article>
-
-            <!-- 4. ROUTING SUCCESS RATE -->
-            <article class="card stat-card-v2">
-              <div class="stat-card-top">
-                <span class="stat-kicker">ROUTING SUCCESS RATE</span>
-                <div class="stat-chip-pill cyan">
-                  <span id="slo-total-reqs">0 Reqs</span>
-                  <span class="material-symbols-outlined" style="font-size:12px;">layers</span>
-                </div>
-              </div>
-              <div class="stat-main-metric">
-                <span class="stat-value" id="slo-rate-value">100.00%</span>
-                <span class="stat-unit" style="color:#71717a; font-weight:600;">SLO</span>
-              </div>
-              <div class="stat-bottom-meta">
-                <div class="slo-sub-stat">
-                  <span class="trend-badge green" id="slo-avg-latency">&bull; 0.00s avg</span>
-                  <span class="trend-sub" id="slo-total-sub">0 Total</span>
-                </div>
-                <span class="stat-desc">Success rate across request traces</span>
+              <div id="overview-trend-chart" class="bento-trend-chart" aria-label="Traffic and token trend chart">
+                <div class="bento-empty-hint">No traffic yet</div>
               </div>
             </article>
           </div>
 
-          <!-- TOPOLOGY (LEFT) & LIVE TRACE (RIGHT) -->
-          <div class="main-matrix-grid">
-            <article class="card route-matrix-card" id="route-matrix-card">
-              <div class="card-top">
-                <div>
-                  <span class="kicker">REAL-TIME TRAFFIC MATRIX</span>
-                  <h2>Dynamic Mesh Topology</h2>
-                </div>
-                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                  <span class="live-chip" id="mesh-live-status">STANDBY &bull; LISTENING</span>
-                  <!-- ZOOM & VIEWPORT CONTROLS -->
-                  <div class="mesh-zoom-controls" style="display:flex; align-items:center; gap:4px; background:#05070a; border:1px solid var(--line); border-radius:5px; padding:2px 4px;">
-                    <button type="button" class="alias-page-btn" id="btn-mesh-zoom-out" title="Zoom Out" style="padding:2px 6px; font-size:11px; font-weight:bold;">&minus;</button>
-                    <span id="mesh-zoom-level-badge" style="font-size:9.5px; font-family:var(--mono); color:var(--muted); min-width:34px; text-align:center;">100%</span>
-                    <button type="button" class="alias-page-btn" id="btn-mesh-zoom-in" title="Zoom In" style="padding:2px 6px; font-size:11px; font-weight:bold;">+</button>
-                    <button type="button" class="alias-page-btn" id="btn-mesh-zoom-reset" title="Reset Zoom" style="padding:2px 5px; font-size:9px;">1:1</button>
-                    <button type="button" class="alias-page-btn" id="btn-mesh-fullscreen" title="Toggle Focus Mode" style="padding:2px 5px; font-size:9.5px;">⛶</button>
+          <!-- BENTO ROWS 2-3: LEFT 2x2 ASYMMETRIC STACK + RIGHT TALL TOPOLOGY & HEALTH PANEL -->
+          <div class="bento-lower-grid">
+            <div class="bento-left-stack">
+              <!-- ROW 2: ACTIVE PROVIDERS STRIP + TOKEN & RUNTIME STACK -->
+              <div class="bento-mid-row">
+                <article class="card bento-providers-card">
+                  <div class="bento-card-head">
+                    <div class="bento-card-head-copy">
+                      <h2>Active Providers</h2>
+                    </div>
+                    <div class="stat-chip-pill purple">
+                      <span id="providers-count-v2">0/0</span>
+                      <span>Active</span>
+                    </div>
+                    <span class="bento-sr-only" id="active-accounts-txt">0 Active Account(s)</span>
+                    <span class="bento-sr-only" id="cooldown-nodes-txt">0 in Cooldown</span>
                   </div>
-                </div>
-              </div>
-              
-              <!-- INTERACTIVE CYBER MESH CANVAS -->
-              <div class="mesh-viewport-wrapper" id="mesh-viewport-wrapper">
-                <div class="cyber-mesh-container" id="cyber-mesh-container">
-                <svg class="mesh-svg-layer" id="mesh-svg-layer" xmlns="http://www.w3.org/2000/svg"></svg>
-
-                <!-- CENTER: ZYROUTER GATEWAY HUB -->
-                <div class="mesh-center-hub" id="mesh-center-hub">
-                  <div class="mesh-hub-core">
-                    <div class="mesh-hub-pulse-ring"></div>
-                    <div class="mesh-hub-dashed-orbit"></div>
-                    <span class="material-symbols-outlined mesh-core-icon">hub</span>
-                    <strong class="mesh-core-title">Zyrouter Core</strong>
-                    <span class="mesh-core-latency" id="mesh-core-latency">&bull; Idle Gateway</span>
+                  <div id="overview-provider-strip" class="bento-provider-strip">
+                    <div class="bento-empty-hint">No providers connected</div>
                   </div>
-                </div>
+                </article>
 
-                <!-- RIGHT: ACTIVE UPSTREAM PROVIDERS (Populated Dynamically in loadOverview) -->
-                <div class="mesh-providers-col" id="mesh-providers-col"></div>
-                </div>
-              </div>
-              <div class="topo-footer">
-                <span class="card-note">Live request routing mesh with dynamic laser line animations &amp; active failover.</span>
-                <button class="text-link" data-view="providers">Manage Providers &rarr;</button>
-              </div>
-            </article>
+                <article class="card bento-stack-card">
+                  <div class="bento-subtile">
+                    <div class="bento-subtile-head">
+                      <span class="material-symbols-outlined bento-subtile-icon emerald">token</span>
+                      <span class="bento-subtile-label">Total Tokens</span>
+                    </div>
+                    <div class="bento-subtile-main">
+                      <strong class="bento-subtile-val bento-total-tokens" id="cost-saved-value">0</strong>
+                    </div>
+                    <small class="bento-subtile-sub bento-tokens-ratio" id="tokens-in-out-ratio">0 tokens</small>
+                  </div>
 
-            <article class="card activity-matrix-card" style="display:flex; flex-direction:column; justify-content:space-between; min-width:0; overflow:hidden;">
-              <div class="card-top" style="border-bottom:1px solid var(--line); padding-bottom:8px; margin-bottom:10px;">
-                <div>
-                  <span class="stat-kicker">LIVE TELEMETRY STREAM</span>
-                  <h2 style="font-size:13.5px; margin:2px 0 0; font-weight:700;">Event Activity</h2>
-                </div>
-                <button class="text-link" data-view="logs" style="font-size:11px; font-weight:600;">Full Stream &rarr;</button>
+                  <div class="bento-subtile">
+                    <div class="bento-subtile-head">
+                      <span class="material-symbols-outlined bento-subtile-icon cyan">schedule</span>
+                      <span class="bento-subtile-label">Runtime &amp; Uptime</span>
+                      <button type="button" class="bento-mini-refresh" id="btn-system-overview-refresh" title="Refresh runtime health" aria-label="Refresh runtime health">
+                        <span class="material-symbols-outlined">refresh</span>
+                      </button>
+                    </div>
+                    <div class="bento-subtile-main">
+                      <strong class="bento-subtile-val bento-mirror-uptime" id="system-uptime-value">--</strong>
+                    </div>
+                    <small class="bento-subtile-sub">
+                      <span id="system-memory-value">--</span> RAM · <span id="system-latency-p95">--</span> p95 · <span id="system-proxy-value">--</span> Proxy
+                    </small>
+                  </div>
+                </article>
               </div>
 
-              <!-- Real-time Activity Ticker -->
-              <div id="overview-recent-stream-box" style="display:flex; flex-direction:column; gap:6px; flex:1; overflow-y:auto; max-height:270px; padding-right:4px;">
-                <!-- Populated dynamically via SSE stream & loadOverview -->
-                <div class="console-log-row overview-event-row" style="color:var(--muted); font-style:italic; padding:12px 0;">
-                  <span class="console-log-time">[LIVE]</span>
-                  <span>Listening to gateway stream...</span>
+              <!-- ROW 3: VERTICAL CAPSULE BAR CHART + LIVE STREAM -->
+              <div class="bento-bottom-row">
+                <article class="card bento-bars-card">
+                  <div class="bento-card-head">
+                    <div class="bento-card-head-copy">
+                      <h2 id="overview-bar-title">Daily Requests</h2>
+                    </div>
+                    <button type="button" class="text-link" data-view="usage">Ledger &rarr;</button>
+                  </div>
+                  <div id="overview-bar-chart" class="bento-bar-chart is-empty">
+                    <div class="bento-empty-hint">No volume yet</div>
+                  </div>
+                </article>
+
+                <article class="card activity-matrix-card">
+                  <div class="card-top activity-card-head">
+                    <div>
+                      <h2>Live Stream</h2>
+                    </div>
+                    <button type="button" class="text-link" data-view="logs">Full Stream &rarr;</button>
+                  </div>
+
+                  <div id="overview-recent-stream-box" class="overview-stream-list">
+                    <div class="console-log-row overview-event-row overview-event-placeholder">
+                      <span class="console-log-time">[LIVE]</span>
+                      <span>Listening to gateway stream...</span>
+                    </div>
+                  </div>
+
+                  <div class="activity-card-footer">
+                    <span id="overview-stream-status-pill" class="stream-pill">
+                      <span class="pulse-dot emerald"></span> SSE Connected
+                    </span>
+                    <button type="button" class="text-link" data-view="usage">Usage &rarr;</button>
+                  </div>
+                </article>
+              </div>
+            </div>
+
+            <!-- TALL RIGHT COLUMN: ROUTE TOPOLOGY + PROVIDER HEALTH LIST -->
+            <aside class="card bento-right-tall" aria-label="Route topology and upstream provider health">
+              <div class="route-matrix-card bento-route-embed" id="route-matrix-card">
+                <div class="bento-topo-head">
+                  <div class="bento-topo-title-row">
+                    <h2>Route Topology</h2>
+                    <span class="live-chip" id="mesh-live-status">Standby</span>
+                  </div>
+                  <div class="mesh-zoom-controls">
+                    <button type="button" class="alias-page-btn" id="btn-mesh-zoom-out" title="Zoom Out" aria-label="Zoom out topology">&minus;</button>
+                    <span id="mesh-zoom-level-badge" class="mesh-zoom-badge">100%</span>
+                    <button type="button" class="alias-page-btn" id="btn-mesh-zoom-in" title="Zoom In" aria-label="Zoom in topology">+</button>
+                    <button type="button" class="alias-page-btn" id="btn-mesh-zoom-reset" title="Reset Zoom">1:1</button>
+                    <button type="button" class="alias-page-btn" id="btn-mesh-fullscreen" title="Toggle Focus Mode" aria-label="Toggle focus mode">&#x26F6;</button>
+                  </div>
+                </div>
+
+                <div class="mesh-viewport-wrapper" id="mesh-viewport-wrapper">
+                  <div class="cyber-mesh-container" id="cyber-mesh-container">
+                    <svg class="mesh-svg-layer" id="mesh-svg-layer" xmlns="http://www.w3.org/2000/svg"></svg>
+
+                    <div class="mesh-center-hub" id="mesh-center-hub">
+                      <div class="mesh-hub-core">
+                        <div class="mesh-hub-pulse-ring"></div>
+                        <div class="mesh-hub-dashed-orbit"></div>
+                        <span class="material-symbols-outlined mesh-core-icon">hub</span>
+                        <strong class="mesh-core-title">Zyrouter</strong>
+                        <span class="mesh-core-latency" id="mesh-core-latency">Idle</span>
+                      </div>
+                    </div>
+
+                    <div class="mesh-providers-col" id="mesh-providers-col"></div>
+                  </div>
+                </div>
+
+                <div class="topo-footer">
+                  <span class="card-note">Live routes</span>
+                  <button type="button" class="text-link" data-view="providers">Manage &rarr;</button>
                 </div>
               </div>
 
-              <div style="display:flex; justify-content:space-between; align-items:center; border-top:1px solid rgba(255,255,255,0.05); padding-top:8px; margin-top:8px; font-size:10px; color:#52525b; font-family:var(--mono);">
-                <span id="overview-stream-status-pill"><span class="pulse-dot emerald" style="display:inline-block; width:6px; height:6px; margin-right:4px;"></span> SSE CONNECTED</span>
-                <button class="text-link" data-view="usage" style="font-size:10px;">Usage Ledger &rarr;</button>
-              </div>
-            </article>
-          </div>
+              <div class="bento-right-divider" role="separator"></div>
 
-          <!-- QUICK SHORTCUTS -->
-          <div class="actions-matrix-grid">
-            <article class="card launch-matrix-card">
-              <div class="card-top">
-                <span class="kicker">QUICK SHORTCUTS</span>
+              <div class="bento-health-section">
+                <div class="bento-card-head">
+                  <div class="bento-card-head-copy">
+                    <h2>Provider Health</h2>
+                  </div>
+                  <button type="button" class="text-link" data-view="providers">All Nodes &rarr;</button>
+                </div>
+                <div id="overview-provider-health-table" class="bento-health-list">
+                  <div class="bento-empty-hint">No providers configured</div>
+                </div>
               </div>
-              <div class="launchpad-grid">
-                <button class="launchpad-tile" data-view="providers">
-                  <div class="tile-icon-wrapper"><span class="material-symbols-outlined">add_circle</span></div>
-                  <div class="tile-content">
-                    <strong>Add AI Provider</strong>
-                    <p>Connect OAuth or API key credentials.</p>
-                  </div>
-                  <span class="tile-arrow">&rarr;</span>
-                </button>
-                <button class="launchpad-tile" data-view="keys">
-                  <div class="tile-icon-wrapper"><span class="material-symbols-outlined">vpn_key</span></div>
-                  <div class="tile-content">
-                    <strong>Issue Gateway API Key</strong>
-                    <p>Create an admin gateway key with alias and provider policy.</p>
-                  </div>
-                  <span class="tile-arrow">&rarr;</span>
-                </button>
-                <button class="launchpad-tile" data-view="orchestrator">
-                  <div class="tile-icon-wrapper"><span class="material-symbols-outlined">shuffle</span></div>
-                  <div class="tile-content">
-                    <strong>Create Route Combo</strong>
-                    <p>Fallback, round-robin, or fusion routes.</p>
-                  </div>
-                  <span class="tile-arrow">&rarr;</span>
-                </button>
-                <button class="launchpad-tile" data-view="usage">
-                  <div class="tile-icon-wrapper"><span class="material-symbols-outlined">analytics</span></div>
-                  <div class="tile-content">
-                    <strong>Usage Analytics</strong>
-                    <p>Inspect token volume &amp; cost ledger.</p>
-                  </div>
-                  <span class="tile-arrow">&rarr;</span>
-                </button>
-              </div>
-            </article>
+            </aside>
           </div>
         </section>
 
         <!-- VIEW 2: GENERIC SURFACE -->
         <section class="view hidden" id="view-generic">
-          <div class="generic-head">
+          <div class="card generic-head">
             <div>
               <h1 id="generic-title">Provider nodes</h1>
               <p id="generic-subtitle">Manage live connections to your routing fabric.</p>
             </div>
-            <button class="solid-button" id="generic-action-button">
-              <span class="material-symbols-outlined" style="font-size:14px;">add</span>
+            <button type="button" class="solid-button" id="generic-action-button">
+              <span class="material-symbols-outlined">add</span>
               <span id="generic-action">Add connection</span>
             </button>
           </div>
@@ -420,6 +423,7 @@
         </section>
       </main>
     </div>
-    <script src="./app.js?v=2.9.20-switcher"></script>
+    <script type="module" src="./liquid-scene.js?v=2.12.2"></script>
+    <script src="./app.js?v=2.12.2"></script>
   </body>
 </html>

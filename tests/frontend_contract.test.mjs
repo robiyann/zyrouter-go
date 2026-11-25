@@ -14,7 +14,7 @@ for (const view of declaredViews) {
 for (const endpoint of [
   '/api/providers', '/api/combos', '/api/keys', '/api/settings',
   '/api/proxy-pools', '/api/model-aliases', '/api/admin/model-policy/preview', '/api/admin/security/summary', '/admin/health/reset', '/usage/stream', '/translator/console-logs', '/translator/console-logs/stream',
-  '/api/admin/account-types', '/api/admin/users',
+  '/api/admin/account-types',
   '/models', '/chat/completions'
 ]) {
   assert.match(app, new RegExp(endpoint.replace('/', '\/')), `missing frontend endpoint: ${endpoint}`);
@@ -27,13 +27,15 @@ assert.match(app, /\/api\/audit-logs\/files.*method: 'DELETE'/, 'audit archive m
 assert.match(app, /Authorization: `Bearer \$\{apiKey\}`/);
 assert.match(app, /async function copyText\(value\)/, 'clipboard compatibility helper is required');
 assert.match(app, /document\.execCommand\('copy'\)/, 'clipboard HTTP fallback is required');
-assert.match(app, /create-only secret/, 'API key list must mark secrets as create-only');
+assert.match(app, /create-only secret/, 'API key list must mark legacy hash-only secrets as create-only');
 assert.match(app, /function showOneTimeKeyModal\(key\)/, 'new keys must use a one-time secret flow');
+assert.match(app, /function showRevealKeyModal\(item, secret\)/, 'authenticated key reveal must use a dedicated auto-clearing modal');
+assert.match(app, /\/api\/keys\/\$\{encodeURIComponent\(id\)\}\/reveal`, \{ method: 'POST' \}/, 'key reveal/copy must use authenticated POST reveal endpoint');
+assert.match(app, /\/api\/keys\/\$\{encodeURIComponent\(id\)\}\/rotate`, \{ method: 'POST' \}/, 'key rotation must use authenticated POST rotate endpoint');
 assert.match(app, /btn-fetch-alias-models/, 'admin model alias form must keep the provider fetch helper');
 assert.match(app, /alias-only/i, 'frontend contract must document alias-only model access');
 assert.doesNotMatch(app, /Edit Prefix/, 'provider prefix must not be exposed as a client-facing management action');
 assert.match(app, /data-key-scope/, 'API key governance must expose scope filters');
-assert.match(app, /telegramUserId|Telegram Identity/, 'API key table must expose verified Telegram identity metadata');
 assert.match(app, /data-key-page/, 'API key table must expose pagination controls');
 assert.match(app, /data-key-account-type/, 'API key table must expose account type filter');
 assert.match(app, /data-key-created-from/, 'API key table must expose generated-from filter');
@@ -74,6 +76,10 @@ assert.match(app, /btn-start-cline-oauth/, 'Cline OAuth login must be wired');
 assert.match(app, /data-quick-alias/, 'internal inventory must provide an explicit publish-alias action');
 assert.match(app, /UNPUBLISHED/, 'internal provider inventory must show unpublished models before alias publication');
 assert.match(app, /data-filter-pool-status/, 'proxy pools must expose status filters');
+assert.match(app, /pool-select-all/, 'proxy pools must expose select-all checkbox');
+assert.match(app, /pool-row-checkbox/, 'proxy pools must expose row selection checkboxes');
+assert.match(app, /btn-test-selected-pools/, 'proxy pools must expose bulk test selected action');
+assert.match(app, /btn-delete-selected-pools/, 'proxy pools must expose bulk delete selected action');
 assert.match(app, /providerFetchedModelsCache\.set/, 'provider fetch results must stay in the private admin inventory cache');
 assert.match(app, /sourceCounts/, 'provider inventory UI must distinguish upstream, catalog, and custom model sources');
 assert.match(app, /function formatWIBTimestamp/, 'dashboard timestamps must use explicit WIB formatting');
@@ -103,4 +109,7 @@ assert.match(app, /const isMobile = width < 640/, 'mesh layout must have a mobil
 assert.match(app, /Math\.max\(420, 320 \+ Math\.ceil\(nodes\.length \/ 2\) \* 28\)/, 'mobile mesh canvas must reserve vertical space');
 assert.match(app, /friendlyName = friendlyName\.split\('\('\)\[0\]\.trim\(\)/, 'provider labels must strip email suffixes');
 assert.match(styles, /@media \(max-width: 640px\)/, 'mesh must have a mobile responsive media query');
+assert.match(app, /data-setting="ponytailEnabled"/, 'settings must expose Ponytail toggle');
+assert.match(app, /data-ponytail-level/, 'settings must expose Ponytail level selector');
+assert.match(app, /ponytail-level-controls/, 'settings must render Ponytail level controls');
 console.log('frontend backend contract checks passed');

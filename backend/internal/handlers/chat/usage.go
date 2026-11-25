@@ -9,7 +9,6 @@ import (
 	"zyrouter/backend/internal/log"
 
 	"zyrouter/backend/internal/auditlog"
-	"zyrouter/backend/internal/clientstream"
 	"zyrouter/backend/internal/constants"
 	"zyrouter/backend/internal/pricing"
 	"zyrouter/backend/internal/translator"
@@ -107,7 +106,7 @@ func (h *ChatHandler) logUsage(info *UsageLogInfo, usage *translator.OpenAIUsage
 
 	metaBytes, _ := json.Marshal(map[string]any{
 		"provider": info.Provider, "model": info.Model, "connectionId": info.ConnectionID,
-		"publicModel": publicModel, "requestId": clientRequestID, "clientId": info.ClientID, "latencyMs": latencyMs,
+		"publicModel": publicModel, "requestId": clientRequestID, "latencyMs": latencyMs,
 		"clientIdentity": info.ClientIdentity, "clientIp": info.ClientIP, "apiKeyId": info.APIKeyID,
 		"proxy": proxyLabel, "strategy": stratLabel, "account": accountLabel,
 	})
@@ -120,13 +119,7 @@ func (h *ChatHandler) logUsage(info *UsageLogInfo, usage *translator.OpenAIUsage
 
 	log.Debug("router", "success", "provider", providerLabel, "providerId", info.Provider, "model", modelLabel, "modelId", info.Model, "conn", info.ConnectionID, "latency_ms", latencyMs, "in_tokens", usage.PromptTokens, "out_tokens", usage.CompletionTokens, "cached", cachedTokens, "cost", fmt.Sprintf("$%.4f", cost))
 	tokensJSON := fmt.Sprintf(`{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d,"cached_tokens":%d,"cache_creation_input_tokens":%d}`, usage.PromptTokens, usage.CompletionTokens, totalTokens, cachedTokens, cacheCreationTokens)
-	var usageErr error
-	if info.UserID != "" {
-		usageErr = h.Repo.InsertUserUsageHistory(info.UserID, info.Provider, info.Model, info.ConnectionID, usageKeyValue(info.APIKey), info.Endpoint, usage.PromptTokens, usage.CompletionTokens, cost, "200", totalTokens, metaJSON, tokensJSON)
-	} else {
-		usageErr = h.Repo.InsertUsageHistory(info.Provider, info.Model, info.ConnectionID, usageKeyValue(info.APIKey), info.Endpoint, usage.PromptTokens, usage.CompletionTokens, cost, "200", totalTokens, metaJSON, tokensJSON)
-	}
-	if err := usageErr; err != nil {
+	if err := h.Repo.InsertUsageHistory(info.Provider, info.Model, info.ConnectionID, usageKeyValue(info.APIKey), info.Endpoint, usage.PromptTokens, usage.CompletionTokens, cost, "200", totalTokens, metaJSON, tokensJSON); err != nil {
 		log.Error("usage", "insert failed", "error", err)
 	}
 
@@ -214,11 +207,6 @@ func (h *ChatHandler) logUsage(info *UsageLogInfo, usage *translator.OpenAIUsage
 		ClientIP:         info.ClientIP,
 		APIKeyID:         info.APIKeyID,
 	}, h.Repo)
-	clientstream.Get().Publish(clientStreamSubject(info.UserID, info.ClientID), clientstream.Event{
-		ID: clientRequestID + ":completed", Type: "request.completed", Timestamp: now.Format(time.RFC3339Nano),
-		RequestID: clientRequestID, Model: publicModel, Status: "200", HTTPStatus: 200,
-		DurationMs: latencyMs, PromptTokens: usage.PromptTokens, CompletionTokens: usage.CompletionTokens,
-	})
 }
 
 // extractRequestMessages extracts truncated messages from the request body for logging.

@@ -88,7 +88,7 @@ Now write the final answer to the user's original request.`, len(answers), panel
 // Once minPanel answers arrive, a grace timer starts. Returns when
 // all settled, grace fires, or hard timeout reached.
 // Matches JS collectPanel in combo.js.
-func collectPanel(calls []func() *fusionResult, ft FusionTuning) []*fusionResult {
+func collectPanel(ctx context.Context, calls []func() *fusionResult, ft FusionTuning) []*fusionResult {
 	n := len(calls)
 	if n == 0 {
 		return nil
@@ -107,7 +107,9 @@ func collectPanel(calls []func() *fusionResult, ft FusionTuning) []*fusionResult
 		}(i)
 	}
 
-	hardTimeout := time.After(time.Duration(ft.PanelHardTimeoutMs) * time.Millisecond)
+	hardTimer := time.NewTimer(time.Duration(ft.PanelHardTimeoutMs) * time.Millisecond)
+	defer hardTimer.Stop()
+	var graceTimer *time.Timer
 	var graceTimeout <-chan time.Time
 
 	settled := 0
@@ -115,27 +117,37 @@ func collectPanel(calls []func() *fusionResult, ft FusionTuning) []*fusionResult
 
 	for settled < n {
 		select {
+		case <-ctx.Done():
+			if graceTimer != nil {
+				graceTimer.Stop()
+			}
+			return results
 		case p := <-ch:
 			results[p.idx] = p.res
 			settled++
 			if p.res != nil && p.res.ok {
 				okCount++
-				if okCount >= ft.MinPanel && graceTimeout == nil {
-					graceTimeout = time.After(time.Duration(ft.StragglerGraceMs) * time.Millisecond)
+				if okCount >= ft.MinPanel && graceTimer == nil {
+					graceTimer = time.NewTimer(time.Duration(ft.StragglerGraceMs) * time.Millisecond)
+					graceTimeout = graceTimer.C
 				}
 			}
 		case <-graceTimeout:
 			return results
-		case <-hardTimeout:
+		case <-hardTimer.C:
+			if graceTimer != nil {
+				graceTimer.Stop()
+			}
 			return results
 		}
+	}
+	if graceTimer != nil {
+		graceTimer.Stop()
 	}
 	return results
 }
 
-// makePanelCall returns a closure that resolves one panel model and forwards the
-// request. The closure signature matches what collectPanel expects.
-func (h *ChatHandler) makePanelCall(body []byte, entry string) func() *fusionResult {
+func (h *ChatHandler) makePanelCall(ctx context.Context, body []byte, entry string) func() *fusionResult {
 	return func() *fusionResult {
 		modelInfo := h.resolveModelEntry(entry)
 		if modelInfo == nil {
@@ -168,7 +180,12 @@ func (h *ChatHandler) makePanelCall(body []byte, entry string) func() *fusionRes
 		}
 
 		rec := &responseBuffer{header: http.Header{}}
-		fwdErr := h.tryForwardWithConnection(context.Background(), rec, modelInfo.Provider, modelInfo.Model, connID, connData, upstreamJSON, false, false, "/v1/chat/completions")
+		var fwdErr error
+		if modelInfo.Provider == "mimo-free" {
+			fwdErr = h.MimoFreeChat(ctx, rec, upstreamJSON, false, &streamMetrics{})
+		} else {
+			fwdErr = h.tryForwardWithConnection(ctx, rec, modelInfo.Provider, modelInfo.Model, connID, connData, upstreamJSON, false, false, "/v1/chat/completions")
+		}
 		if fwdErr != nil {
 			return &fusionResult{model: entry, err: fwdErr}
 		}

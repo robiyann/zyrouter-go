@@ -48,6 +48,7 @@ func InitSessionStore(store SessionStore) {
 // caller must treat that as a fatal configuration/operation error rather than
 // falling back to a fast or plaintext password hash.
 func HashPassword(password string) string {
+	password = strings.TrimSpace(password)
 	if hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost); err == nil {
 		return string(hash)
 	}

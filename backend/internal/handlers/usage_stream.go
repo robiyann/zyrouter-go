@@ -151,21 +151,7 @@ func recentRequestKey(req usagetracker.RecentRequest) string {
 }
 
 func recentTimestampAfter(left, right, leftID, rightID string) bool {
-	leftTime, leftErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(left))
-	rightTime, rightErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(right))
-	if leftErr == nil && rightErr == nil {
-		if !leftTime.Equal(rightTime) {
-			return leftTime.After(rightTime)
-		}
-	} else if leftErr == nil || rightErr != nil {
-		return true
-	} else if rightErr == nil {
-		return false
-	}
-	if left != right {
-		return left > right
-	}
-	return leftID > rightID
+	return usagetracker.RecentTimestampAfter(left, right, leftID, rightID)
 }
 
 type fastResolver struct {

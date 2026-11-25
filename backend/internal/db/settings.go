@@ -6,6 +6,7 @@ import (
 
 	"zyrouter/backend/internal/handlerutil"
 	"zyrouter/backend/internal/models"
+	"zyrouter/backend/internal/tokensaver"
 )
 
 // ProviderStrategy defines routing, fallback strategy, and proxy pool options for a specific provider.
@@ -89,7 +90,7 @@ func (r *Repo) GetSettings() (*SettingsData, error) {
 		s.PonytailEnabled = v
 	}
 	if lvl := handlerutil.GetString(raw, "ponytailLevel"); lvl != "" {
-		s.PonytailLevel = lvl
+		s.PonytailLevel = tokensaver.NormalizePonytailLevel(lvl)
 	}
 	if v := handlerutil.GetString(raw, "headroomUrl"); v != "" {
 		s.HeadroomUrl = v

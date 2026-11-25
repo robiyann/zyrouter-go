@@ -82,27 +82,22 @@ type ModelAlias struct {
 	UpdatedAt     string   `json:"updatedAt"`
 }
 
-// APIKey represents a client-facing authorization key.
+// APIKey represents a gateway authorization key.
 type APIKey struct {
-	ID                  string               `json:"id"`
-	Key                 string               `json:"key"`
-	Name                *string              `json:"name,omitempty"`
-	MachineID           *string              `json:"machineId,omitempty"`
-	IsActive            int                  `json:"isActive"`               // 0 or 1
-	Restrictions        *string              `json:"restrictions,omitempty"` // JSON string representing KeyRestrictions
-	ClientID            *string              `json:"clientId,omitempty"`
-	PolicyID            *string              `json:"policyId,omitempty"`
-	UserID              *string              `json:"userId,omitempty"`
-	TelegramUserID      *string              `json:"telegramUserId,omitempty"`
-	TelegramUsername    *string              `json:"telegramUsername,omitempty"`
-	TelegramDisplayName *string              `json:"telegramDisplayName,omitempty"`
-	AccountTypeID       *string              `json:"accountTypeId,omitempty"`
-	KeyHash             *string              `json:"-"`
-	UserFeatures        *UserFeatureSettings `json:"-"`
-	CreatedAt           string               `json:"createdAt"`
+	ID            string  `json:"id"`
+	Key           string  `json:"key"`
+	Name          *string `json:"name,omitempty"`
+	MachineID     *string `json:"machineId,omitempty"`
+	IsActive      int     `json:"isActive"`
+	Restrictions  *string `json:"restrictions,omitempty"`
+	AccountTypeID *string `json:"accountTypeId,omitempty"`
+	KeyHash       *string `json:"-"`
+	EncryptedKey  *string `json:"-"`
+	Recoverable   bool    `json:"recoverable"`
+	CreatedAt     string  `json:"createdAt"`
 }
 
-// AccountType is the server-owned access tier for verified users.
+// AccountType is an access tier controlling model allowlists and token-saver limits.
 type AccountType struct {
 	ID                string `json:"id"`
 	Name              string `json:"name"`
@@ -119,49 +114,6 @@ type AccountType struct {
 	AllowPonytail     bool   `json:"allowPonytail"`
 	CreatedAt         string `json:"createdAt"`
 	UpdatedAt         string `json:"updatedAt"`
-}
-
-// User is a Telegram-verified client identity.
-type User struct {
-	ID               string  `json:"id"`
-	TelegramUserID   string  `json:"telegramUserId,omitempty"`
-	TelegramUsername *string `json:"telegramUsername,omitempty"`
-	DisplayName      *string `json:"displayName,omitempty"`
-	AccountTypeID    string  `json:"accountTypeId"`
-	IsActive         int     `json:"isActive"`
-	VerifiedAt       string  `json:"verifiedAt"`
-	CreatedAt        string  `json:"createdAt"`
-	UpdatedAt        string  `json:"updatedAt"`
-}
-
-// UserFeatureSettings are optional per-user requests, capped by account type permissions.
-type UserFeatureSettings struct {
-	RTKEnabled      *bool  `json:"rtkEnabled,omitempty"`
-	CavemanEnabled  *bool  `json:"cavemanEnabled,omitempty"`
-	CavemanLevel    string `json:"cavemanLevel,omitempty"`
-	PonytailEnabled *bool  `json:"ponytailEnabled,omitempty"`
-	PonytailLevel   string `json:"ponytailLevel,omitempty"`
-}
-
-// ClientPolicy is the server-owned policy inherited by client-generated keys.
-type ClientPolicy struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	IsActive  int    `json:"isActive"`
-	Data      string `json:"data"`
-	CreatedAt string `json:"createdAt"`
-	UpdatedAt string `json:"updatedAt"`
-}
-
-// Client is an isolated client-dashboard identity.
-type Client struct {
-	ID        string  `json:"id"`
-	Name      string  `json:"name"`
-	Email     *string `json:"email,omitempty"`
-	PolicyID  *string `json:"policyId,omitempty"`
-	IsActive  int     `json:"isActive"`
-	CreatedAt string  `json:"createdAt"`
-	UpdatedAt string  `json:"updatedAt"`
 }
 
 // ParseRestrictions parses the restrictions JSON string into KeyRestrictions struct.

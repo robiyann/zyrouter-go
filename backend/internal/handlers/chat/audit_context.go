@@ -18,10 +18,8 @@ type auditRequestMetadata struct {
 	ClientIP       string
 }
 
-// auditMetadataFromContext returns the request identity using the requested
-// priority: Telegram username, Telegram user ID, then a masked API key. The
-// raw key is only carried in memory for the audit logger, which masks it before
-// persistence; it is never written to telemetry metadata.
+// auditMetadataFromContext returns the inbound request identity from the
+// authenticated API key or session.
 func auditMetadataFromContext(ctx context.Context) auditRequestMetadata {
 	key := middleware.GetAuthenticatedApiKeyFromContext(ctx)
 	if key == nil {
@@ -33,11 +31,7 @@ func auditMetadataFromContext(ctx context.Context) auditRequestMetadata {
 		APIKeyID:     strings.TrimSpace(key.ID),
 		ClientIP:     middleware.GetClientIPFromContext(ctx),
 	}
-	if username := strings.TrimSpace(valueOrEmpty(key.TelegramUsername)); username != "" {
-		metadata.ClientIdentity = "@" + strings.TrimPrefix(username, "@")
-	} else if telegramUserID := strings.TrimSpace(valueOrEmpty(key.TelegramUserID)); telegramUserID != "" {
-		metadata.ClientIdentity = telegramUserID
-	} else if key.ID == "session-admin" {
+	if key.ID == "session-admin" {
 		metadata.ClientIdentity = "Dashboard Admin"
 	} else if key.ID == "local-loopback" {
 		metadata.ClientIdentity = "Local Loopback Client"

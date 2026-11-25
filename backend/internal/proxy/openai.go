@@ -69,14 +69,3 @@ func UpstreamBody(resp *http.Response) ([]byte, error) {
 	}
 	return body, nil
 }
-
-// BuildURL joins a base URL with a path segment.
-func BuildURL(base, path string) string {
-	if base == "" {
-		return path
-	}
-	if path == "" {
-		return base
-	}
-	return fmt.Sprintf("%s/%s", base, path)
-}

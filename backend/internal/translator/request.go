@@ -122,12 +122,16 @@ func convertClaudeMessage(msg ClaudeMessage) ([]OpenAIMessage, error) {
 				})
 			}
 		case "tool_use":
+			args := strings.TrimSpace(string(block.Input))
+			if args == "" || args == "null" {
+				args = "{}"
+			}
 			toolCalls = append(toolCalls, OpenAIToolCall{
 				ID:   block.ID,
 				Type: "function",
 				Function: OpenAIFunctionCall{
 					Name:      block.Name,
-					Arguments: string(block.Input),
+					Arguments: args,
 				},
 			})
 		case "tool_result":
@@ -177,10 +181,14 @@ func convertClaudeMessage(msg ClaudeMessage) ([]OpenAIMessage, error) {
 		return []OpenAIMessage{msg}, nil
 	}
 	if len(textParts) > 0 {
-		return []OpenAIMessage{{
+		msg := OpenAIMessage{
 			Role:    role,
 			Content: collapseTextParts(textParts),
-		}}, nil
+		}
+		if role == "assistant" && reasoningContent != "" {
+			msg.ReasoningContent = reasoningContent
+		}
+		return []OpenAIMessage{msg}, nil
 	}
 	if len(blocks) == 0 {
 		return []OpenAIMessage{{Role: role, Content: ""}}, nil
@@ -260,6 +268,8 @@ func convertToolChoice(choiceRaw *json.RawMessage) any {
 		switch choiceObj.Type {
 		case "auto":
 			return "auto"
+		case "none":
+			return "none"
 		case "any":
 			return "required"
 		case "tool":

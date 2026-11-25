@@ -219,19 +219,24 @@ func Run(ctx context.Context) (*Result, error) {
 	if err := command.Start(); err != nil {
 		return nil, fmt.Errorf("open the browser: %w", err)
 	}
-	// The browser is killed on the way out whatever happens. A browser left
-	// running would keep rotating the session it just handed over.
-	defer func() {
-		if command.Process != nil {
-			_ = command.Process.Kill()
-			_, _ = command.Process.Wait()
-		}
-	}()
-
 	exited := make(chan struct{})
 	go func() {
 		_ = command.Wait()
 		close(exited)
+	}()
+
+	// The browser is killed on the way out whatever happens. A browser left
+	// running would keep rotating the session it just handed over. Wait on the
+	// same exited channel rather than calling command.Process.Wait concurrently.
+	defer func() {
+		select {
+		case <-exited:
+		default:
+			if command.Process != nil {
+				_ = command.Process.Kill()
+			}
+			<-exited
+		}
 	}()
 
 	ticker := time.NewTicker(pollInterval)

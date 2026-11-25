@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"zyrouter/backend/internal/log"
@@ -137,7 +138,7 @@ func (h *ChatHandler) forwardGeminiNativeRequest(
 	// Handle response — antigravity wraps non-streaming response in {"response": {...}}
 	// For streaming (SSE), the events are NOT wrapped — pipe directly.
 	if projectID != "" && !isStream {
-		raw, err := io.ReadAll(resp.Body)
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 		if err != nil {
 			log.Error("gemini", "read response body failed", "error", err)
 			return fmt.Errorf("read gemini response body: %w", err)
@@ -159,12 +160,23 @@ func (h *ChatHandler) forwardGeminiNativeRequest(
 
 // storeAntigravityProjectID persists a discovered Antigravity project ID on the
 // connection so later requests skip the onboarding RPCs entirely.
+var oauthRefreshLocks sync.Map
+
+func getOAuthRefreshLock(connectionID string) *sync.Mutex {
+	val, _ := oauthRefreshLocks.LoadOrStore(connectionID, &sync.Mutex{})
+	return val.(*sync.Mutex)
+}
+
 func (h *ChatHandler) storeAntigravityProjectID(connectionID, pid string) {
-	if connectionID == "" || pid == "" {
+	if connectionID == "" || pid == "" || h == nil || h.Repo == nil {
+		return
+	}
+	db := h.Repo.RawDB()
+	if db == nil {
 		return
 	}
 	go func() {
-		if _, err := h.Repo.RawDB().Exec("UPDATE providerConnections SET data = json_set(data, '$.projectId', ?) WHERE id = ?", pid, connectionID); err != nil {
+		if _, err := db.Exec("UPDATE providerConnections SET data = json_set(data, '$.projectId', ?) WHERE id = ?", pid, connectionID); err != nil {
 			log.Warn("gemini", "update projectId failed", "conn", connectionID, "error", err)
 		}
 	}()
@@ -172,11 +184,17 @@ func (h *ChatHandler) storeAntigravityProjectID(connectionID, pid string) {
 
 // refreshOAuthTokenIfExpired checks and refreshes OAuth token for any provider with refreshToken.
 func (h *ChatHandler) refreshOAuthTokenIfExpired(connectionID, currentToken string) (string, string, error) {
-	if connectionID == "" {
+	if connectionID == "" || h == nil || h.Repo == nil {
 		return currentToken, "", nil
 	}
 
 	db := h.Repo.RawDB()
+	if db == nil {
+		return currentToken, "", nil
+	}
+	mu := getOAuthRefreshLock(connectionID)
+	mu.Lock()
+	defer mu.Unlock()
 	row := db.QueryRow("SELECT provider, data FROM providerConnections WHERE id = ?", connectionID)
 	var provider string
 	var rawData string
@@ -195,6 +213,9 @@ func (h *ChatHandler) refreshOAuthTokenIfExpired(connectionID, currentToken stri
 		projectID = oauthData.ProjectID
 	}
 	if oauthData == nil || oauthData.RefreshToken == "" || !oauthData.IsExpired() {
+		if oauthData != nil && oauthData.AccessToken != "" {
+			return oauthData.AccessToken, projectID, nil
+		}
 		return currentToken, projectID, nil
 	}
 	// Try per-provider OAuth refresher first
@@ -269,11 +290,17 @@ func (h *ChatHandler) refreshOAuthTokenIfExpired(connectionID, currentToken stri
 
 // forceRefreshOAuthToken unconditionally refreshes the OAuth token for a connection ID.
 func (h *ChatHandler) forceRefreshOAuthToken(connectionID string) (string, string, error) {
-	if connectionID == "" {
+	if connectionID == "" || h == nil || h.Repo == nil {
 		return "", "", nil
 	}
 
 	db := h.Repo.RawDB()
+	if db == nil {
+		return "", "", nil
+	}
+	mu := getOAuthRefreshLock(connectionID)
+	mu.Lock()
+	defer mu.Unlock()
 	row := db.QueryRow("SELECT provider, data FROM providerConnections WHERE id = ?", connectionID)
 	var provider string
 	var rawData string
@@ -450,7 +477,7 @@ func (h *ChatHandler) handleGeminiStream(ctx context.Context, w http.ResponseWri
 // handleGeminiNonStream translates a Gemini non-stream response to OpenAI format,
 // and then to Claude format if translateResponse is true.
 func (h *ChatHandler) handleGeminiNonStream(ctx context.Context, w http.ResponseWriter, upstream io.Reader, translateResp bool, metrics *streamMetrics) error {
-	body, err := io.ReadAll(upstream)
+	body, err := io.ReadAll(io.LimitReader(upstream, 64<<20))
 	if err != nil {
 		return fmt.Errorf("read gemini response body: %w", err)
 	}

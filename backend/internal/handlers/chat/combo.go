@@ -448,9 +448,19 @@ func (h *ChatHandler) handleComboFallback(ctx context.Context, w http.ResponseWr
 				}
 
 				if fwdErr != nil {
-					if ctx.Err() != nil {
-						lastErr = &upstreamError{StatusCode: 499, Body: []byte(`{"error":{"message":"client closed request","type":"client_closed_request","code":499}}`)}
-						break
+					if cw.IsCommitted() || ctx.Err() != nil {
+						if ctx.Err() != nil {
+							lastErr = &upstreamError{StatusCode: 499, Body: []byte(`{"error":{"message":"client closed request","type":"client_closed_request","code":499}}`)}
+						} else {
+							var committedErr *upstreamError
+							if errors.As(fwdErr, &committedErr) && committedErr != nil {
+								lastErr = committedErr
+							} else {
+								errBody, _ := json.Marshal(map[string]any{"error": map[string]any{"message": fwdErr.Error(), "type": "upstream_error"}})
+								lastErr = &upstreamError{StatusCode: http.StatusBadGateway, Body: errBody}
+							}
+						}
+						return
 					}
 					var ue *upstreamError
 					if errors.As(fwdErr, &ue) && ue != nil {
@@ -611,9 +621,19 @@ func (h *ChatHandler) handleMessagesComboFallback(ctx context.Context, w http.Re
 				fwdErr := h.tryForwardWithConnection(ctx, cw, modelInfo.Provider, modelInfo.Model, connID, connData, upstreamJSON, isStream, true, "/v1/messages")
 
 				if fwdErr != nil {
-					if ctx.Err() != nil {
-						lastErr = &upstreamError{StatusCode: 499, Body: []byte(`{"error":{"message":"client closed request","type":"client_closed_request","code":499}}`)}
-						break
+					if cw.IsCommitted() || ctx.Err() != nil {
+						if ctx.Err() != nil {
+							lastErr = &upstreamError{StatusCode: 499, Body: []byte(`{"error":{"message":"client closed request","type":"client_closed_request","code":499}}`)}
+						} else {
+							var committedErr *upstreamError
+							if errors.As(fwdErr, &committedErr) && committedErr != nil {
+								lastErr = committedErr
+							} else {
+								errBody, _ := json.Marshal(map[string]any{"error": map[string]any{"message": fwdErr.Error(), "type": "upstream_error"}})
+								lastErr = &upstreamError{StatusCode: http.StatusBadGateway, Body: errBody}
+							}
+						}
+						return
 					}
 					var ue *upstreamError
 					if errors.As(fwdErr, &ue) && ue != nil {
@@ -799,14 +819,13 @@ func (h *ChatHandler) handleFusion(ctx context.Context, w http.ResponseWriter, b
 	ft := fusionDefaults
 	calls := make([]func() *fusionResult, len(panel))
 	for i, entry := range panel {
-		calls[i] = h.makePanelCall(panelJSON, entry)
+		calls[i] = h.makePanelCall(ctx, panelJSON, entry)
 	}
 
-	settled := collectPanel(calls, ft)
+	settled := collectPanel(ctx, calls, ft)
 
-	// Extract successful answers
 	var answers []fusionAnswer
-	judgeModel := panel[0] // default: first panel model
+	judgeModel := ""
 	for i, res := range settled {
 		if res == nil || !res.ok {
 			continue
@@ -815,7 +834,13 @@ func (h *ChatHandler) handleFusion(ctx context.Context, w http.ResponseWriter, b
 		if text == "" {
 			continue
 		}
+		if judgeModel == "" {
+			judgeModel = panel[i]
+		}
 		answers = append(answers, fusionAnswer{model: panel[i], text: text})
+	}
+	if judgeModel == "" {
+		judgeModel = panel[0]
 	}
 
 	// Degradation

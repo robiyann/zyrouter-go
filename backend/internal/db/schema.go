@@ -298,6 +298,7 @@ func EnsureSchema(db *sql.DB) error {
 	migrateColumnIfNotExists(db, "apiKeys", "userId", "TEXT")
 	migrateColumnIfNotExists(db, "apiKeys", "accountTypeId", "TEXT")
 	migrateColumnIfNotExists(db, "apiKeys", "keyHash", "TEXT")
+	migrateColumnIfNotExists(db, "apiKeys", "encryptedKey", "TEXT")
 	migrateColumnIfNotExists(db, "usageHistory", "userId", "TEXT")
 	migrateColumnIfNotExists(db, "userVerificationChallenges", "browserKey", "TEXT")
 	migrateColumnIfNotExists(db, "userVerificationChallenges", "confirmationHash", "TEXT")

@@ -90,17 +90,20 @@ func GetOrCreateOpenCodeSession(key string) string {
 	}
 	ocSessionsMu.RUnlock()
 
-	s := GenerateOpenCodeSessionID()
+	newID := GenerateOpenCodeSessionID()
 	ocSessionsMu.Lock()
+	defer ocSessionsMu.Unlock()
+	if s, ok := ocSessions[key]; ok {
+		return s
+	}
 	if len(ocSessions) >= 1000 {
 		for k := range ocSessions {
 			delete(ocSessions, k)
 			break
 		}
 	}
-	ocSessions[key] = s
-	ocSessionsMu.Unlock()
-	return s
+	ocSessions[key] = newID
+	return newID
 }
 
 // TranslateOpenCodeSessionID converts an incoming session ID to OpenCode canonical format.
