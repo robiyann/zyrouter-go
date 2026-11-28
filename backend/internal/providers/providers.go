@@ -137,6 +137,14 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 	},
+	"freepi": {
+		BaseURL:    "https://api.freepi.ai/v1/chat/completions",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+		StaticHeaders: map[string]string{
+			"x-client-version": "0.6.28",
+		},
+	},
 	"perplexity": {
 		BaseURL:    "https://api.perplexity.ai/chat/completions",
 		AuthHeader: "Authorization",

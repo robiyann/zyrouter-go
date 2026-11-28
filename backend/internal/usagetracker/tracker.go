@@ -280,43 +280,10 @@ func (t *Tracker) buildPayload(repo *db.Repo, snapshot trackerSnapshot) StreamPa
 
 	if len(recent) < ringCap && repo != nil && repo.RawDB() != nil {
 		limit := ringCap - len(recent)
-		q := `SELECT COALESCE(NULLIF(json_extract(meta, '$.requestId'), ''), printf('history-%d', id)), timestamp, provider, model,
-			CASE WHEN promptTokens > 0 THEN promptTokens ELSE COALESCE(json_extract(tokens, '$.prompt_tokens'), json_extract(tokens, '$.input_tokens'), 0) END,
-			CASE WHEN completionTokens > 0 THEN completionTokens ELSE COALESCE(json_extract(tokens, '$.completion_tokens'), json_extract(tokens, '$.output_tokens'), 0) END,
-			status, COALESCE(json_extract(meta, '$.clientIdentity'), ''),
-			COALESCE(json_extract(meta, '$.clientIp'), ''), COALESCE(json_extract(meta, '$.apiKeyId'), ''),
-			COALESCE(json_extract(meta, '$.proxy'), ''), COALESCE(json_extract(meta, '$.strategy'), ''),
-			COALESCE(json_extract(meta, '$.account'), connectionId, '')
-			FROM usageHistory ORDER BY id DESC LIMIT ?`
-		type rawHistoryRow struct {
-			id, ts, prov, mod, status, clientIdentity, clientIP, apiKeyID string
-			proxy, strategy, account                                      string
-			prompt, completion                                            int
-		}
-		rawRows := make([]rawHistoryRow, 0, limit)
-		if rows, err := repo.RawDB().Query(q, limit); err == nil {
-			for rows.Next() {
-				var row rawHistoryRow
-				if err := rows.Scan(&row.id, &row.ts, &row.prov, &row.mod, &row.prompt, &row.completion, &row.status, &row.clientIdentity, &row.clientIP, &row.apiKeyID, &row.proxy, &row.strategy, &row.account); err == nil {
-					rawRows = append(rawRows, row)
-				}
-			}
-			_ = rows.Close()
-		}
-		for _, row := range rawRows {
-			if row.status == "success" || row.status == "ok" {
-				row.status = "200"
-			}
-			displayProvider := labels.Provider(repo, row.prov)
-			displayModel := labels.Model(repo, row.prov, row.mod)
-			if !seen[row.id] {
-				seen[row.id] = true
-				recent = append(recent, RecentRequest{
-					ID: row.id, Timestamp: row.ts, Provider: displayProvider, Model: displayModel,
-					Account: row.account, Proxy: row.proxy, Strategy: row.strategy,
-					PromptTokens: row.prompt, CompletionTokens: row.completion, Status: row.status,
-					ClientIdentity: handlerutil.SanitizeClientIdentity(row.clientIdentity, row.apiKeyID), ClientIP: row.clientIP, APIKeyID: row.apiKeyID,
-				})
+		for _, item := range QueryPersistedRecentRequests(repo, repo, limit) {
+			if !seen[item.ID] {
+				seen[item.ID] = true
+				recent = append(recent, item)
 			}
 		}
 	}
@@ -338,6 +305,125 @@ func (t *Tracker) buildPayload(repo *db.Repo, snapshot trackerSnapshot) StreamPa
 			ByAccount: snapshot.byAccount,
 		},
 	}
+}
+
+// QueryPersistedRecentRequests reads recent completed requests from usageHistory
+// and recent failed requests from requestDetails, sorted newest-first.
+func QueryPersistedRecentRequests(repo *db.Repo, resolver labels.Resolver, limit int) []RecentRequest {
+	if repo == nil || repo.RawDB() == nil || limit <= 0 {
+		return nil
+	}
+	if resolver == nil {
+		resolver = repo
+	}
+
+	type rawHistoryRow struct {
+		id, ts, prov, mod, status, clientIdentity, clientIP, apiKeyID string
+		proxy, strategy, account, errorMsg, publicModel               string
+		prompt, completion                                            int
+		durationMs                                                    int64
+	}
+
+	rawRows := make([]rawHistoryRow, 0, limit*2)
+	scanInto := func(query string) {
+		rows, err := repo.RawDB().Query(query, limit)
+		if err != nil {
+			return
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var row rawHistoryRow
+			if err := rows.Scan(
+				&row.id, &row.ts, &row.prov, &row.mod, &row.prompt, &row.completion,
+				&row.status, &row.clientIdentity, &row.clientIP, &row.apiKeyID,
+				&row.proxy, &row.strategy, &row.account, &row.durationMs, &row.errorMsg, &row.publicModel,
+			); err == nil {
+				rawRows = append(rawRows, row)
+			}
+		}
+	}
+
+	scanInto(`SELECT
+		COALESCE(NULLIF(json_extract(meta, '$.requestId'), ''), printf('history-%d', id)),
+		timestamp,
+		COALESCE(provider, ''),
+		COALESCE(model, ''),
+		CASE WHEN promptTokens > 0 THEN promptTokens ELSE COALESCE(json_extract(tokens, '$.prompt_tokens'), json_extract(tokens, '$.input_tokens'), 0) END,
+		CASE WHEN completionTokens > 0 THEN completionTokens ELSE COALESCE(json_extract(tokens, '$.completion_tokens'), json_extract(tokens, '$.output_tokens'), 0) END,
+		COALESCE(status, ''),
+		COALESCE(json_extract(meta, '$.clientIdentity'), ''),
+		COALESCE(json_extract(meta, '$.clientIp'), ''),
+		COALESCE(json_extract(meta, '$.apiKeyId'), ''),
+		COALESCE(json_extract(meta, '$.proxy'), ''),
+		COALESCE(json_extract(meta, '$.strategy'), ''),
+		COALESCE(json_extract(meta, '$.account'), connectionId, ''),
+		CAST(COALESCE(json_extract(meta, '$.latencyMs'), 0) AS INTEGER),
+		'',
+		COALESCE(json_extract(meta, '$.publicModel'), '')
+		FROM usageHistory ORDER BY datetime(timestamp) DESC, id DESC LIMIT ?`)
+
+	scanInto(`SELECT
+		id,
+		timestamp,
+		COALESCE(provider, ''),
+		COALESCE(model, ''),
+		0,
+		0,
+		COALESCE(NULLIF(CAST(json_extract(data, '$.statusCode') AS TEXT), ''), status, 'error'),
+		COALESCE(json_extract(data, '$.client.identity'), ''),
+		COALESCE(json_extract(data, '$.client.ip'), ''),
+		COALESCE(json_extract(data, '$.client.apiKeyId'), ''),
+		COALESCE(json_extract(data, '$.proxy'), ''),
+		COALESCE(json_extract(data, '$.strategy'), ''),
+		COALESCE(json_extract(data, '$.account'), connectionId, ''),
+		CAST(COALESCE(json_extract(data, '$.latency.total'), 0) AS INTEGER),
+		COALESCE(json_extract(data, '$.errorMessage'), json_extract(data, '$.error'), ''),
+		''
+		FROM requestDetails WHERE status = 'error' ORDER BY datetime(timestamp) DESC, rowid DESC LIMIT ?`)
+
+	recent := make([]RecentRequest, 0, len(rawRows))
+	seen := make(map[string]bool, len(rawRows))
+	for _, row := range rawRows {
+		if row.status == "success" || row.status == "ok" {
+			row.status = "200"
+		}
+		if seen[row.id] {
+			continue
+		}
+		seen[row.id] = true
+		displayProvider := labels.Provider(resolver, row.prov)
+		displayModel := labels.Model(resolver, row.prov, row.mod)
+		latency := ""
+		if row.durationMs > 0 {
+			latency = fmt.Sprintf("%.2fs", float64(row.durationMs)/1000.0)
+		}
+		recent = append(recent, RecentRequest{
+			ID:               row.id,
+			Timestamp:        row.ts,
+			Provider:         displayProvider,
+			Model:            displayModel,
+			Account:          row.account,
+			Proxy:            row.proxy,
+			Strategy:         row.strategy,
+			PromptTokens:     row.prompt,
+			CompletionTokens: row.completion,
+			DurationMs:       row.durationMs,
+			Latency:          latency,
+			Status:           row.status,
+			PublicModel:      row.publicModel,
+			ErrorMessage:     row.errorMsg,
+			ClientIdentity:   handlerutil.SanitizeClientIdentity(row.clientIdentity, row.apiKeyID),
+			ClientIP:         row.clientIP,
+			APIKeyID:         row.apiKeyID,
+		})
+	}
+	sort.SliceStable(recent, func(i, j int) bool {
+		return RecentTimestampAfter(recent[i].Timestamp, recent[j].Timestamp, recent[i].ID, recent[j].ID)
+	})
+	if len(recent) > limit {
+		recent = recent[:limit]
+	}
+	return recent
 }
 
 // RecentTimestampAfter compares two RFC3339Nano timestamps descending, breaking ties lexically.

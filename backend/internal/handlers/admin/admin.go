@@ -812,6 +812,9 @@ func (h *AdminHandler) HandleFetchProviderConnectionModels(w http.ResponseWriter
 				addModel(mID, "upstream")
 			}
 		}
+	} else if canonical == "freepi" {
+		// FreePi does not expose GET /v1/models (returns 404); use local catalog + custom models.
+		liveFetchAttempted = false
 	} else if baseUrl != "" {
 		liveFetchAttempted = true
 		client := &http.Client{Timeout: 10 * time.Second}

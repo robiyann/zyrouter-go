@@ -476,6 +476,13 @@ func (r *Repo) UpdateProviderConnectionOAuthTokens(id, accessToken, refreshToken
 	return nil
 }
 
+// DisableProviderConnection marks a provider connection inactive (isActive = 0).
+func (r *Repo) DisableProviderConnection(id string) error {
+	now := time.Now().UTC().Format(time.RFC3339)
+	_, err := r.db.Exec("UPDATE providerConnections SET isActive = 0, updatedAt = ? WHERE id = ?", now, id)
+	return err
+}
+
 // DeleteProviderConnection removes a provider connection by ID.
 func (r *Repo) DeleteProviderConnection(id string) error {
 	_, err := r.db.Exec("DELETE FROM providerConnections WHERE id = ?", id)

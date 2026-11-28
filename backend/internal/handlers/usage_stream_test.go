@@ -133,3 +133,56 @@ func TestHandleUsageStatsOrdersRecentByTimestamp(t *testing.T) {
 		t.Fatalf("expected persisted request labels, got %+v", payload.RecentRequests[0])
 	}
 }
+
+func TestHandleUsageStatsIncludesPersistedErrorRequests(t *testing.T) {
+	tmpFile, err := os.CreateTemp("", "usage-errors-*.sqlite")
+	if err != nil {
+		t.Fatalf("create temp database: %v", err)
+	}
+	path := tmpFile.Name()
+	_ = tmpFile.Close()
+	defer os.Remove(path)
+
+	database, err := db.OpenDatabase(path)
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	defer database.Close()
+	repo := db.NewRepo(database)
+
+	if _, err := database.Exec(`INSERT INTO usageHistory (timestamp, provider, model, connectionId, promptTokens, completionTokens, status, meta) VALUES (?, ?, ?, ?, 1, 1, '200', ?)`,
+		"2026-09-28T16:30:00Z", "provider", "ok-model", "conn-ok", `{"requestId":"ok-1","proxy":"Direct","strategy":"fallback"}`); err != nil {
+		t.Fatalf("insert usage history: %v", err)
+	}
+	errData := `{"id":"err-1","status":"error","statusCode":502,"account":"conn-err","proxy":"Direct","strategy":"fallback","latency":{"total":123},"errorMessage":"upstream 502 bad gateway"}`
+	if _, err := database.Exec(`INSERT INTO requestDetails (id, timestamp, provider, model, connectionId, status, data) VALUES (?, ?, ?, ?, ?, 'error', ?)`,
+		"err-1", "2026-09-28T16:35:00.000Z", "provider", "err-model", "conn-err", errData); err != nil {
+		t.Fatalf("insert requestDetails: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/usage/stats?days=all", nil)
+	rec := httptest.NewRecorder()
+	HandleUsageStats(repo)(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var payload struct {
+		RecentRequests []usagetracker.RecentRequest `json:"recentRequests"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode usage payload: %v", err)
+	}
+	var foundErr bool
+	for _, r := range payload.RecentRequests {
+		if r.ID == "err-1" {
+			foundErr = true
+			if r.Status != "502" || r.ErrorMessage != "upstream 502 bad gateway" || r.DurationMs != 123 {
+				t.Fatalf("unexpected error request fields: %+v", r)
+			}
+		}
+	}
+	if !foundErr {
+		t.Fatalf("expected persisted error request err-1 in recentRequests, got %+v", payload.RecentRequests)
+	}
+}

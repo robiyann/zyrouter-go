@@ -139,3 +139,28 @@ func TestNewProvidersRegistry_v055(t *testing.T) {
 		t.Errorf("expected fish alias to resolve to fish-audio, got %s", a)
 	}
 }
+
+func TestFreePiAndMistralRegistry(t *testing.T) {
+	cfg, ok := KnownProviders["freepi"]
+	if !ok {
+		t.Fatal("expected freepi provider registered in KnownProviders")
+	}
+	if cfg.BaseURL != "https://api.freepi.ai/v1/chat/completions" {
+		t.Errorf("unexpected freepi BaseURL: %q", cfg.BaseURL)
+	}
+	if cfg.StaticHeaders["x-client-version"] != "0.6.28" {
+		t.Errorf("expected x-client-version=0.6.28, got %q", cfg.StaticHeaders["x-client-version"])
+	}
+	if got := ResolveAlias("fp"); got != "freepi" {
+		t.Errorf("expected alias fp -> freepi, got %q", got)
+	}
+	if len(OfficialProviderModels["freepi"]) != 10 {
+		t.Errorf("expected 10 OfficialProviderModels for freepi, got %d", len(OfficialProviderModels["freepi"]))
+	}
+	if ctx, _ := GetModelTokenLimits("deepseek-v4-1-flash"); ctx != 1048576 {
+		t.Errorf("expected deepseek-v4-1-flash context 1048576, got %d", ctx)
+	}
+	if ctx, _ := GetModelTokenLimits("solar-mini-4"); ctx != 131072 {
+		t.Errorf("expected solar-mini-4 context 131072, got %d", ctx)
+	}
+}

@@ -6,6 +6,7 @@ import (
 
 	"zyrouter/backend/internal/handlerutil"
 	"zyrouter/backend/internal/models"
+	"zyrouter/backend/internal/providers"
 	"zyrouter/backend/internal/tokensaver"
 )
 
@@ -27,7 +28,8 @@ type SettingsData struct {
 	HeadroomUrl         string                      `json:"headroomUrl"`
 	HeadroomCodeAware   bool                        `json:"headroomCodeAware"`
 	HeadroomKompress    bool                        `json:"headroomKompress"`
-	ProviderStrategies  map[string]ProviderStrategy `json:"providerStrategies,omitempty"`
+	ProviderStrategies  map[string]ProviderStrategy             `json:"providerStrategies,omitempty"`
+	ProviderErrorRules  map[string][]providers.ProviderErrorRule `json:"providerErrorRules,omitempty"`
 	BackgroundImage     string                      `json:"backgroundImage,omitempty"`
 	BackgroundOpacity   float64                     `json:"backgroundOpacity"`
 	BackgroundBlur      int                         `json:"backgroundBlur"`
@@ -157,6 +159,14 @@ func (r *Repo) GetSettings() (*SettingsData, error) {
 	}
 	if rl, ok := raw["requireLogin"].(bool); ok {
 		s.RequireLogin = &rl
+	}
+	if per, ok := raw["providerErrorRules"]; ok && per != nil {
+		if b, mErr := json.Marshal(per); mErr == nil {
+			var parsed map[string][]providers.ProviderErrorRule
+			if uErr := json.Unmarshal(b, &parsed); uErr == nil {
+				s.ProviderErrorRules = parsed
+			}
+		}
 	}
 
 	return s, nil

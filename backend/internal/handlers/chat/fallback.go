@@ -183,8 +183,16 @@ func (h *ChatHandler) handleAccountFallback(
 				errorText = extractErrorText(ue.Body)
 			}
 
-			// Circuit breaker: detect consecutive 429 errors across accounts for the same request
-			if statusCode == http.StatusTooManyRequests {
+			// Get current backoff level from this connection
+			currentBackoffLevel := h.Repo.GetConnectionBackoffLevel(connObj.ID)
+			// Classify error using per-provider rules first, then global rules
+			customRules := h.effectiveProviderErrorRules(provider)
+			classification := providers.ClassifyErrorWithRules(statusCode, errorText, currentBackoffLevel, customRules)
+
+			// Circuit breaker: detect consecutive 429 errors across accounts for the same request,
+			// unless a specific short concurrency/rate-limit rule matched (e.g. FreePi 1-request-at-a-time).
+			isShortKnownRule := classification.MatchedRuleID != "" && classification.Action == providers.ActionCooldown && classification.CooldownMs <= 5000
+			if statusCode == http.StatusTooManyRequests && !isShortKnownRule {
 				consecutive429Count++
 				if consecutive429Count == 1 {
 					first429ConnID = connObj.ID
@@ -201,25 +209,32 @@ func (h *ChatHandler) handleAccountFallback(
 					// Do not lock this second connection, break out of failover loop
 					break
 				}
-			} else {
+			} else if statusCode != http.StatusTooManyRequests {
 				consecutive429Count = 0
 			}
 
-			// Get current backoff level from this connection
-			currentBackoffLevel := h.Repo.GetConnectionBackoffLevel(connObj.ID)
-			// Classify error to get dynamic cooldown
-			classification := providers.ClassifyError(statusCode, errorText, currentBackoffLevel)
 			cooldownSec := int((classification.CooldownMs + 999) / 1000) // ceil to seconds
-			errMsg := errorText
-			if errMsg == "" {
-				if ue != nil {
-					errMsg = fmt.Sprintf("%d upstream error", ue.StatusCode)
+			switch classification.Action {
+			case providers.ActionDelete:
+				if delErr := h.Repo.DeleteProviderConnection(connObj.ID); delErr != nil {
+					log.Warn("fallback", "failed to auto-delete connection on error rule", "connection", connObj.ID, "error", delErr)
+					h.Repo.LockConnectionModel(connObj.ID, model, 120, classification.NewBackoffLevel)
 				} else {
-					errMsg = fmt.Sprintf("%d transport failure: %v", statusCode, lastErr)
+					log.Warn("fallback", "account auto-deleted by error rule", "failed_account", c.Name, "email", c.Email, "provider", providerLabel, "status", statusCode, "rule", classification.MatchedRuleID)
 				}
+			case providers.ActionDisable:
+				if disErr := h.Repo.DisableProviderConnection(connObj.ID); disErr != nil {
+					log.Warn("fallback", "failed to disable connection on error rule", "connection", connObj.ID, "error", disErr)
+					h.Repo.LockConnectionModel(connObj.ID, model, 120, classification.NewBackoffLevel)
+				} else {
+					log.Warn("fallback", "account disabled by error rule", "failed_account", c.Name, "email", c.Email, "provider", providerLabel, "status", statusCode, "rule", classification.MatchedRuleID)
+				}
+			case providers.ActionIgnore:
+				log.Warn("fallback", "account error ignored by rule, cycling to next connection", "failed_account", c.Name, "provider", providerLabel, "status", statusCode, "rule", classification.MatchedRuleID)
+			default:
+				h.Repo.LockConnectionModel(connObj.ID, model, cooldownSec, classification.NewBackoffLevel)
+				log.Warn("fallback", "account failed, cycling to next connection", "failed_account", c.Name, "email", c.Email, "provider", providerLabel, "providerId", provider, "model", modelLabel, "modelId", model, "status", statusCode, "transport", transportFailure, "cooldown_s", cooldownSec, "rule", classification.MatchedRuleID)
 			}
-			h.Repo.LockConnectionModel(connObj.ID, model, cooldownSec, classification.NewBackoffLevel)
-			log.Warn("fallback", "account failed, cycling to next connection", "failed_account", c.Name, "email", c.Email, "provider", providerLabel, "providerId", provider, "model", modelLabel, "modelId", model, "status", statusCode, "transport", transportFailure, "cooldown_s", cooldownSec)
 			excludeIDs = append(excludeIDs, c.ID)
 			continue
 		}
@@ -229,6 +244,18 @@ func (h *ChatHandler) handleAccountFallback(
 		return lastErr
 	}
 	return fmt.Errorf("no available connections for provider: %s", provider)
+}
+
+func (h *ChatHandler) effectiveProviderErrorRules(provider string) []providers.ProviderErrorRule {
+	canonical := providers.ResolveAlias(provider)
+	if h != nil && h.Repo != nil {
+		if settings, err := h.Repo.GetSettings(); err == nil && settings != nil && settings.ProviderErrorRules != nil {
+			if rules, ok := settings.ProviderErrorRules[canonical]; ok {
+				return rules
+			}
+		}
+	}
+	return providers.DefaultProviderErrorRules(canonical)
 }
 
 func isRetryableConnectionError(err error) bool {
@@ -366,23 +393,38 @@ func (h *ChatHandler) tryForwardWithConnection(
 		usagetracker.GetTracker().TrackPending(modelLabel, providerLabel, connectionID, false, hasErr)
 	}()
 	httpClient := h.getClientForConnection(connData)
+	var connPSD map[string]any
+	if connData != nil {
+		connPSD = connData.ProviderSpecificData
+	}
+	pubModel := publicModelFromContext(ctx)
+	if pubModel == "" || pubModel == "unknown" {
+		pubModel = model
+	}
+
+	buildExecReq := func(key string, nextBody []byte) *executor.Request {
+		return &executor.Request{
+			Ctx:           ctx,
+			Client:        httpClient,
+			Config:        providerCfg,
+			APIKey:        key,
+			Body:          nextBody,
+			IsStream:      isStream,
+			ClaudeClient:  endpoint == "/v1/v1/messages" || endpoint == "/v1/messages",
+			TranslateResp: translateResponse,
+			ConnectionID:  connectionID,
+			ConnData:      connPSD,
+			ModelName:     model,
+			PublicModel:   pubModel,
+			ResponseBuf:   &metrics.ResponseBuf,
+			StartTime:     start,
+			TTFT:          &metrics.TTFT,
+		}
+	}
 
 	forward := func(nextBody []byte) error {
 		if exec := executor.Get(provider); exec != nil {
-			return exec(w, &executor.Request{
-				Ctx:           ctx,
-				Client:        httpClient,
-				Config:        providerCfg,
-				APIKey:        apiKey,
-				Body:          nextBody,
-				IsStream:      isStream,
-				ClaudeClient:  endpoint == "/v1/v1/messages" || endpoint == "/v1/messages",
-				TranslateResp: translateResponse,
-				ModelName:     model,
-				ResponseBuf:   &metrics.ResponseBuf,
-				StartTime:     start,
-				TTFT:          &metrics.TTFT,
-			})
+			return exec(w, buildExecReq(apiKey, nextBody))
 		}
 		if providerCfg.IsGeminiNative() {
 			return h.forwardGeminiNativeRequest(ctx, w, provider, providerCfg, apiKey, connectionID, nextBody, isStream, translateResponse, httpClient, metrics)
@@ -407,20 +449,7 @@ func (h *ChatHandler) tryForwardWithConnection(
 			log.Info("fallback", "reactive 401 token refresh success, retrying request", "conn", connectionID)
 			apiKey = refreshedKey
 			if exec := executor.Get(provider); exec != nil {
-				fwdErr = exec(w, &executor.Request{
-					Ctx:           ctx,
-					Client:        httpClient,
-					Config:        providerCfg,
-					APIKey:        apiKey,
-					Body:          pipedBody,
-					IsStream:      isStream,
-					ClaudeClient:  endpoint == "/v1/v1/messages" || endpoint == "/v1/messages",
-					TranslateResp: translateResponse,
-					ModelName:     model,
-					ResponseBuf:   &metrics.ResponseBuf,
-					StartTime:     start,
-					TTFT:          &metrics.TTFT,
-				})
+				fwdErr = exec(w, buildExecReq(apiKey, pipedBody))
 			} else if providerCfg.IsGeminiNative() {
 				fwdErr = h.forwardGeminiNativeRequest(ctx, w, provider, providerCfg, apiKey, connectionID, pipedBody, isStream, translateResponse, httpClient, metrics)
 			} else {
@@ -524,10 +553,11 @@ func (h *ChatHandler) tryForwardWithConnection(
 		// Also record failed request in usagetracker so recent log reflects error immediately
 		now := time.Now().UTC()
 		auditMetadata := auditMetadataFromContext(ctx)
-		reqID := fmt.Sprintf("%d-%s", now.UnixMilli(), model)
-		if middleware.GetRequestIDFromContext(ctx) != "" {
-			reqID = middleware.GetRequestIDFromContext(ctx)
+		baseReqID := fmt.Sprintf("%d-%s", now.UnixMilli(), model)
+		if ctxReqID := middleware.GetRequestIDFromContext(ctx); ctxReqID != "" {
+			baseReqID = ctxReqID
 		}
+		reqID := fmt.Sprintf("%s-err-%d", baseReqID, now.UnixNano())
 		usagetracker.GetTracker().PushRecent(usagetracker.RecentRequest{
 			ID:               reqID,
 			Timestamp:        now.Format(time.RFC3339),

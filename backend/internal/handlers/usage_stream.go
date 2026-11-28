@@ -12,7 +12,6 @@ import (
 
 	"zyrouter/backend/internal/db"
 	"zyrouter/backend/internal/handlerutil"
-	"zyrouter/backend/internal/labels"
 	"zyrouter/backend/internal/usagetracker"
 )
 
@@ -339,45 +338,8 @@ func readUsageStats(repo *db.Repo, r *http.Request) (usageStats, []usagetracker.
 		}
 	}
 
-	// Read recent requests from SQLite history (last 50 requests)
-	recentQuery := `SELECT COALESCE(NULLIF(json_extract(meta, '$.requestId'), ''), printf('history-%d', id)), timestamp, provider, model,
-		CASE WHEN promptTokens > 0 THEN promptTokens ELSE COALESCE(json_extract(tokens, '$.prompt_tokens'), json_extract(tokens, '$.input_tokens'), 0) END,
-		CASE WHEN completionTokens > 0 THEN completionTokens ELSE COALESCE(json_extract(tokens, '$.completion_tokens'), json_extract(tokens, '$.output_tokens'), 0) END,
-		status, COALESCE(json_extract(meta, '$.clientIdentity'), ''),
-		COALESCE(json_extract(meta, '$.clientIp'), ''), COALESCE(json_extract(meta, '$.apiKeyId'), ''),
-		COALESCE(json_extract(meta, '$.proxy'), ''), COALESCE(json_extract(meta, '$.strategy'), ''),
-		COALESCE(json_extract(meta, '$.account'), connectionId, '')
-		FROM usageHistory ORDER BY datetime(timestamp) DESC, id DESC LIMIT 50`
-	type rawRecentRow struct {
-		id, ts, prov, mod, status, clientIdentity, clientIP, apiKeyID string
-		proxy, strategy, account                                      string
-		prompt, completion                                            int
-	}
-	rawRows := make([]rawRecentRow, 0, 50)
-	recentRows, err := repo.RawDB().Query(recentQuery)
-	if err == nil {
-		for recentRows.Next() {
-			var row rawRecentRow
-			if err := recentRows.Scan(&row.id, &row.ts, &row.prov, &row.mod, &row.prompt, &row.completion, &row.status, &row.clientIdentity, &row.clientIP, &row.apiKeyID, &row.proxy, &row.strategy, &row.account); err == nil {
-				rawRows = append(rawRows, row)
-			}
-		}
-		_ = recentRows.Close()
-	}
-	resolver := newFastResolver(repo)
-	for _, row := range rawRows {
-		if row.status == "success" || row.status == "ok" {
-			row.status = "200"
-		}
-		displayProvider := labels.Provider(resolver, row.prov)
-		displayModel := labels.Model(resolver, row.prov, row.mod)
-		recent = append(recent, usagetracker.RecentRequest{
-			ID: row.id, Timestamp: row.ts, Provider: displayProvider, Model: displayModel,
-			Account: row.account, Proxy: row.proxy, Strategy: row.strategy,
-			PromptTokens: row.prompt, CompletionTokens: row.completion, Status: row.status,
-			ClientIdentity: handlerutil.SanitizeClientIdentity(row.clientIdentity, row.apiKeyID), ClientIP: row.clientIP, APIKeyID: row.apiKeyID,
-		})
-	}
+	// Read recent requests from SQLite history and persisted error details (last 50 requests)
+	recent = usagetracker.QueryPersistedRecentRequests(repo, newFastResolver(repo), 50)
 
 	return result, recent, nil
 }

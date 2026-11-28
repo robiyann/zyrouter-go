@@ -215,6 +215,7 @@ class OrbitalTopologyController {
       transparent: true,
       opacity: 0.72,
     });
+    this.starsMat = mat;
     this.stars = new THREE.Points(geo, mat);
     this.scene.add(this.stars);
   }
@@ -229,6 +230,7 @@ class OrbitalTopologyController {
       transparent: true,
       opacity: 0.96,
     });
+    this.earthMat = globeMat;
     this.earthMesh = new THREE.Mesh(globeGeo, globeMat);
     this.worldGroup.add(this.earthMesh);
 
@@ -239,6 +241,7 @@ class OrbitalTopologyController {
       transparent: true,
       opacity: 0.16,
     });
+    this.wireMat = wireMat;
     this.worldGroup.add(new THREE.Mesh(wireGeo, wireMat));
 
     const landCoords = [];
@@ -260,8 +263,15 @@ class OrbitalTopologyController {
       transparent: true,
       opacity: 0.88,
     });
+    this.landMat = landMat;
     this.landPoints = new THREE.Points(landGeo, landMat);
     this.worldGroup.add(this.landPoints);
+
+    this._applyThemePalette();
+    if (!this._themeObserver && typeof MutationObserver !== 'undefined') {
+      this._themeObserver = new MutationObserver(() => this._applyThemePalette());
+      this._themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    }
 
     const atmoGeo = new THREE.SphereGeometry(1.06, 42, 42);
     const atmoMat = new THREE.ShaderMaterial({
@@ -279,8 +289,8 @@ class OrbitalTopologyController {
         varying vec3 vNormal;
         varying vec3 vView;
         void main() {
-          float rim = pow(1.0 - max(dot(vNormal, vView), 0.0), 3.4);
-          gl_FragColor = vec4(0.22, 0.74, 0.98, rim * 0.42);
+          float rim = pow(1.0 - max(dot(vNormal, vView), 0.0), 2.8);
+          gl_FragColor = vec4(0.24, 0.76, 1.0, rim * 0.68);
         }
       `,
       transparent: true,
@@ -789,8 +799,31 @@ class OrbitalTopologyController {
     this.rafId = window.requestAnimationFrame(this._animate);
   }
 
+  _applyThemePalette() {
+    const isLight = document.documentElement.dataset.theme === 'light';
+    if (this.starsMat) {
+      this.starsMat.color.setHex(0xcbe4ff);
+      this.starsMat.opacity = isLight ? 0.55 : 0.72;
+    }
+    if (this.earthMat) {
+      this.earthMat.color.setHex(isLight ? 0x0c2461 : 0x061022);
+      this.earthMat.emissive.setHex(isLight ? 0x091d4a : 0x040b18);
+      this.earthMat.specular.setHex(isLight ? 0x38bdf8 : 0x1d4ed8);
+      this.earthMat.opacity = 0.96;
+    }
+    if (this.wireMat) {
+      this.wireMat.color.setHex(isLight ? 0x38bdf8 : 0x1e40af);
+      this.wireMat.opacity = isLight ? 0.22 : 0.16;
+    }
+    if (this.landMat) {
+      this.landMat.color.setHex(isLight ? 0x7dd3fc : 0x60a5fa);
+      this.landMat.opacity = isLight ? 0.94 : 0.88;
+    }
+  }
+
   destroy() {
     this.destroyed = true;
+    this._themeObserver?.disconnect?.();
     this._clearScheduled();
     if (this.rafId !== null) {
       window.cancelAnimationFrame(this.rafId);
@@ -893,3 +926,10 @@ window.zyTopologyMap = {
     }
   },
 };
+
+if (window.__pendingTopologyMount && document.contains(window.__pendingTopologyMount.canvas)) {
+  const pending = window.__pendingTopologyMount;
+  window.__pendingTopologyMount = null;
+  window.zyTopologyMap.mount(pending.canvas, pending.overlay, pending.payload, pending.filterModel, { statusHudEl: pending.statusHudEl });
+  window.zyTopologyMap.setAutoOrbit(Boolean(pending.autoOrbit));
+}
