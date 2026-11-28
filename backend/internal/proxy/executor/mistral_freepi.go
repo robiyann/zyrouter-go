@@ -235,7 +235,41 @@ func scrubChatParams(rawMap map[string]any) map[string]any {
 			out["max_tokens"] = mct
 		}
 	}
+	if msgs, ok := out["messages"].([]any); ok {
+		out["messages"] = scrubMistralMessages(msgs)
+	}
 	return out
+}
+
+var allowedMistralMessageFields = map[string]bool{
+	"role":         true,
+	"content":      true,
+	"name":         true,
+	"tool_calls":   true,
+	"tool_call_id": true,
+	"prefix":       true,
+}
+
+func scrubMistralMessages(msgs []any) []any {
+	cleaned := make([]any, 0, len(msgs))
+	for _, rawMsg := range msgs {
+		msgMap, ok := rawMsg.(map[string]any)
+		if !ok {
+			cleaned = append(cleaned, rawMsg)
+			continue
+		}
+		m := make(map[string]any, len(msgMap))
+		for k, v := range msgMap {
+			if allowedMistralMessageFields[k] {
+				m[k] = v
+			}
+		}
+		if role, ok := m["role"].(string); ok && strings.EqualFold(strings.TrimSpace(role), "developer") {
+			m["role"] = "system"
+		}
+		cleaned = append(cleaned, m)
+	}
+	return cleaned
 }
 
 func extractRawEffort(rawMap map[string]any) string {

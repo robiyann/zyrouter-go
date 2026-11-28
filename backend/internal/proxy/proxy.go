@@ -59,6 +59,20 @@ func extractErrorFromBody(body []byte) string {
 		if detail, ok := obj["detail"].(string); ok && strings.TrimSpace(detail) != "" {
 			return strings.TrimSpace(detail)
 		}
+		if detailArr, ok := obj["detail"].([]any); ok && len(detailArr) > 0 {
+			if first, ok := detailArr[0].(map[string]any); ok {
+				if msg, ok := first["msg"].(string); ok && strings.TrimSpace(msg) != "" {
+					if loc, ok := first["loc"].([]any); ok && len(loc) > 0 {
+						parts := make([]string, 0, len(loc))
+						for _, p := range loc {
+							parts = append(parts, fmt.Sprintf("%v", p))
+						}
+						return fmt.Sprintf("%s (%s)", strings.TrimSpace(msg), strings.Join(parts, "."))
+					}
+					return strings.TrimSpace(msg)
+				}
+			}
+		}
 		if msg, ok := obj["msg"].(string); ok && strings.TrimSpace(msg) != "" {
 			return strings.TrimSpace(msg)
 		}
@@ -68,6 +82,7 @@ func extractErrorFromBody(body []byte) string {
 	}
 	return ""
 }
+
 // DoRequest sends an HTTP POST to url with body and auth, returns the raw response.
 // Caller must close resp.Body.
 func DoRequest(ctx context.Context, client *http.Client, method, url string, headers map[string]string, body []byte) (*http.Response, error) {
@@ -93,4 +108,3 @@ func DoRequest(ctx context.Context, client *http.Client, method, url string, hea
 	}
 	return resp, nil
 }
-
