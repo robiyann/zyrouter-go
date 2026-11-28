@@ -82,37 +82,44 @@ func HandleUsageStream(repo *db.Repo) http.HandlerFunc {
 // HandleUsageStats returns current active and pending stats as JSON.
 func HandleUsageStats(repo *db.Repo) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		includeRecent := r.URL.Query().Get("includeRecent") != "0" && r.URL.Query().Get("includeRecent") != "false"
 		tracker := usagetracker.GetTracker()
-		state := tracker.GetActiveState(repo)
-		stats, recentReqs, err := readUsageStats(repo, r)
+		var state usagetracker.StreamPayload
+		if includeRecent {
+			state = tracker.GetActiveState(repo)
+		}
+		stats, recentReqs, err := readUsageStats(repo, r, includeRecent)
 		if err != nil {
 			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 
-		seen := make(map[string]bool)
-		var combinedRecent []usagetracker.RecentRequest
-		for _, req := range state.RecentRequests {
-			k := recentRequestKey(req)
-			if !seen[k] {
-				seen[k] = true
-				combinedRecent = append(combinedRecent, req)
+		recent := []usagetracker.RecentRequest{}
+		if includeRecent {
+			seen := make(map[string]bool)
+			var combinedRecent []usagetracker.RecentRequest
+			for _, req := range state.RecentRequests {
+				k := recentRequestKey(req)
+				if !seen[k] {
+					seen[k] = true
+					combinedRecent = append(combinedRecent, req)
+				}
 			}
-		}
-		for _, req := range recentReqs {
-			k := recentRequestKey(req)
-			if !seen[k] {
-				seen[k] = true
-				combinedRecent = append(combinedRecent, req)
+			for _, req := range recentReqs {
+				k := recentRequestKey(req)
+				if !seen[k] {
+					seen[k] = true
+					combinedRecent = append(combinedRecent, req)
+				}
 			}
+			sort.SliceStable(combinedRecent, func(i, j int) bool {
+				return recentTimestampAfter(combinedRecent[i].Timestamp, combinedRecent[j].Timestamp, combinedRecent[i].ID, combinedRecent[j].ID)
+			})
+			if len(combinedRecent) > 50 {
+				combinedRecent = combinedRecent[:50]
+			}
+			recent = combinedRecent
 		}
-		sort.SliceStable(combinedRecent, func(i, j int) bool {
-			return recentTimestampAfter(combinedRecent[i].Timestamp, combinedRecent[j].Timestamp, combinedRecent[i].ID, combinedRecent[j].ID)
-		})
-		if len(combinedRecent) > 50 {
-			combinedRecent = combinedRecent[:50]
-		}
-		recent := combinedRecent
 		response := map[string]any{
 			"activeRequests":   state.ActiveRequests,
 			"recentRequests":   recent,
@@ -210,7 +217,7 @@ var (
 	allTimeStatsCacheTime time.Time
 )
 
-const allTimeStatsTTL = 15 * time.Second
+const allTimeStatsTTL = 30 * time.Second
 
 type usageStats struct {
 	TotalRequests    int
@@ -220,7 +227,7 @@ type usageStats struct {
 	Daily            []map[string]any
 }
 
-func readUsageStats(repo *db.Repo, r *http.Request) (usageStats, []usagetracker.RecentRequest, error) {
+func readUsageStats(repo *db.Repo, r *http.Request, includeRecent bool) (usageStats, []usagetracker.RecentRequest, error) {
 	var result usageStats
 	var recent []usagetracker.RecentRequest
 
@@ -338,8 +345,10 @@ func readUsageStats(repo *db.Repo, r *http.Request) (usageStats, []usagetracker.
 		}
 	}
 
-	// Read recent requests from SQLite history and persisted error details (last 50 requests)
-	recent = usagetracker.QueryPersistedRecentRequests(repo, newFastResolver(repo), 50)
+	if includeRecent {
+		// Read recent requests from SQLite history and persisted error details (last 50 requests)
+		recent = usagetracker.QueryPersistedRecentRequests(repo, newFastResolver(repo), 50)
+	}
 
 	return result, recent, nil
 }

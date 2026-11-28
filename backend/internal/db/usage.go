@@ -43,54 +43,85 @@ func (r *Repo) GetAdminUsageHistoryCursor(limit int, rawCursor, providerFilter, 
 	if err != nil {
 		return nil, err
 	}
-	where := "1=1"
-	args := make([]any, 0, 5)
-	if providerFilter = strings.TrimSpace(providerFilter); providerFilter != "" {
-		where += " AND provider LIKE ?"
-		args = append(args, "%"+providerFilter+"%")
+	buildBranchWhere := func(modelExpr string) (string, []any) {
+		where := "1=1"
+		args := make([]any, 0, 5)
+		if providerFilter != "" {
+			where += " AND provider LIKE ?"
+			args = append(args, "%"+providerFilter+"%")
+		}
+		if modelFilter != "" {
+			where += " AND " + modelExpr
+			args = append(args, "%"+modelFilter+"%", "%"+modelFilter+"%")
+		}
+		return where, args
 	}
-	if modelFilter = strings.TrimSpace(modelFilter); modelFilter != "" {
-		where += " AND (model LIKE ? OR publicModel LIKE ?)"
-		args = append(args, "%"+modelFilter+"%", "%"+modelFilter+"%")
-	}
+
+	providerFilter = strings.TrimSpace(providerFilter)
+	modelFilter = strings.TrimSpace(modelFilter)
+
+	uhWhere, uhArgs := buildBranchWhere("(model LIKE ? OR COALESCE(json_extract(meta, '$.publicModel'), '') LIKE ?)")
 	if cursor.Timestamp != "" {
-		where += ` AND (datetime(timestamp) < datetime(?) OR (datetime(timestamp) = datetime(?) AND id < ?))`
-		args = append(args, cursor.Timestamp, cursor.Timestamp, cursor.ID)
+		uhWhere += ` AND (datetime(timestamp) < datetime(?) OR (datetime(timestamp) = datetime(?) AND (id * 2) < ?))`
+		uhArgs = append(uhArgs, cursor.Timestamp, cursor.Timestamp, cursor.ID)
 	}
+	uhArgs = append(uhArgs, limit+1)
+
+	rdWhere, rdArgs := buildBranchWhere("(model LIKE ? OR '' LIKE ?)")
+	rdWhere += " AND status = 'error'"
+	if cursor.Timestamp != "" {
+		rdWhere += ` AND (datetime(timestamp) < datetime(?) OR (datetime(timestamp) = datetime(?) AND ((rowid * 2) + 1) < ?))`
+		rdArgs = append(rdArgs, cursor.Timestamp, cursor.Timestamp, cursor.ID)
+	}
+	rdArgs = append(rdArgs, limit+1)
+
+	args := make([]any, 0, len(uhArgs)+len(rdArgs)+1)
+	args = append(args, uhArgs...)
+	args = append(args, rdArgs...)
 	args = append(args, limit+1)
+
 	rows, err := r.db.Query(`
 		SELECT id, timestamp, provider, model, publicModel,
 		       promptTokens, completionTokens, status, latencyMs,
 		       clientIdentity, clientIp, apiKeyId, connectionId, proxy, strategy, errorMessage
 		FROM (
-			SELECT (id * 2) AS id, timestamp, COALESCE(provider, '') AS provider, COALESCE(model, '') AS model,
-			       COALESCE(NULLIF(json_extract(meta, '$.publicModel'), ''), '') AS publicModel,
-			       promptTokens, completionTokens, COALESCE(status, '') AS status,
-			       CAST(COALESCE(json_extract(meta, '$.latencyMs'), 0) AS INTEGER) AS latencyMs,
-			       COALESCE(json_extract(meta, '$.clientIdentity'), '') AS clientIdentity,
-			       COALESCE(json_extract(meta, '$.clientIp'), '') AS clientIp,
-			       COALESCE(json_extract(meta, '$.apiKeyId'), '') AS apiKeyId,
-			       COALESCE(json_extract(meta, '$.connectionId'), '') AS connectionId,
-			       COALESCE(json_extract(meta, '$.proxy'), '') AS proxy,
-			       COALESCE(json_extract(meta, '$.strategy'), '') AS strategy,
-			       '' AS errorMessage
-			FROM usageHistory
+			SELECT * FROM (
+				SELECT (id * 2) AS id, timestamp, COALESCE(provider, '') AS provider, COALESCE(model, '') AS model,
+				       COALESCE(NULLIF(json_extract(meta, '$.publicModel'), ''), '') AS publicModel,
+				       promptTokens, completionTokens, COALESCE(status, '') AS status,
+				       CAST(COALESCE(json_extract(meta, '$.latencyMs'), 0) AS INTEGER) AS latencyMs,
+				       COALESCE(json_extract(meta, '$.clientIdentity'), '') AS clientIdentity,
+				       COALESCE(json_extract(meta, '$.clientIp'), '') AS clientIp,
+				       COALESCE(json_extract(meta, '$.apiKeyId'), '') AS apiKeyId,
+				       COALESCE(json_extract(meta, '$.connectionId'), '') AS connectionId,
+				       COALESCE(json_extract(meta, '$.proxy'), '') AS proxy,
+				       COALESCE(json_extract(meta, '$.strategy'), '') AS strategy,
+				       '' AS errorMessage
+				FROM usageHistory
+				WHERE `+uhWhere+`
+				ORDER BY datetime(timestamp) DESC, id DESC
+				LIMIT ?
+			)
 			UNION ALL
-			SELECT ((rowid * 2) + 1) AS id, timestamp, COALESCE(provider, '') AS provider, COALESCE(model, '') AS model,
-			       '' AS publicModel,
-			       0 AS promptTokens, 0 AS completionTokens,
-			       COALESCE(NULLIF(CAST(json_extract(data, '$.statusCode') AS TEXT), ''), status, 'error') AS status,
-			       CAST(COALESCE(json_extract(data, '$.latency.total'), 0) AS INTEGER) AS latencyMs,
-			       COALESCE(json_extract(data, '$.client.identity'), '') AS clientIdentity,
-			       COALESCE(json_extract(data, '$.client.ip'), '') AS clientIp,
-			       COALESCE(json_extract(data, '$.client.apiKeyId'), '') AS apiKeyId,
-			       COALESCE(connectionId, '') AS connectionId,
-			       COALESCE(json_extract(data, '$.proxy'), '') AS proxy,
-			       COALESCE(json_extract(data, '$.strategy'), '') AS strategy,
-			       COALESCE(json_extract(data, '$.errorMessage'), json_extract(data, '$.error'), '') AS errorMessage
-			FROM requestDetails
-			WHERE status = 'error'
-		) WHERE `+where+` ORDER BY datetime(timestamp) DESC, id DESC LIMIT ?`, args...)
+			SELECT * FROM (
+				SELECT ((rowid * 2) + 1) AS id, timestamp, COALESCE(provider, '') AS provider, COALESCE(model, '') AS model,
+				       '' AS publicModel,
+				       0 AS promptTokens, 0 AS completionTokens,
+				       COALESCE(NULLIF(CAST(json_extract(data, '$.statusCode') AS TEXT), ''), status, 'error') AS status,
+				       CAST(COALESCE(json_extract(data, '$.latency.total'), 0) AS INTEGER) AS latencyMs,
+				       COALESCE(json_extract(data, '$.client.identity'), '') AS clientIdentity,
+				       COALESCE(json_extract(data, '$.client.ip'), '') AS clientIp,
+				       COALESCE(json_extract(data, '$.client.apiKeyId'), '') AS apiKeyId,
+				       COALESCE(connectionId, '') AS connectionId,
+				       COALESCE(json_extract(data, '$.proxy'), '') AS proxy,
+				       COALESCE(json_extract(data, '$.strategy'), '') AS strategy,
+				       COALESCE(json_extract(data, '$.errorMessage'), json_extract(data, '$.error'), '') AS errorMessage
+				FROM requestDetails
+				WHERE `+rdWhere+`
+				ORDER BY datetime(timestamp) DESC, rowid DESC
+				LIMIT ?
+			)
+		) ORDER BY datetime(timestamp) DESC, id DESC LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
 	}

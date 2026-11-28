@@ -184,3 +184,67 @@ func TestProviderErrorRulesCRUDAndClassification(t *testing.T) {
 		t.Fatalf("expected ActionDelete from custom rule, got %+v", c3)
 	}
 }
+
+func TestHealthCheckCustomNodeProbesUpstreamModels(t *testing.T) {
+	repo, cleanup := setupAdminTestDB(t)
+	defer cleanup()
+	h := NewAdminHandler(repo)
+
+	mockUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		switch r.Header.Get("Authorization") {
+		case "Bearer sk-valid":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":[{"id":"model-1"}]}`))
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":{"message":"invalid_api_key"}}`))
+		}
+	}))
+	defer mockUpstream.Close()
+
+	nodeID := "openai-compatible-mar"
+	nodeData, _ := json.Marshal(map[string]any{"prefix": "mar", "apiType": "chat", "baseUrl": mockUpstream.URL})
+	if _, err := repo.RawDB().Exec(
+		`INSERT INTO providerNodes (id, type, name, data, createdAt, updatedAt) VALUES (?, 'openai-compatible', 'MAR', ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+		nodeID, string(nodeData),
+	); err != nil {
+		t.Fatalf("insert node: %v", err)
+	}
+	for _, tc := range []struct {
+		id, key string
+	}{
+		{"c-ok", "sk-valid"},
+		{"c-bad", "sk-dead"},
+	} {
+		dataBytes, _ := json.Marshal(map[string]any{"apiKey": tc.key})
+		if _, err := repo.RawDB().Exec(
+			`INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, ?, 'apikey', ?, 1, ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+			tc.id, nodeID, tc.id, string(dataBytes),
+		); err != nil {
+			t.Fatalf("insert conn %s: %v", tc.id, err)
+		}
+	}
+
+	r := chi.NewRouter()
+	r.Post("/api/providers/{id}/health-check", h.HandleHealthCheckProviderConnections)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/providers/"+nodeID+"/health-check", bytes.NewReader([]byte(`{"probes":2,"delayMs":200}`))))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var resp struct {
+		Summary map[string]int           `json:"summary"`
+		Results []connectionHealthResult `json:"results"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if resp.Summary["healthy"] != 1 || resp.Summary["unhealthy"] != 1 || resp.Summary["recommendDelete"] != 1 {
+		t.Fatalf("expected 1 healthy and 1 unhealthy from upstream probe, got summary=%+v results=%+v", resp.Summary, resp.Results)
+	}
+}
