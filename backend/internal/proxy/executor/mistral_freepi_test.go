@@ -102,6 +102,62 @@ func TestForwardFreePi_ScrubsMistralParamsAndBlocksSessionID(t *testing.T) {
 	}
 }
 
+func TestForwardMistral_StripsReasoningContentFromMessages(t *testing.T) {
+	var gotBody map[string]any
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"resp-2","model":"deepseek-v4-1-flash-1017","choices":[{"index":0,"message":{"role":"assistant","content":"done"},"finish_reason":"stop"}]}`))
+	}))
+	defer srv.Close()
+
+	rec := httptest.NewRecorder()
+	body := []byte(`{
+		"model":"deepseek-v4-1-flash",
+		"messages":[
+			{"role":"developer","content":"be concise"},
+			{"role":"user","content":"do you have camoufox?"},
+			{"role":"assistant","content":"","reasoning_content":"User asks about camoufox","refusal":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"bash","arguments":"{\"cmd\":\"which camoufox\"}"}}]},
+			{"role":"tool","tool_call_id":"call_1","content":"not found"}
+		]
+	}`)
+	cfg := &providers.ProviderConfig{
+		BaseURL:    srv.URL,
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+	}
+
+	if err := ForwardMistral(rec, &Request{
+		Ctx:       context.Background(),
+		Client:    srv.Client(),
+		Config:    cfg,
+		APIKey:    "sk-mistral",
+		ModelName: "deepseek-v4-1-flash",
+		Body:      body,
+	}); err != nil {
+		t.Fatalf("ForwardMistral failed: %v", err)
+	}
+
+	msgs, ok := gotBody["messages"].([]any)
+	if !ok || len(msgs) != 4 {
+		t.Fatalf("expected 4 messages, got %#v", gotBody["messages"])
+	}
+	if msgs[0].(map[string]any)["role"] != "system" {
+		t.Errorf("expected developer role mapped to system, got %v", msgs[0].(map[string]any)["role"])
+	}
+	assistant := msgs[2].(map[string]any)
+	if _, hasReasoning := assistant["reasoning_content"]; hasReasoning {
+		t.Errorf("expected reasoning_content stripped from assistant message")
+	}
+	if _, hasRefusal := assistant["refusal"]; hasRefusal {
+		t.Errorf("expected refusal stripped from assistant message")
+	}
+	if _, hasTools := assistant["tool_calls"]; !hasTools {
+		t.Errorf("expected tool_calls preserved on assistant message")
+	}
+}
+
 func TestForwardFreePi_RejectsSilentFallbackNonStream(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
