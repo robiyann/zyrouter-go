@@ -1,0 +1,796 @@
+package executor
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"zyrouter/backend/internal/proxy"
+)
+
+const defaultFreePiClientVersion = "0.6.28"
+
+var allowedMistralFreePiParams = map[string]bool{
+	"model":               true,
+	"messages":            true,
+	"temperature":         true,
+	"top_p":               true,
+	"max_tokens":          true,
+	"stream":              true,
+	"stop":                true,
+	"random_seed":         true,
+	"response_format":     true,
+	"tools":               true,
+	"tool_choice":         true,
+	"presence_penalty":    true,
+	"frequency_penalty":   true,
+	"n":                   true,
+	"parallel_tool_calls": true,
+	"prediction":          true,
+	"prompt_mode":         true,
+	"safe_prompt":         true,
+	"stream_options":      true,
+	"reasoning_effort":    true,
+}
+
+type mistralThinkingSpec struct {
+	UpstreamID    string
+	Efforts       map[string]bool
+	DefaultEffort string
+}
+
+var mistralThinkingSpecs = map[string]mistralThinkingSpec{
+	"deepseek-v4-1-flash": {
+		UpstreamID:    "deepseek-v4-1-flash-1017",
+		Efforts:       map[string]bool{"none": true, "low": true, "high": true, "xhigh": true, "max": true},
+		DefaultEffort: "high",
+	},
+	"deepseek-v4-1-flash-1017": {
+		UpstreamID:    "deepseek-v4-1-flash-1017",
+		Efforts:       map[string]bool{"none": true, "low": true, "high": true, "xhigh": true, "max": true},
+		DefaultEffort: "high",
+	},
+	"zai-glm-5-3-flash": {
+		UpstreamID:    "zai-glm-5-3-flash",
+		Efforts:       map[string]bool{"low": true, "high": true, "max": true},
+		DefaultEffort: "",
+	},
+}
+
+type freePiExpectSpec struct {
+	UpstreamID string
+	ExpectedID string
+	Exact      bool
+}
+
+var freePiModelSpecs = map[string]freePiExpectSpec{
+	"deepseek-v4-flash":   {UpstreamID: "deepseek-v4-flash", ExpectedID: "deepseek-v4-flash-0731", Exact: true},
+	"deepseek-v4.1-flash": {UpstreamID: "deepseek-v4.1-flash", ExpectedID: "deepseek-v4.1-flash-1017", Exact: true},
+	"glm-5.3-flash":       {UpstreamID: "glm-5.3-flash", ExpectedID: "glm-5.3-flash", Exact: true},
+	"qwen3.7-flash":       {UpstreamID: "qwen3.7-flash", ExpectedID: "qwen/qwen3.7-flash", Exact: true},
+	"gpt-oss-20b":         {UpstreamID: "gpt-oss-20b", ExpectedID: "openai/gpt-oss-20b", Exact: true},
+	"ling-3.1-flash":      {UpstreamID: "ling-3.1-flash", ExpectedID: "inclusionai/ling-3.1-flash", Exact: true},
+	"ling-3.0-flash":      {UpstreamID: "ling-3.0-flash", ExpectedID: "inclusionai/ling-3.0-flash", Exact: true},
+	"ling-3.0-tiny":       {UpstreamID: "ling-3.0-tiny", ExpectedID: "inclusionai/ling-3.0-tiny", Exact: true},
+	"solar-mini-4":        {UpstreamID: "solar-mini-4", ExpectedID: "upstage/solar-mini4", Exact: true},
+	"hy4-flash":           {UpstreamID: "hy4-flash", ExpectedID: "tencent/hy4-flash", Exact: true},
+}
+
+// ForwardMistral forwards requests to Mistral with pool-aware payload rewriting,
+// reasoning effort normalization, and OpenAI-compatible response normalization.
+func ForwardMistral(w http.ResponseWriter, req *Request) error {
+	if req == nil || req.Config == nil {
+		return fmt.Errorf("ForwardMistral: missing request or provider config")
+	}
+
+	outBody, upstreamModel, err := prepareMistralRequest(req)
+	if err != nil {
+		return err
+	}
+	_ = upstreamModel
+
+	ctx := req.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	resp, err := proxy.ForwardOpenAI(ctx, req.Client, req.Config, req.APIKey, outBody, req.IsStream)
+	if err != nil {
+		return normalizeMistralFreePiError("ForwardMistral upstream", err)
+	}
+
+	var bodyCloser io.Closer = resp.Body
+	defer func() {
+		if bodyCloser != nil {
+			bodyCloser.Close()
+		}
+	}()
+
+	publicModel := resolvePublicModelName(req, upstreamModel)
+	if req.IsStream && strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
+		stallReader := proxy.NewStallReader(resp.Body, 0, "mistral")
+		bodyCloser = stallReader
+		return execSSEStream(w, newSSENormalizerReader(stallReader, publicModel), req)
+	}
+
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	if err != nil {
+		return fmt.Errorf("read mistral response: %w", err)
+	}
+	if proxy.IsErrorPayload(raw) {
+		return &proxy.UpstreamError{StatusCode: http.StatusBadGateway, Body: raw}
+	}
+	if !json.Valid(raw) {
+		return &proxy.UpstreamError{StatusCode: http.StatusBadGateway, Body: raw}
+	}
+	norm := normalizeMistralLikeJSON(raw, publicModel)
+	return jsonResponse(req.Ctx, w, bytes.NewReader(norm), req.TranslateResp, req.ResponseBuf)
+}
+
+// ForwardFreePi forwards requests to FreePi with Mistral-param scrubbing,
+// forbidden x-session-id protection, and pre-header silent-fallback verification.
+func ForwardFreePi(w http.ResponseWriter, req *Request) error {
+	if req == nil || req.Config == nil {
+		return fmt.Errorf("ForwardFreePi: missing request or provider config")
+	}
+
+	outBody, spec, err := prepareFreePiRequest(req)
+	if err != nil {
+		return err
+	}
+
+	headers := buildFreePiHeaders(req)
+	ctx := req.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	resp, err := proxy.DoRequest(ctx, req.Client, http.MethodPost, req.Config.BaseURL, headers, outBody)
+	if err != nil {
+		return normalizeMistralFreePiError("ForwardFreePi upstream", err)
+	}
+
+	var bodyCloser io.Closer = resp.Body
+	defer func() {
+		if bodyCloser != nil {
+			bodyCloser.Close()
+		}
+	}()
+
+	publicModel := resolvePublicModelName(req, spec.UpstreamID)
+	contentType := strings.ToLower(resp.Header.Get("Content-Type"))
+	if req.IsStream && (contentType == "" || strings.HasPrefix(contentType, "text/event-stream")) {
+		stallReader := proxy.NewStallReader(resp.Body, 0, "freepi")
+		bodyCloser = stallReader
+
+		verifiedReader, verifyErr := preflightFreePiSSE(stallReader, spec)
+		if verifyErr != nil {
+			return verifyErr
+		}
+		return execSSEStream(w, newSSENormalizerReader(verifiedReader, publicModel), req)
+	}
+
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	if err != nil {
+		return fmt.Errorf("read freepi response: %w", err)
+	}
+	if proxy.IsErrorPayload(raw) {
+		return &proxy.UpstreamError{StatusCode: http.StatusBadGateway, Body: raw}
+	}
+	if !json.Valid(raw) {
+		return &proxy.UpstreamError{StatusCode: http.StatusBadGateway, Body: raw}
+	}
+	if warn := silentFallbackWarning(raw, spec); warn != "" {
+		return &proxy.UpstreamError{StatusCode: http.StatusBadGateway, Body: upstreamFallbackErrorBody(warn)}
+	}
+	norm := normalizeMistralLikeJSON(raw, publicModel)
+	return jsonResponse(req.Ctx, w, bytes.NewReader(norm), req.TranslateResp, req.ResponseBuf)
+}
+
+func normalizeMistralFreePiError(prefix string, err error) error {
+	var ue *proxy.UpstreamError
+	if errors.As(err, &ue) && ue != nil {
+		if ue.StatusCode == http.StatusUnprocessableEntity {
+			return &proxy.UpstreamError{
+				StatusCode: http.StatusBadRequest,
+				Body:       ue.Body,
+				Header:     ue.Header,
+			}
+		}
+		return ue
+	}
+	return fmt.Errorf("%s: %w", prefix, err)
+}
+
+func resolvePublicModelName(req *Request, fallback string) string {
+	if req != nil {
+		if p := strings.TrimSpace(req.PublicModel); p != "" && p != "unknown" {
+			return p
+		}
+		if m := strings.TrimSpace(req.ModelName); m != "" {
+			return m
+		}
+	}
+	return fallback
+}
+
+func scrubChatParams(rawMap map[string]any) map[string]any {
+	out := make(map[string]any, len(rawMap))
+	for k, v := range rawMap {
+		if allowedMistralFreePiParams[k] {
+			out[k] = v
+		}
+	}
+	if _, hasMax := out["max_tokens"]; !hasMax {
+		if mct, ok := rawMap["max_completion_tokens"]; ok && mct != nil {
+			out["max_tokens"] = mct
+		}
+	}
+	return out
+}
+
+func extractRawEffort(rawMap map[string]any) string {
+	if eff, ok := rawMap["reasoning_effort"].(string); ok && strings.TrimSpace(eff) != "" {
+		return strings.TrimSpace(eff)
+	}
+	if rObj, ok := rawMap["reasoning"].(map[string]any); ok {
+		if eff, ok := rObj["effort"].(string); ok && strings.TrimSpace(eff) != "" {
+			return strings.TrimSpace(eff)
+		}
+	}
+	if tObj, ok := rawMap["thinking"].(map[string]any); ok {
+		if typ, ok := tObj["type"].(string); ok {
+			switch strings.ToLower(strings.TrimSpace(typ)) {
+			case "enabled":
+				return "high"
+			case "disabled":
+				return "none"
+			}
+		}
+	}
+	return ""
+}
+
+func normalizeMistralEffort(spec mistralThinkingSpec, raw string) string {
+	eff := strings.ToLower(strings.TrimSpace(raw))
+	if eff == "" || eff == "auto" || eff == "default" {
+		eff = strings.ToLower(strings.TrimSpace(spec.DefaultEffort))
+	}
+	if eff == "" {
+		return ""
+	}
+	switch eff {
+	case "minimal":
+		eff = "low"
+	case "medium":
+		eff = "high"
+	}
+	if spec.Efforts[eff] {
+		return eff
+	}
+	switch eff {
+	case "none":
+		return ""
+	case "xhigh":
+		if spec.Efforts["max"] {
+			return "max"
+		}
+	}
+	return "high"
+}
+
+func prepareMistralRequest(req *Request) ([]byte, string, error) {
+	var rawMap map[string]any
+	if err := json.Unmarshal(req.Body, &rawMap); err != nil {
+		return nil, "", fmt.Errorf("parse mistral body: %w", err)
+	}
+	requestedModel := strings.TrimSpace(req.ModelName)
+	if requestedModel == "" {
+		requestedModel, _ = rawMap["model"].(string)
+	}
+	lowerModel := strings.ToLower(strings.TrimSpace(requestedModel))
+	lowerModel = strings.TrimPrefix(lowerModel, "mistral/")
+	lowerModel = strings.TrimPrefix(lowerModel, "vibe/")
+
+	rawEffort := extractRawEffort(rawMap)
+	out := scrubChatParams(rawMap)
+
+	upstreamModel := requestedModel
+	if spec, ok := mistralThinkingSpecs[lowerModel]; ok {
+		upstreamModel = spec.UpstreamID
+		if eff := normalizeMistralEffort(spec, rawEffort); eff != "" {
+			out["reasoning_effort"] = eff
+		} else {
+			delete(out, "reasoning_effort")
+		}
+	} else if rawEffort != "" {
+		eff := strings.ToLower(rawEffort)
+		switch eff {
+		case "none", "disabled":
+			delete(out, "reasoning_effort")
+		case "minimal":
+			out["reasoning_effort"] = "low"
+		case "medium":
+			out["reasoning_effort"] = "high"
+		default:
+			out["reasoning_effort"] = eff
+		}
+	}
+	out["model"] = upstreamModel
+
+	if isMistralVibePool(req.ConnData) {
+		out["metadata"] = buildMistralVibeMetadata(req)
+	}
+
+	b, err := json.Marshal(out)
+	if err != nil {
+		return nil, "", fmt.Errorf("marshal mistral body: %w", err)
+	}
+	return b, upstreamModel, nil
+}
+
+func isMistralVibePool(connData map[string]any) bool {
+	if connData == nil {
+		return false
+	}
+	for _, key := range []string{"poolMode", "mistralPool", "pool", "authMode"} {
+		if val, ok := connData[key].(string); ok && strings.EqualFold(strings.TrimSpace(val), "vibe") {
+			return true
+		}
+	}
+	return false
+}
+
+func buildMistralVibeMetadata(req *Request) map[string]any {
+	vibeOS := runtime.GOOS
+	vibeArch := runtime.GOARCH
+	vibeVersion := "1.0.0"
+	sessionID := strings.TrimSpace(req.SessionID)
+
+	if req.ConnData != nil {
+		if s, ok := req.ConnData["vibeOS"].(string); ok && strings.TrimSpace(s) != "" {
+			vibeOS = strings.TrimSpace(s)
+		}
+		if s, ok := req.ConnData["vibeArch"].(string); ok && strings.TrimSpace(s) != "" {
+			vibeArch = strings.TrimSpace(s)
+		}
+		if s, ok := req.ConnData["vibeVersion"].(string); ok && strings.TrimSpace(s) != "" {
+			vibeVersion = strings.TrimSpace(s)
+		}
+		if sessionID == "" {
+			if s, ok := req.ConnData["sessionId"].(string); ok && strings.TrimSpace(s) != "" {
+				sessionID = strings.TrimSpace(s)
+			}
+		}
+	}
+	if sessionID == "" {
+		sessionID = uuid.NewString()
+	}
+
+	return map[string]any{
+		"call_source": "vibe_code",
+		"host_kind":   "local",
+		"call_type":   "main_call",
+		"os":          vibeOS,
+		"arch":        vibeArch,
+		"version":     vibeVersion,
+		"session_id":  sessionID,
+	}
+}
+
+func resolveFreePiSpec(model string, connData map[string]any) freePiExpectSpec {
+	clean := strings.TrimSpace(model)
+	lower := strings.ToLower(clean)
+	lower = strings.TrimPrefix(lower, "freepi/")
+	lower = strings.TrimPrefix(lower, "fp/")
+	bare := strings.TrimPrefix(lower, "fp-")
+
+	var spec freePiExpectSpec
+	if known, ok := freePiModelSpecs[bare]; ok {
+		spec = known
+	} else if known, ok := freePiModelSpecs[lower]; ok {
+		spec = known
+	} else {
+		if clean == "" {
+			clean = lower
+		}
+		// Strip leading provider prefix if passed inside ModelName
+		if idx := strings.Index(clean, "/"); idx > 0 {
+			pref := strings.ToLower(clean[:idx])
+			if pref == "freepi" || pref == "fp" {
+				clean = clean[idx+1:]
+			}
+		}
+		spec = freePiExpectSpec{
+			UpstreamID: clean,
+			ExpectedID: strings.ToLower(clean),
+			Exact:      false,
+		}
+	}
+
+	if connData != nil {
+		for _, k := range []string{"expectedId", "expectedModel"} {
+			if v, ok := connData[k].(string); ok && strings.TrimSpace(v) != "" {
+				spec.ExpectedID = strings.TrimSpace(v)
+				spec.Exact = true
+				break
+			}
+		}
+	}
+	return spec
+}
+
+func prepareFreePiRequest(req *Request) ([]byte, freePiExpectSpec, error) {
+	var rawMap map[string]any
+	if err := json.Unmarshal(req.Body, &rawMap); err != nil {
+		return nil, freePiExpectSpec{}, fmt.Errorf("parse freepi body: %w", err)
+	}
+	model := strings.TrimSpace(req.ModelName)
+	if model == "" {
+		model, _ = rawMap["model"].(string)
+	}
+	spec := resolveFreePiSpec(model, req.ConnData)
+
+	out := scrubChatParams(rawMap)
+	out["model"] = spec.UpstreamID
+
+	// FreePi rejects or degrades requests carrying Mistral-specific fields.
+	delete(out, "reasoning_effort")
+	delete(out, "metadata")
+	delete(out, "prompt_mode")
+	delete(out, "safe_prompt")
+	delete(out, "random_seed")
+
+	b, err := json.Marshal(out)
+	if err != nil {
+		return nil, freePiExpectSpec{}, fmt.Errorf("marshal freepi body: %w", err)
+	}
+	return b, spec, nil
+}
+
+func buildFreePiHeaders(req *Request) map[string]string {
+	clientVer := defaultFreePiClientVersion
+	if req.Config != nil {
+		if v, ok := req.Config.StaticHeaders["x-client-version"]; ok && strings.TrimSpace(v) != "" {
+			clientVer = strings.TrimSpace(v)
+		}
+	}
+	if req.ConnData != nil {
+		if v, ok := req.ConnData["clientVersion"].(string); ok && strings.TrimSpace(v) != "" {
+			clientVer = strings.TrimSpace(v)
+		}
+	}
+
+	headers := make(map[string]string, 4)
+	if req.Config != nil && req.Config.StaticHeaders != nil {
+		for k, v := range req.Config.StaticHeaders {
+			if strings.EqualFold(k, "x-session-id") {
+				continue
+			}
+			headers[k] = v
+		}
+	}
+	headers["Authorization"] = "Bearer " + req.APIKey
+	headers["Content-Type"] = "application/json"
+	headers["x-client-version"] = clientVer
+	if req.IsStream {
+		headers["Accept"] = "text/event-stream"
+	}
+	return headers
+}
+
+func modelMatchesExpectation(got, expect string, exact bool) bool {
+	got = strings.ToLower(strings.TrimSpace(got))
+	expect = strings.ToLower(strings.TrimSpace(expect))
+	if got == "" || expect == "" {
+		return true
+	}
+	if exact {
+		return got == expect
+	}
+	return strings.Contains(got, expect)
+}
+
+func silentFallbackWarning(raw []byte, spec freePiExpectSpec) string {
+	if strings.TrimSpace(spec.ExpectedID) == "" {
+		return ""
+	}
+	var parsed map[string]any
+	if json.Unmarshal(raw, &parsed) != nil {
+		return ""
+	}
+	got, _ := parsed["model"].(string)
+	if strings.TrimSpace(got) == "" {
+		return ""
+	}
+	if modelMatchesExpectation(got, spec.ExpectedID, spec.Exact) {
+		return ""
+	}
+	return fmt.Sprintf("upstream served %q instead of %q (silent fallback)", got, spec.ExpectedID)
+}
+
+func upstreamFallbackErrorBody(msg string) []byte {
+	b, _ := json.Marshal(map[string]any{
+		"error": map[string]any{
+			"message": msg,
+			"type":    "upstream_fallback",
+			"code":    http.StatusBadGateway,
+		},
+	})
+	return b
+}
+
+// preflightFreePiSSE buffers up to 20 initial SSE events before any HTTP 200
+// SSE header is committed to the client, returning a 502 UpstreamError if
+// FreePi silently substituted a different model.
+func preflightFreePiSSE(upstream io.Reader, spec freePiExpectSpec) (io.Reader, error) {
+	if strings.TrimSpace(spec.ExpectedID) == "" {
+		return upstream, nil
+	}
+
+	br := bufio.NewReaderSize(upstream, 64*1024)
+	var buffered bytes.Buffer
+	scannedDataEvents := 0
+
+	for scannedDataEvents < 20 {
+		line, err := br.ReadBytes('\n')
+		if len(line) > 0 {
+			buffered.Write(line)
+			trimmed := strings.TrimSpace(string(line))
+			if strings.HasPrefix(trimmed, "data:") {
+				payload := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
+				if payload == "[DONE]" {
+					break
+				}
+				if payload != "" {
+					if proxy.IsErrorPayload([]byte(payload)) {
+						return nil, &proxy.UpstreamError{StatusCode: http.StatusBadGateway, Body: []byte(payload)}
+					}
+					scannedDataEvents++
+					var ev map[string]any
+					if json.Unmarshal([]byte(payload), &ev) == nil {
+						if got, _ := ev["model"].(string); strings.TrimSpace(got) != "" {
+							if !modelMatchesExpectation(got, spec.ExpectedID, spec.Exact) {
+								warn := fmt.Sprintf("upstream served %q instead of %q (silent fallback)", got, spec.ExpectedID)
+								return nil, &proxy.UpstreamError{
+									StatusCode: http.StatusBadGateway,
+									Body:       upstreamFallbackErrorBody(warn),
+								}
+							}
+							break
+						}
+					}
+				}
+			}
+		}
+		if err != nil {
+			if err == io.EOF {
+				break
+			}
+			return nil, fmt.Errorf("preflight freepi stream: %w", err)
+		}
+	}
+
+	return io.MultiReader(&buffered, br), nil
+}
+
+// normalizeMistralLikeJSON rewrites model ID and normalizes Mistral/FreePi
+// response quirks (array content -> text + reasoning_content, object tool
+// arguments -> JSON string, empty content with tool_calls -> null, finish_reason).
+func normalizeMistralLikeJSON(raw []byte, publicModel string) []byte {
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+		return raw
+	}
+	if publicModel != "" {
+		obj["model"] = publicModel
+	}
+	choices, ok := obj["choices"].([]any)
+	if ok {
+		for _, ch := range choices {
+			choice, ok := ch.(map[string]any)
+			if !ok {
+				continue
+			}
+			msg, ok := choice["message"].(map[string]any)
+			if !ok {
+				continue
+			}
+			textContent, extractedThinking, wasArray := extractContentAndThinking(msg["content"])
+			if wasArray {
+				msg["content"] = textContent
+			}
+			if existingReasoning, _ := msg["reasoning_content"].(string); existingReasoning == "" && extractedThinking != "" {
+				msg["reasoning_content"] = extractedThinking
+			}
+
+			toolCalls, hasTools := normalizeToolCalls(msg["tool_calls"])
+			if hasTools {
+				msg["tool_calls"] = toolCalls
+				if contentStr, _ := msg["content"].(string); strings.TrimSpace(contentStr) == "" {
+					msg["content"] = nil
+				}
+				if fr, _ := choice["finish_reason"].(string); fr != "length" {
+					choice["finish_reason"] = "tool_calls"
+				}
+			}
+		}
+	}
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+func extractContentAndThinking(content any) (text string, thinking string, wasArray bool) {
+	switch v := content.(type) {
+	case string:
+		return v, "", false
+	case []any:
+		var textParts, thinkParts []string
+		for _, item := range v {
+			m, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			typ, _ := m["type"].(string)
+			switch strings.ToLower(typ) {
+			case "text":
+				if t, _ := m["text"].(string); t != "" {
+					textParts = append(textParts, t)
+				}
+			case "thinking":
+				if t, _ := m["text"].(string); t != "" {
+					thinkParts = append(thinkParts, t)
+				} else if nested, ok := m["thinking"].([]any); ok {
+					for _, n := range nested {
+						if nm, ok := n.(map[string]any); ok {
+							if nt, _ := nm["text"].(string); nt != "" {
+								thinkParts = append(thinkParts, nt)
+							}
+						}
+					}
+				}
+			}
+		}
+		return strings.Join(textParts, ""), strings.Join(thinkParts, ""), true
+	default:
+		return "", "", false
+	}
+}
+
+func normalizeToolCalls(raw any) ([]any, bool) {
+	arr, ok := raw.([]any)
+	if !ok || len(arr) == 0 {
+		return nil, false
+	}
+	for _, item := range arr {
+		tc, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		fn, ok := tc["function"].(map[string]any)
+		if !ok {
+			continue
+		}
+		args, exists := fn["arguments"]
+		if !exists || args == nil {
+			fn["arguments"] = "{}"
+			continue
+		}
+		if _, isStr := args.(string); !isStr {
+			if b, err := json.Marshal(args); err == nil {
+				fn["arguments"] = string(b)
+			} else {
+				fn["arguments"] = "{}"
+			}
+		}
+	}
+	return arr, true
+}
+
+type sseNormalizerReader struct {
+	br          *bufio.Reader
+	publicModel string
+	outBuf      bytes.Buffer
+	eof         bool
+}
+
+func newSSENormalizerReader(src io.Reader, publicModel string) io.Reader {
+	return &sseNormalizerReader{
+		br:          bufio.NewReaderSize(src, 64*1024),
+		publicModel: publicModel,
+	}
+}
+
+func (r *sseNormalizerReader) Read(p []byte) (int, error) {
+	for r.outBuf.Len() == 0 && !r.eof {
+		line, err := r.br.ReadBytes('\n')
+		if len(line) > 0 {
+			r.outBuf.Write(normalizeSSELine(line, r.publicModel))
+		}
+		if err != nil {
+			if err == io.EOF {
+				r.eof = true
+			} else {
+				if r.outBuf.Len() > 0 {
+					break
+				}
+				return 0, err
+			}
+		}
+	}
+	if r.outBuf.Len() == 0 {
+		return 0, io.EOF
+	}
+	return r.outBuf.Read(p)
+}
+
+func normalizeSSELine(line []byte, publicModel string) []byte {
+	trimmed := strings.TrimRight(string(line), "\r\n")
+	if !strings.HasPrefix(trimmed, "data:") {
+		return line
+	}
+	payload := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
+	if payload == "" || payload == "[DONE]" {
+		return line
+	}
+	var ev map[string]any
+	if json.Unmarshal([]byte(payload), &ev) != nil || ev == nil {
+		return line
+	}
+
+	delete(ev, "p")
+	if publicModel != "" {
+		ev["model"] = publicModel
+	}
+	if id, _ := ev["id"].(string); strings.TrimSpace(id) == "" {
+		ev["id"] = "chatcmpl-" + uuid.NewString()
+	}
+	if _, ok := ev["created"]; !ok {
+		ev["created"] = time.Now().Unix()
+	}
+
+	if choices, ok := ev["choices"].([]any); ok {
+		for _, ch := range choices {
+			choice, ok := ch.(map[string]any)
+			if !ok {
+				continue
+			}
+			delta, ok := choice["delta"].(map[string]any)
+			if !ok {
+				continue
+			}
+			textContent, extractedThinking, wasArray := extractContentAndThinking(delta["content"])
+			if wasArray {
+				if textContent != "" {
+					delta["content"] = textContent
+				} else {
+					delete(delta, "content")
+				}
+			}
+			if existingReasoning, _ := delta["reasoning_content"].(string); existingReasoning == "" && extractedThinking != "" {
+				delta["reasoning_content"] = extractedThinking
+			}
+			if toolCalls, hasTools := normalizeToolCalls(delta["tool_calls"]); hasTools {
+				delta["tool_calls"] = toolCalls
+			}
+		}
+	}
+
+	norm, err := json.Marshal(ev)
+	if err != nil {
+		return line
+	}
+	return append([]byte("data: "), append(norm, '\n')...)
+}

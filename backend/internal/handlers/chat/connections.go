@@ -1,13 +1,17 @@
 package chat
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
+
+	xproxy "golang.org/x/net/proxy"
 
 	"zyrouter/backend/internal/constants"
 	"zyrouter/backend/internal/db"
@@ -413,6 +417,7 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) *http.Cli
 	var proxyURLStr string
 	var proxyType string
 	var strictProxy bool
+	var disableKeepAlives bool
 
 	if connData.ProxyPoolID != "" {
 		pool, err := h.Repo.GetProxyPool(connData.ProxyPoolID)
@@ -420,6 +425,7 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) *http.Cli
 			proxyURLStr = pool.NextURL()
 			proxyType = pool.Type
 			strictProxy = pool.StrictProxy
+			disableKeepAlives = len(pool.URLs) > 1 || strings.EqualFold(pool.Type, "socks5")
 		}
 	}
 
@@ -459,19 +465,59 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) *http.Cli
 		return h.Client
 	}
 
+	scheme := strings.ToLower(parsedURL.Scheme)
+	isSocks5 := strings.EqualFold(proxyType, "socks5") || scheme == "socks5" || scheme == "socks5h"
+	if isSocks5 {
+		if parsedURL.Scheme == "" {
+			parsedURL, _ = url.Parse("socks5://" + proxyURLStr)
+		}
+		cacheKey := fmt.Sprintf("socks5:%v:%s", disableKeepAlives, parsedURL.String())
+		if cached, ok := proxyHTTPClients.Load(cacheKey); ok {
+			return cached.(*http.Client)
+		}
+		directDialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+		dialer, dialErr := xproxy.FromURL(parsedURL, directDialer)
+		if dialErr != nil {
+			log.Warn("proxy", "invalid socks5 proxy url", "pool", connData.ProxyPoolID, "error", dialErr)
+			if strictProxy {
+				return &http.Client{Transport: strictProxyErrorTransport{err: fmt.Errorf("strict socks5 proxy failed: %w", dialErr)}, Timeout: h.Client.Timeout}
+			}
+			return h.Client
+		}
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.Proxy = nil
+		transport.DisableKeepAlives = disableKeepAlives
+		transport.ResponseHeaderTimeout = 10 * time.Second
+		if ctxDialer, ok := dialer.(xproxy.ContextDialer); ok {
+			transport.DialContext = ctxDialer.DialContext
+		} else {
+			transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+				return dialer.Dial(network, addr)
+			}
+		}
+		client := &http.Client{
+			Transport: transport,
+			Timeout:   h.Client.Timeout,
+		}
+		actual, _ := proxyHTTPClients.LoadOrStore(cacheKey, client)
+		return actual.(*http.Client)
+	}
+
 	if proxyType == "http" || proxyType == "" {
-		if cached, ok := proxyHTTPClients.Load(proxyURLStr); ok {
+		cacheKey := fmt.Sprintf("http:%v:%s", disableKeepAlives, proxyURLStr)
+		if cached, ok := proxyHTTPClients.Load(cacheKey); ok {
 			return cached.(*http.Client)
 		}
 		transport := http.DefaultTransport.(*http.Transport).Clone()
 		transport.Proxy = http.ProxyURL(parsedURL)
+		transport.DisableKeepAlives = disableKeepAlives
 		// Bound proxy connection stalls without cutting off established streams.
 		transport.ResponseHeaderTimeout = 10 * time.Second
 		client := &http.Client{
 			Transport: transport,
 			Timeout:   h.Client.Timeout,
 		}
-		actual, _ := proxyHTTPClients.LoadOrStore(proxyURLStr, client)
+		actual, _ := proxyHTTPClients.LoadOrStore(cacheKey, client)
 		return actual.(*http.Client)
 	}
 	return h.Client

@@ -509,6 +509,15 @@ func (h *OAuthHandler) HandleOAuthDeviceCode(w http.ResponseWriter, r *http.Requ
 		handlerutil.WriteJSON(w, http.StatusOK, data)
 		return
 	}
+	if provider == "freepi" {
+		data, err := freePiConnectStart(r.Context())
+		if err != nil {
+			handlerutil.WriteJSONError(w, http.StatusBadGateway, fmt.Sprintf("FreePi browser connect failed: %v", err))
+			return
+		}
+		handlerutil.WriteJSON(w, http.StatusOK, data)
+		return
+	}
 	if provider != "grok-cli" {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, fmt.Sprintf("device-code OAuth not configured for %s", provider))
 		return
@@ -614,6 +623,64 @@ func (h *OAuthHandler) HandleOAuthDevicePoll(w http.ResponseWriter, r *http.Requ
 			tokenData[k] = v
 		}
 		if err := h.saveZcodeConnection(tokens.email, body.Name, tokenData); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+			"success":    true,
+			"status":     "authorized",
+			"provider":   provider,
+			"email":      tokens.email,
+			"name":       stringValue(tokenData, "name"),
+			"connection": stringValue(tokenData, "connection"),
+		})
+		return
+	}
+	if provider == "freepi" {
+		var body struct {
+			DeviceCode string         `json:"deviceCode"`
+			Devicecode string         `json:"device_code"`
+			Session    map[string]any `json:"session"`
+			Name       string         `json:"name,omitempty"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid request body")
+			return
+		}
+		code := body.DeviceCode
+		if code == "" {
+			code = body.Devicecode
+		}
+		if code == "" {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing deviceCode")
+			return
+		}
+		if body.Session == nil {
+			body.Session = map[string]any{}
+		}
+		tokens, err := freePiConnectPoll(r.Context(), code, body.Session)
+		if err != nil {
+			msg := err.Error()
+			if strings.Contains(msg, "authorization_pending") || strings.Contains(msg, "pending") {
+				handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+					"success": false,
+					"pending": true,
+					"status":  "pending",
+				})
+				return
+			}
+			handlerutil.WriteJSONError(w, http.StatusBadGateway, msg)
+			return
+		}
+		tokenData := map[string]any{
+			"access_token": tokens.access,
+			"email":        tokens.email,
+			"name":         tokens.name,
+		}
+		for k, v := range tokens.extra {
+			tokenData[k] = v
+		}
+		if err := h.saveFreePiConnection(tokens.email, body.Name, tokenData); err != nil {
 			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 			return
 		}

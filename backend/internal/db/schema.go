@@ -260,6 +260,7 @@ func EnsureSchema(db *sql.DB) error {
 			status       TEXT,
 			data         TEXT NOT NULL
 		);`,
+		`CREATE INDEX IF NOT EXISTS idx_rd_status_ts ON requestDetails(status, datetime(timestamp) DESC);`,
 		`CREATE TABLE IF NOT EXISTS authLogs (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			timestamp TEXT NOT NULL,

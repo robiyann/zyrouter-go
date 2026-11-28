@@ -1,7 +1,7 @@
 const views = {
   overview: ['WELCOME, ADMIN', 'See the signal.', 'One calm surface for the traffic, health, and policy decisions inside your AI gateway.', 'Refresh connection'],
   labs: ['MODEL LABS', 'Model Labs', 'Pick a model below to stream answers live through your gateway.', 'Open Model Labs'],
-  providers: ['NODES', 'Provider nodes', 'Manage live connections to your routing fabric.', 'Add connection'],
+  providers: ['NODES', 'Provider nodes', 'Manage live connections to your routing fabric.', ''],
   orchestrator: ['FLOWS', 'Combo orchestrator', 'Compose fallback, round-robin, sticky, and fusion strategies.', 'Create combo'],
   keys: ['KEYS', 'API key governance', 'Control gateway access with public aliases and provider restrictions.', 'Create API key'],
   'account-types': ['TIERS', 'Account Types & Users', 'Manage access tiers, model permissions per tier, and verified users.', 'Create Account Type'],
@@ -1728,7 +1728,7 @@ const BUILTIN_PROVIDER_CATALOG = [
   {
     "id": "mistral",
     "name": "Mistral AI",
-    "desc": "Mistral Large 3, Devstral, Codestral & Magistral",
+    "desc": "Mistral Large 3, Devstral, Codestral, DeepSeek V4.1 & GLM 5.3",
     "icon": "🌪️",
     "category": "apikey",
     "authType": "apikey",
@@ -1742,9 +1742,33 @@ const BUILTIN_PROVIDER_CATALOG = [
       "magistral-medium-latest",
       "magistral-small-latest",
       "pixtral-large-latest",
-      "mistral-embed"
+      "mistral-embed",
+      "deepseek-v4-1-flash",
+      "zai-glm-5-3-flash"
     ],
     "alias": "mistral"
+  },
+  {
+    "id": "freepi",
+    "name": "FreePi",
+    "desc": "FreePi CLI JWT gateway (DeepSeek V4, GLM-5.3, Qwen3.7, Ling, Solar, HY4)",
+    "icon": "🥧",
+    "category": "apikey",
+    "authType": "apikey",
+    "keyPlaceholder": "eyJ... (JWT from free-pi-cli)",
+    "defaultModels": [
+      "deepseek-v4-flash",
+      "deepseek-v4.1-flash",
+      "glm-5.3-flash",
+      "qwen3.7-flash",
+      "gpt-oss-20b",
+      "ling-3.1-flash",
+      "ling-3.0-flash",
+      "ling-3.0-tiny",
+      "solar-mini-4",
+      "hy4-flash"
+    ],
+    "alias": "fp"
   },
   {
     "id": "together",
@@ -2218,6 +2242,7 @@ const ENABLED_PROVIDER_IDS = new Set([
   'groq',
   'openrouter',
   'mistral',
+  'freepi',
   'xai',
   'ollama'
 ]);
@@ -2375,17 +2400,6 @@ function renderProviders(payload) {
 
   return `
     <div class="providers-view-container">
-      <div class="providers-top-bar card">
-        <div>
-          <span class="kicker">Routing Fabric / Provider Nodes</span>
-          <h2>Provider Catalog &amp; Nodes</h2>
-          <p>Organized by category. Click any provider or node to manage accounts and internal model inventory. Client access is alias-only.</p>
-        </div>
-        <div class="top-actions">
-          <button class="solid-button" id="btn-open-add-provider"><span>+</span> Connect Provider Account</button>
-        </div>
-      </div>
-
       <!-- 1. Custom Compatible Endpoints (Node Types) -->
       ${renderCustomNodesSection()}
 
@@ -2603,6 +2617,8 @@ async function renderProviderDetail(provId) {
                 Delete Node
               </button>
             ` : ''}
+            <button class="secondary-button" id="btn-provider-error-rules" type="button">Error Rules</button>
+            ${!isFreeProvider && conns.length > 0 ? `<button class="secondary-button" id="btn-batch-health-check" type="button">Batch Health Check</button>` : ''}
             <button class="secondary-button" data-reset-health="${escapeHtml(provId)}">Reset Health</button>
             ${!isFreeProvider ? `<button class="solid-button" data-add-account="${escapeHtml(provId)}"><span>+</span> Add Account</button>` : ''}
           </div>
@@ -2682,7 +2698,6 @@ async function renderProviderDetail(provId) {
                       <input type="number" id="prov-sticky-input" min="1" max="100" value="${providerStrategy.stickyRoundRobinLimit || 1}" style="width:42px; background:var(--surface-input); border:1px solid var(--line); color:var(--text-bright); font:11px var(--mono); padding:2px 4px; border-radius:4px; text-align:center;" title="Sticky consecutive requests before rotating" />
                     </span>
                   </div>
-                  <button class="secondary-button" data-add-account="${escapeHtml(provId)}">+ Add</button>
                 </div>
               </div>
               ${conns.length > 1 ? `
@@ -2727,11 +2742,11 @@ async function renderProviderDetail(provId) {
                 <small class="ui-mono-muted">Provider setting takes precedence; Direct falls back to account assignment.</small>
               </div>
 
+              <div id="provider-health-banner" class="prov-hero-banner" style="display:none; margin-bottom:10px; --accent-color:var(--accent);"></div>
               <div class="conn-rows-list">
                 ${conns.length === 0 ? `
                   <div class="generic-empty">
-                    <p>No accounts connected for this provider.</p>
-                    <button class="solid-button" data-add-account="${escapeHtml(provId)}">+ Add First Account</button>
+                    <p>No accounts connected for this provider. Click <strong>+ Add Account</strong> above to connect one.</p>
                   </div>
                 ` : visibleConns.map((conn, idx) => {
                   const absoluteIdx = accountOffset + idx;
@@ -2750,6 +2765,7 @@ async function renderProviderDetail(provId) {
                         <div class="conn-main-info">
                           <strong>${escapeHtml(conn.name || conn.id)}</strong>
                           <small>${escapeHtml(hint)} &bull; Priority #${escapeHtml(conn.priority ?? idx + 1)}</small>
+                          <div class="ui-mono-muted" data-conn-health-badge="${escapeHtml(conn.id)}" style="font-size:11px; margin-top:2px;"></div>
                         </div>
                       </div>
 
@@ -2762,6 +2778,7 @@ async function renderProviderDetail(provId) {
                             return `<option value="${escapeHtml(p.id)}" ${p.id === boundPoolId ? 'selected' : ''}>${escapeHtml(displayName)} (${pType})</option>`;
                           }).join('')}
                         </select>
+                        <button class="secondary-button" data-check-conn="${escapeHtml(conn.id)}" type="button" title="Multi-probe health check">Check</button>
                         <button class="secondary-button" data-toggle-conn="${escapeHtml(conn.id)}" data-active="${isItemActive(conn) ? 1 : 0}">
                           ${isItemActive(conn) ? '<span class="ui-text-success">ACTIVE</span>' : '<span class="ui-text-danger">DISABLED</span>'}
                         </button>
@@ -2797,6 +2814,7 @@ async function renderProviderDetail(provId) {
                     Fetch from /models
                   </button>
                 ` : ''}
+                <button class="secondary-button" id="btn-batch-provider-alias" type="button">+ Batch Alias</button>
                 <button class="solid-button" id="btn-add-provider-alias">+ Publish Alias</button>
               </div>
             </div>
@@ -2823,15 +2841,24 @@ async function renderProviderDetail(provId) {
               }).join('')}
             </div>
             <div class="builder-section">
-              <div class="ui-row-between">
+              <div class="ui-row-between" style="flex-wrap:wrap; gap:8px;">
                 <div class="ui-row">
                   <strong style="font-size:11.5px; color:var(--text-bright);">INTERNAL UPSTREAM INVENTORY</strong>
                   <span class="table-badge">NOT PUBLIC</span>
                 </div>
                 ${inventoryMeta.sourceCounts ? `<span class="ui-mono-muted">SOURCE: upstream ${Number(inventoryMeta.sourceCounts.upstream || 0)} · catalog ${Number(inventoryMeta.sourceCounts.catalog || 0)} · custom ${Number(inventoryMeta.sourceCounts.custom || 0)}</span>` : ''}
-                <button class="secondary-button" id="btn-import-models-upstream-refresh" title="Fetch live models from provider and save">↻ Refresh</button>
+                <div class="ui-row" style="gap:6px;">
+                  ${inventoryModels.length ? `
+                    <label class="ui-row" style="gap:6px; font-size:11.5px; cursor:pointer; padding:4px 10px; border:1px solid var(--line); border-radius:var(--radius-control); background:var(--surface-input);">
+                      <input type="checkbox" class="zy-check" id="inv-select-all" />
+                      <span>Select All</span>
+                    </label>
+                    <button class="solid-button" id="btn-add-selected-aliases" type="button" disabled>Add Selected (<span id="inv-selected-count">0</span>)</button>
+                  ` : ''}
+                  <button class="secondary-button" id="btn-import-models-upstream-refresh" title="Fetch live models from provider and save">↻ Refresh</button>
+                </div>
               </div>
-              <p class="card-subtitle">Fetched or manually added upstream IDs are saved here privately. Clients CANNOT call any model until you publish it via <strong>+ Alias</strong>.</p>
+              <p class="card-subtitle">Fetched or manually added upstream IDs are saved here privately. Clients CANNOT call any model until you publish it via <strong>+ Alias</strong> or <strong>Add Selected</strong>.</p>
               <form id="form-add-provider-model" class="ui-row">
                 <input type="text" id="input-add-provider-model" class="alias-modal-input" style="flex:1; min-width:200px;" placeholder="Add manual upstream model ID (e.g. gemini-2.5-pro)..." />
                 <button type="submit" class="secondary-button" id="btn-add-provider-model">+ Add Model</button>
@@ -2844,6 +2871,7 @@ async function renderProviderDetail(provId) {
                   return `
                     <div class="detail-model-row">
                       <div class="ui-row" style="min-width:0; flex:1;">
+                        <input type="checkbox" class="zy-check inv-model-select" data-inv-model="${escapeHtml(model)}" />
                         <code class="model-id-code">${escapeHtml(model)}</code>
                         <span class="table-badge ${src === 'upstream' ? 'purple' : (src === 'custom' ? 'active' : '')}">${srcLabel}</span>
                         ${existingAlias ? `<span class="table-badge active">ALIAS: ${escapeHtml(existingAlias)}</span>` : `<span class="table-badge">UNPUBLISHED</span>`}
@@ -2868,6 +2896,306 @@ async function renderProviderDetail(provId) {
   } catch (err) {
     content.innerHTML = emptySurface(`Error loading provider details: ${escapeHtml(err?.message || 'Unknown error')}`);
   }
+}
+
+function openBatchAliasModal(provId, preselectedModels = null) {
+  document.querySelector('#batch-alias-modal')?.remove();
+
+  const modal = document.createElement('div');
+  modal.className = 'modal-backdrop';
+  modal.id = 'batch-alias-modal';
+
+  const init = async () => {
+    const headers = getHeaders();
+    const [invRes, aliasRes] = await Promise.all([
+      fetch(`${apiBase}/api/providers/${encodeURIComponent(provId)}/models`, { headers }),
+      fetch(`${apiBase}/api/model-aliases`, { headers })
+    ]);
+    const invData = await invRes.json().catch(() => ({}));
+    const aliasData = await aliasRes.json().catch(() => ({}));
+
+    const existingAliasMap = new Map();
+    const existingTargetSet = new Set();
+    const rawAliases = aliasData.aliases || [];
+    if (Array.isArray(rawAliases)) {
+      rawAliases.forEach((a) => {
+        const key = String(a.alias || a.id || '').trim();
+        if (key) existingAliasMap.set(key.toLowerCase(), a.target || `${a.provider}/${a.upstreamModel}`);
+        const tgt = String(a.target || (a.provider && a.upstreamModel ? `${a.provider}/${a.upstreamModel}` : '')).trim();
+        if (tgt) existingTargetSet.add(tgt);
+      });
+    } else if (rawAliases && typeof rawAliases === 'object') {
+      Object.entries(rawAliases).forEach(([k, v]) => {
+        existingAliasMap.set(k.toLowerCase(), typeof v === 'string' ? v : (v?.target || ''));
+        const tgt = typeof v === 'string' ? v : (v?.target || '');
+        if (tgt) existingTargetSet.add(tgt);
+      });
+    }
+
+    const inventoryModels = Array.isArray(invData.models) ? invData.models : [];
+    const preselectedSet = Array.isArray(preselectedModels) && preselectedModels.length > 0 ? new Set(preselectedModels) : null;
+    const rows = inventoryModels.map((m) => ({
+      upstream: m,
+      alias: m,
+      checked: preselectedSet ? preselectedSet.has(m) : !existingTargetSet.has(`${provId}/${m}`)
+    }));
+
+    let prefixVal = '';
+
+    const renderSelectView = () => {
+      modal.innerHTML = `
+        <div class="prov-modal-card" style="max-width:760px; width:95%;" role="dialog" aria-modal="true">
+          <div class="prov-modal-head">
+            <div class="prov-modal-identity">
+              <div style="min-width:0;">
+                <span class="kicker" style="color:var(--lime);">BATCH PUBLISH ALIAS</span>
+                <h3>Batch Add Alias &bull; ${escapeHtml(provId)}</h3>
+              </div>
+            </div>
+            <button class="alias-modal-close" type="button" id="btn-close-batch-alias">&times;</button>
+          </div>
+          <div class="prov-modal-body" style="display:grid; gap:12px;">
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; justify-content:space-between;">
+              <div class="ui-row">
+                <button type="button" class="secondary-button" id="btn-batch-select-all">Pilih Semua</button>
+                <button type="button" class="secondary-button" id="btn-batch-select-none">Kosongkan</button>
+              </div>
+              <div class="ui-row" style="gap:6px;">
+                <input type="text" id="batch-alias-prefix" class="alias-modal-input" value="${escapeHtml(prefixVal)}" placeholder="Prefix opsional (mis. fp-)" style="width:190px;" />
+                <button type="button" class="secondary-button" id="btn-apply-batch-prefix">Terapkan Prefix</button>
+              </div>
+            </div>
+
+            <div id="batch-alias-list" style="display:grid; gap:6px; max-height:320px; overflow-y:auto;">
+              ${rows.length === 0 ? `<p class="card-subtitle">Belum ada model di inventory. Gunakan input manual di bawah.</p>` : rows.map((r, idx) => {
+                const isConflict = existingAliasMap.has(String(r.alias || '').trim().toLowerCase());
+                return `
+                  <div class="zy-batch-row" data-batch-idx="${idx}" style="display:grid; grid-template-columns: auto 1fr 1fr auto; gap:10px; align-items:center;">
+                    <input type="checkbox" class="zy-check batch-row-check" ${r.checked ? 'checked' : ''} />
+                    <code class="model-id-code" title="${escapeHtml(r.upstream)}">${escapeHtml(r.upstream)}</code>
+                    <input type="text" class="batch-row-alias" value="${escapeHtml(r.alias)}" placeholder="Nama public alias" />
+                    <span class="table-badge ${isConflict ? 'danger' : 'active'}" style="font-size:10px;">
+                      ${isConflict ? 'SUDAH ADA' : 'SIAP'}
+                    </span>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+
+            <label style="display:grid; gap:6px;">
+              <span class="ui-mono-muted" style="font-size:11px;">Tambah Manual (opsional, 1 per baris: <code>alias|upstream_model</code> atau <code>model_id</code>)</span>
+              <textarea id="batch-manual-lines" class="alias-modal-input" rows="3" placeholder="custom-alias|${escapeHtml(provId === 'freepi' ? 'glm-5.3-flash' : 'model-id')}"></textarea>
+            </label>
+          </div>
+          <div class="zy-modal-footer" style="justify-content:flex-end;">
+            <button type="button" class="secondary-button" id="btn-cancel-batch-alias">Batal</button>
+            <button type="button" class="solid-button" id="btn-submit-batch-alias">Publish Selected</button>
+          </div>
+        </div>
+      `;
+
+      const syncRows = () => {
+        modal.querySelectorAll('[data-batch-idx]').forEach((el) => {
+          const idx = Number(el.dataset.batchIdx);
+          if (!rows[idx]) return;
+          rows[idx].checked = Boolean(el.querySelector('.batch-row-check')?.checked);
+          rows[idx].alias = String(el.querySelector('.batch-row-alias')?.value || '').trim();
+        });
+      };
+
+      modal.querySelector('#btn-close-batch-alias').onclick = () => modal.remove();
+      modal.querySelector('#btn-cancel-batch-alias').onclick = () => modal.remove();
+      modal.querySelector('#btn-batch-select-all').onclick = () => {
+        syncRows();
+        rows.forEach((r) => { r.checked = true; });
+        renderSelectView();
+      };
+      modal.querySelector('#btn-batch-select-none').onclick = () => {
+        syncRows();
+        rows.forEach((r) => { r.checked = false; });
+        renderSelectView();
+      };
+      modal.querySelector('#btn-apply-batch-prefix').onclick = () => {
+        syncRows();
+        prefixVal = String(modal.querySelector('#batch-alias-prefix')?.value || '').trim();
+        rows.forEach((r) => {
+          r.alias = prefixVal ? `${prefixVal}${r.upstream}` : r.upstream;
+        });
+        renderSelectView();
+      };
+
+      modal.querySelector('#btn-submit-batch-alias').onclick = async () => {
+        syncRows();
+        const items = [];
+        rows.forEach((r) => {
+          if (r.checked && r.upstream && r.alias) {
+            items.push({ alias: r.alias, upstream: r.upstream });
+          }
+        });
+        const manualRaw = String(modal.querySelector('#batch-manual-lines')?.value || '').trim();
+        if (manualRaw) {
+          manualRaw.split(/\r?\n/).forEach((line) => {
+            const t = line.trim();
+            if (!t) return;
+            if (t.includes('|')) {
+              const [a, u] = t.split('|').map((s) => s.trim());
+              if (a && u) items.push({ alias: a, upstream: u });
+            } else {
+              items.push({ alias: t, upstream: t });
+            }
+          });
+        }
+        if (items.length === 0) {
+          showToast('Pilih minimal 1 model untuk dipublish.', 'error');
+          return;
+        }
+        await publishBatchItems(items, 0);
+      };
+    };
+
+    const publishBatchItems = async (items, prevPublishedCount) => {
+      let publishedCount = prevPublishedCount;
+      const conflicts = [];
+      const seenBatchLower = new Set();
+
+      for (const item of items) {
+        const cleanAlias = String(item.alias || '').trim();
+        const cleanUpstream = String(item.upstream || '').trim();
+        const lower = cleanAlias.toLowerCase();
+
+        if (!cleanAlias || cleanAlias.includes('/') || seenBatchLower.has(lower) || existingAliasMap.has(lower)) {
+          conflicts.push({
+            alias: cleanAlias,
+            upstream: cleanUpstream,
+            reason: seenBatchLower.has(lower)
+              ? 'Duplikat di dalam batch ini'
+              : (cleanAlias.includes('/') ? 'Alias tidak boleh mengandung "/"' : `Sudah ada (target: ${existingAliasMap.get(lower) || 'existing'})`)
+          });
+          continue;
+        }
+
+        seenBatchLower.add(lower);
+        try {
+          const res = await fetch(`${apiBase}/api/model-aliases`, {
+            method: 'POST',
+            headers: { ...headers, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              alias: cleanAlias,
+              target: `${provId}/${cleanUpstream}`
+            })
+          });
+          if (res.ok) {
+            publishedCount++;
+            existingAliasMap.set(lower, `${provId}/${cleanUpstream}`);
+          } else {
+            const errBody = await res.json().catch(() => ({}));
+            conflicts.push({
+              alias: cleanAlias,
+              upstream: cleanUpstream,
+              reason: errBody.error || errBody.message || `HTTP ${res.status}`
+            });
+          }
+        } catch (err) {
+          conflicts.push({
+            alias: cleanAlias,
+            upstream: cleanUpstream,
+            reason: err.message
+          });
+        }
+      }
+
+      if (conflicts.length === 0) {
+        modal.remove();
+        showToast(`${publishedCount} alias berhasil dipublish!`, 'success');
+        await renderProviderDetail(provId);
+        return;
+      }
+
+      renderConflictPopup(conflicts, publishedCount);
+    };
+
+    const renderConflictPopup = (conflicts, publishedCount) => {
+      modal.innerHTML = `
+        <div class="prov-modal-card" style="max-width:680px; width:95%;" role="dialog" aria-modal="true">
+          <div class="prov-modal-head">
+            <div class="prov-modal-identity">
+              <div style="min-width:0;">
+                <span class="kicker" style="color:var(--danger-text);">KONFLIK MODEL ALIAS</span>
+                <h3>${conflicts.length} Model Sudah Ada di Model Aliases</h3>
+              </div>
+            </div>
+            <button class="alias-modal-close" type="button" id="btn-close-conflict-modal">&times;</button>
+          </div>
+          <div class="prov-modal-body" style="display:grid; gap:12px;">
+            <div class="prov-hero-banner" style="--accent-color:var(--amber, #f59e0b);">
+              <strong>${publishedCount} alias yang tidak bentrok sudah langsung lolos &amp; tersimpan.</strong>
+              <p>Ganti nama alias untuk ${conflicts.length} model di bawah ini agar tidak menimpa alias yang sudah ada, atau klik <strong>Lewati</strong>.</p>
+            </div>
+            <div id="conflict-alias-rows" style="display:grid; gap:8px; max-height:320px; overflow-y:auto;">
+              ${conflicts.map((c, idx) => `
+                <div class="zy-batch-row" data-conflict-idx="${idx}" style="display:grid; grid-template-columns: 1fr 1fr auto; gap:10px; align-items:center;">
+                  <div style="min-width:0;">
+                    <code class="model-id-code">${escapeHtml(provId)}/${escapeHtml(c.upstream)}</code>
+                    <div class="ui-mono-muted" style="font-size:11px; color:var(--danger-text);">${escapeHtml(c.reason)}</div>
+                  </div>
+                  <input type="text" class="conflict-new-alias" value="${escapeHtml(c.alias)}" placeholder="Nama alias baru..." />
+                  <button type="button" class="secondary-button conflict-skip-btn" data-skip-conflict="${idx}">Lewati</button>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+          <div class="zy-modal-footer" style="justify-content:flex-end;">
+            <button type="button" class="secondary-button" id="btn-finish-skip-all">Tutup (${publishedCount} tersimpan)</button>
+            <button type="button" class="solid-button" id="btn-retry-conflicts">Publish Pengganti</button>
+          </div>
+        </div>
+      `;
+
+      const syncConflicts = () => {
+        modal.querySelectorAll('[data-conflict-idx]').forEach((el) => {
+          const idx = Number(el.dataset.conflictIdx);
+          if (conflicts[idx]) {
+            conflicts[idx].alias = String(el.querySelector('.conflict-new-alias')?.value || '').trim();
+          }
+        });
+      };
+
+      const finishAndRefresh = async () => {
+        modal.remove();
+        if (publishedCount > 0) {
+          showToast(`${publishedCount} alias berhasil dipublish.`, 'success');
+          await renderProviderDetail(provId);
+        }
+      };
+
+      modal.querySelector('#btn-close-conflict-modal').onclick = finishAndRefresh;
+      modal.querySelector('#btn-finish-skip-all').onclick = finishAndRefresh;
+      modal.querySelectorAll('[data-skip-conflict]').forEach((btn) => {
+        btn.onclick = () => {
+          syncConflicts();
+          conflicts.splice(Number(btn.dataset.skipConflict), 1);
+          if (conflicts.length === 0) {
+            finishAndRefresh();
+          } else {
+            renderConflictPopup(conflicts, publishedCount);
+          }
+        };
+      });
+      modal.querySelector('#btn-retry-conflicts').onclick = async () => {
+        syncConflicts();
+        await publishBatchItems(conflicts, publishedCount);
+      };
+    };
+
+    document.body.appendChild(modal);
+    if (preselectedSet && preselectedModels.length > 0) {
+      await publishBatchItems(preselectedModels.map((m) => ({ alias: m, upstream: m })), 0);
+    } else {
+      renderSelectView();
+    }
+  };
+
+  init().catch((err) => showToast(err.message || 'Gagal membuka Batch Alias', 'error'));
 }
 
 function bindProviderDetailActions(provId, conns, meta, activePrefix = '', accountOffset = 0) {
@@ -2910,6 +3238,250 @@ function bindProviderDetailActions(provId, conns, meta, activePrefix = '', accou
       }
     };
   });
+
+  // Safe multi-probe health check (batch & per-account)
+  const applyHealthResults = (payload, isBatch) => {
+    const results = Array.isArray(payload?.results) ? payload.results : [];
+    const unhealthyIds = [];
+    results.forEach((res) => {
+      const badge = document.querySelector(`[data-conn-health-badge="${CSS.escape(res.connectionId)}"]`);
+      if (badge) {
+        let color = 'var(--text-secondary)';
+        let label = 'UNKNOWN';
+        if (res.status === 'healthy') {
+          color = 'var(--lime)';
+          label = `HEALTHY (${res.latencyMs}ms${res.probesRun > 1 ? `, ${res.probesRun}x probe` : ''}${res.viaProxy ? ', via proxy' : ''})`;
+        } else if (res.status === 'rate_limited') {
+          color = 'var(--amber, #f59e0b)';
+          label = `RATE-LIMITED (${res.probesRun}x probe)`;
+        } else if (res.status === 'unhealthy') {
+          color = 'var(--danger-text)';
+          label = `BERMASALAH (${res.probesRun}x probe) — Disarankan Hapus`;
+        }
+        badge.innerHTML = `<span style="color:${color}; font-weight:600;">${escapeHtml(label)}</span> &bull; <span>${escapeHtml(res.message || '')}</span>`;
+      }
+      if (res.recommendDelete) {
+        unhealthyIds.push(res.connectionId);
+      }
+    });
+
+    const banner = document.querySelector('#provider-health-banner');
+    if (banner && (isBatch || unhealthyIds.length > 0)) {
+      const s = payload?.summary || {};
+      banner.style.display = 'flex';
+      banner.style.alignItems = 'center';
+      banner.style.justifyContent = 'space-between';
+      banner.style.gap = '12px';
+      banner.innerHTML = `
+        <div>
+          <strong>Hasil Health Check (${s.total || results.length} akun, ${payload?.probes || 2}x probe konfirmasi)</strong>
+          <div class="ui-mono-muted" style="font-size:12px;">
+            Healthy: <span style="color:var(--lime);">${s.healthy ?? 0}</span> &bull;
+            Rate-Limited: <span style="color:var(--amber, #f59e0b);">${s.rateLimited ?? 0}</span> &bull;
+            Bermasalah: <span style="color:var(--danger-text);">${s.unhealthy ?? 0}</span>
+          </div>
+        </div>
+        ${unhealthyIds.length > 0 ? `
+          <button type="button" class="danger-button" id="btn-delete-unhealthy-conns">
+            Hapus ${unhealthyIds.length} Key Bermasalah
+          </button>
+        ` : ''}
+      `;
+      const delBtn = banner.querySelector('#btn-delete-unhealthy-conns');
+      if (delBtn) {
+        delBtn.onclick = async () => {
+          const ok = await showConfirmModal(`Hapus ${unhealthyIds.length} key yang terkonfirmasi bermasalah dari ${meta.name}?`, 'Hapus Key Bermasalah');
+          if (!ok) return;
+          delBtn.disabled = true;
+          delBtn.textContent = 'Menghapus...';
+          try {
+            const delRes = await fetch(`${apiBase}/api/providers/${encodeURIComponent(provId)}/connections/bulk-delete`, {
+              method: 'POST',
+              headers: { ...headers, 'Content-Type': 'application/json' },
+              body: JSON.stringify({ connectionIds: unhealthyIds })
+            });
+            const delData = await delRes.json();
+            if (!delRes.ok) throw new Error(delData.error || 'Gagal menghapus key');
+            showToast(`${delData.deleted || unhealthyIds.length} key bermasalah dihapus.`, 'success');
+            await renderProviderDetail(provId);
+          } catch (err) {
+            showToast(err.message, 'error');
+            delBtn.disabled = false;
+            delBtn.textContent = `Hapus ${unhealthyIds.length} Key Bermasalah`;
+          }
+        };
+      }
+    }
+  };
+
+  const runHealthCheck = async (connectionIds, triggerBtn, idleLabel, isBatch) => {
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.textContent = 'Checking...';
+    }
+    try {
+      const res = await fetch(`${apiBase}/api/providers/${encodeURIComponent(provId)}/health-check`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ connectionIds: connectionIds || [], probes: 2, delayMs: 700 })
+      });
+      const payload = await res.json();
+      if (!res.ok) throw new Error(payload.error || 'Health check gagal');
+      applyHealthResults(payload, isBatch);
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      if (triggerBtn) {
+        triggerBtn.disabled = false;
+        triggerBtn.textContent = idleLabel;
+      }
+    }
+  };
+
+  const batchHealthBtn = document.querySelector('#btn-batch-health-check');
+  if (batchHealthBtn) {
+    batchHealthBtn.onclick = () => runHealthCheck([], batchHealthBtn, 'Batch Health Check', true);
+  }
+  document.querySelectorAll('[data-check-conn]').forEach((btn) => {
+    btn.onclick = () => runHealthCheck([btn.dataset.checkConn], btn, 'Check', false);
+  });
+
+  // Per-Provider Error Rules Modal
+  const errorRulesBtn = document.querySelector('#btn-provider-error-rules');
+  if (errorRulesBtn) {
+    errorRulesBtn.onclick = async () => {
+      try {
+        const res = await fetch(`${apiBase}/api/providers/${encodeURIComponent(provId)}/error-rules`, { headers });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Gagal memuat error rules');
+
+        let rules = Array.isArray(data.rules) ? data.rules.map((r) => ({ ...r })) : [];
+        const modal = document.createElement('div');
+        modal.className = 'modal-backdrop';
+        modal.id = 'error-rules-modal';
+
+        const renderModalBody = () => {
+          modal.innerHTML = `
+            <div class="prov-modal-card" style="max-width:780px; width:95%;" role="dialog" aria-modal="true">
+              <div class="prov-modal-head">
+                <div class="prov-modal-identity">
+                  <div style="min-width:0;">
+                    <span class="kicker" style="color:var(--lime);">ERRORING RULES &bull; ${escapeHtml(meta.name)}</span>
+                    <h3>Aturan Error Traffic Asli</h3>
+                  </div>
+                </div>
+                <button class="alias-modal-close" type="button" id="btn-close-error-rules">&times;</button>
+              </div>
+              <div class="prov-modal-body" style="display:grid; gap:12px;">
+                <p class="card-subtitle" style="margin:0;">
+                  Rule dievaluasi saat <strong>traffic request asli</strong> (prioritas: <em>Text Pattern</em> lalu <em>HTTP Status</em>). Health check tidak mengeksekusi auto-delete.
+                </p>
+                <div id="error-rules-rows" style="display:grid; gap:8px; max-height:360px; overflow-y:auto;">
+                  ${rules.length === 0 ? `<div class="generic-empty"><p>Belum ada rule khusus untuk ${escapeHtml(meta.name)} (memakai aturan global default).</p></div>` : rules.map((r, idx) => `
+                    <div class="zy-rule-row" data-rule-idx="${idx}" style="display:grid; grid-template-columns: auto 84px 1fr 140px 88px auto; gap:8px; align-items:center;">
+                      <input type="checkbox" class="zy-check rule-enabled" ${r.enabled ? 'checked' : ''} title="Aktifkan rule" />
+                      <input type="number" class="rule-status" value="${r.status || ''}" placeholder="Status" min="0" max="599" title="HTTP Status (0/kosong = semua)" />
+                      <input type="text" class="rule-text" value="${escapeHtml(r.text || '')}" placeholder="Text pattern (opsional, mis. one request at a time)" />
+                      <select class="rule-action">
+                        <option value="cooldown" ${r.action === 'cooldown' ? 'selected' : ''}>Cooldown (detik)</option>
+                        <option value="backoff" ${r.action === 'backoff' ? 'selected' : ''}>Exp Backoff</option>
+                        <option value="disable" ${r.action === 'disable' ? 'selected' : ''}>Disable Key</option>
+                        <option value="delete" ${r.action === 'delete' ? 'selected' : ''}>Auto-Delete Key</option>
+                        <option value="ignore" ${r.action === 'ignore' ? 'selected' : ''}>Ignore &amp; Skip</option>
+                      </select>
+                      <input type="number" class="rule-cooldown" value="${r.cooldownSec || 5}" min="1" max="86400" ${r.action !== 'cooldown' ? 'disabled' : ''} title="Durasi cooldown (detik)" />
+                      <button type="button" class="danger-button rule-remove" data-remove-rule="${idx}" style="padding:5px 9px;">&times;</button>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+              <div class="zy-modal-footer">
+                <div class="ui-row">
+                  <button type="button" class="secondary-button" id="btn-add-error-rule">+ Tambah Rule</button>
+                  <button type="button" class="secondary-button" id="btn-reset-error-rules">Reset Default</button>
+                </div>
+                <div class="ui-row">
+                  <button type="button" class="secondary-button" id="btn-cancel-error-rules">Batal</button>
+                  <button type="button" class="solid-button" id="btn-save-error-rules">Simpan Rules</button>
+                </div>
+              </div>
+            </div>
+          `;
+
+          const syncInputs = () => {
+            modal.querySelectorAll('[data-rule-idx]').forEach((row) => {
+              const idx = Number(row.dataset.ruleIdx);
+              if (!rules[idx]) return;
+              rules[idx].enabled = Boolean(row.querySelector('.rule-enabled')?.checked);
+              rules[idx].status = Number(row.querySelector('.rule-status')?.value || 0);
+              rules[idx].text = String(row.querySelector('.rule-text')?.value || '').trim();
+              rules[idx].action = String(row.querySelector('.rule-action')?.value || 'cooldown');
+              rules[idx].cooldownSec = Number(row.querySelector('.rule-cooldown')?.value || 5);
+            });
+          };
+
+          modal.querySelector('#btn-close-error-rules').onclick = () => modal.remove();
+          modal.querySelector('#btn-cancel-error-rules').onclick = () => modal.remove();
+          modal.querySelectorAll('.rule-action').forEach((sel) => {
+            sel.onchange = () => {
+              syncInputs();
+              renderModalBody();
+            };
+          });
+          modal.querySelectorAll('[data-remove-rule]').forEach((btn) => {
+            btn.onclick = () => {
+              syncInputs();
+              rules.splice(Number(btn.dataset.removeRule), 1);
+              renderModalBody();
+            };
+          });
+          modal.querySelector('#btn-add-error-rule').onclick = () => {
+            syncInputs();
+            rules.push({ status: 429, text: '', action: 'cooldown', cooldownSec: 60, enabled: true });
+            renderModalBody();
+          };
+          modal.querySelector('#btn-reset-error-rules').onclick = async () => {
+            const putRes = await fetch(`${apiBase}/api/providers/${encodeURIComponent(provId)}/error-rules`, {
+              method: 'PUT',
+              headers: { ...headers, 'Content-Type': 'application/json' },
+              body: JSON.stringify({ reset: true })
+            });
+            const putData = await putRes.json();
+            if (!putRes.ok) return showToast(putData.error || 'Gagal reset rules', 'error');
+            rules = Array.isArray(putData.rules) ? putData.rules : [];
+            showToast('Rules dikembalikan ke default.', 'success');
+            renderModalBody();
+          };
+          modal.querySelector('#btn-save-error-rules').onclick = async () => {
+            syncInputs();
+            const saveBtn = modal.querySelector('#btn-save-error-rules');
+            saveBtn.disabled = true;
+            saveBtn.textContent = 'Menyimpan...';
+            try {
+              const putRes = await fetch(`${apiBase}/api/providers/${encodeURIComponent(provId)}/error-rules`, {
+                method: 'PUT',
+                headers: { ...headers, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ rules })
+              });
+              const putData = await putRes.json();
+              if (!putRes.ok) throw new Error(putData.error || 'Gagal menyimpan rules');
+              showToast('Error rules tersimpan!', 'success');
+              modal.remove();
+            } catch (err) {
+              showToast(err.message, 'error');
+              saveBtn.disabled = false;
+              saveBtn.textContent = 'Simpan Rules';
+            }
+          };
+        };
+
+        document.body.appendChild(modal);
+        renderModalBody();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    };
+  }
 
   // Priority Swap Up/Down
   document.querySelectorAll('[data-swap-up]').forEach((btn) => {
@@ -3101,6 +3673,47 @@ function bindProviderDetailActions(provId, conns, meta, activePrefix = '', accou
   if (addProvAliasBtn) {
     addProvAliasBtn.onclick = () => {
       openCreateAliasModal('', `${provId}/`, 1);
+    };
+  }
+
+  const batchAliasBtn = document.querySelector('#btn-batch-provider-alias');
+  if (batchAliasBtn) {
+    batchAliasBtn.onclick = () => {
+      openBatchAliasModal(provId);
+    };
+  }
+
+  // Inventory selection + Add Selected
+  const invCheckboxes = Array.from(document.querySelectorAll('.inv-model-select'));
+  const invSelectAll = document.querySelector('#inv-select-all');
+  const addSelectedBtn = document.querySelector('#btn-add-selected-aliases');
+  const selectedCountEl = document.querySelector('#inv-selected-count');
+
+  const updateSelectedState = () => {
+    const selected = invCheckboxes.filter((cb) => cb.checked).map((cb) => cb.dataset.invModel);
+    if (selectedCountEl) selectedCountEl.textContent = String(selected.length);
+    if (addSelectedBtn) addSelectedBtn.disabled = selected.length === 0;
+    if (invSelectAll && invCheckboxes.length > 0) {
+      invSelectAll.checked = selected.length === invCheckboxes.length;
+    }
+    return selected;
+  };
+
+  invCheckboxes.forEach((cb) => {
+    cb.onchange = updateSelectedState;
+  });
+  if (invSelectAll) {
+    invSelectAll.onchange = () => {
+      invCheckboxes.forEach((cb) => { cb.checked = invSelectAll.checked; });
+      updateSelectedState();
+    };
+  }
+  if (addSelectedBtn) {
+    addSelectedBtn.onclick = () => {
+      const selected = updateSelectedState();
+      if (selected.length > 0) {
+        openBatchAliasModal(provId, selected);
+      }
     };
   }
 
@@ -3520,19 +4133,6 @@ function providerConnectionModal(presetProviderId = 'antigravity', customNodeMet
           </div>
         </div>
         <div class="prov-modal-head-actions">
-          ${!isCustomNode ? `
-            <div class="prov-switcher-wrap">
-              <div class="alias-combo" id="prov-switcher-combo">
-                <button type="button" class="alias-combo-trigger" id="prov-switcher-trigger" aria-haspopup="listbox" aria-expanded="false"></button>
-                <div class="alias-combo-menu" id="prov-switcher-menu" hidden>
-                  <div class="alias-combo-search-wrap">
-                    <input type="text" class="alias-combo-search" id="prov-switcher-search" placeholder="Switch provider..." />
-                  </div>
-                  <div class="alias-combo-list" id="prov-switcher-options" role="listbox"></div>
-                </div>
-              </div>
-            </div>
-          ` : ''}
           <button class="alias-modal-close" type="button" id="btn-close-provider-modal" aria-label="Close modal">&times;</button>
         </div>
       </div>
@@ -3541,8 +4141,14 @@ function providerConnectionModal(presetProviderId = 'antigravity', customNodeMet
         <div class="prov-modal-subbar">
           <div class="prov-mode-tabs">
             ${hasApiTabs ? `
-              <button type="button" class="mode-tab active" data-tab="single">Single Key</button>
-              <button type="button" class="mode-tab" data-tab="bulk">Bulk Import</button>
+              ${meta.id === 'freepi' ? `
+                <button type="button" class="mode-tab active" data-tab="freepi-oauth">Browser OAuth</button>
+                <button type="button" class="mode-tab" data-tab="single">Single JWT</button>
+                <button type="button" class="mode-tab" data-tab="bulk">Bulk Import</button>
+              ` : `
+                <button type="button" class="mode-tab active" data-tab="single">Single Key</button>
+                <button type="button" class="mode-tab" data-tab="bulk">Bulk Import</button>
+              `}
             ` : `
               <button type="button" class="mode-tab active" data-tab="${firstOAuthTab}">${firstOAuthLabel}</button>
               <button type="button" class="mode-tab" data-tab="${secondOAuthTab}">${secondOAuthLabel}</button>
@@ -4139,14 +4745,45 @@ function providerConnectionModal(presetProviderId = 'antigravity', customNodeMet
 
         <!-- 18. STANDARD & CUSTOM COMPATIBLE API KEY FORM -->
         ${hasApiTabs ? `
-          <div id="tab-single-key-content" class="tab-pane active" style="display:grid; gap:12px;">
+          ${meta.id === 'freepi' ? `
+            <div id="tab-pane-freepi-oauth" class="tab-pane active" style="display:grid; gap:12px;">
+              <div class="prov-hero-banner" style="--accent-color:var(--accent);">
+                <strong>FreePi Browser OAuth (Temp Mail / Email / GitHub)</strong>
+                <p>Login lewat halaman <code>freepi.ai</code> di browser. Setelah disetujui, session JWT otomatis tersimpan sebagai koneksi FreePi di Zyrouter.</p>
+              </div>
+              <div id="freepi-oauth-details" class="prov-flow-card">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                  <span id="freepi-status-pill" style="font-size:11px; font-weight:600; color:var(--lime);">Menyiapkan link login FreePi...</span>
+                  <button type="button" class="secondary-button" id="btn-start-freepi-oauth" style="font-size:11px; padding:4px 10px;">Generate Ulang Link</button>
+                </div>
+                <div style="margin-top:8px;">
+                  <label style="font-size:11px; color:var(--text-secondary);">Confirm Code: <strong id="freepi-confirm-code" class="ui-mono-muted">--</strong></label>
+                  <div style="display:flex; gap:6px; margin-top:4px;">
+                    <input type="text" readonly id="freepi-verification-url-input" value="Menghubungkan ke api.freepi.ai..." onclick="this.select()" style="flex:1;" />
+                    <button type="button" class="solid-button" id="btn-copy-freepi-url" style="white-space:nowrap;" disabled>Salin Link</button>
+                  </div>
+                </div>
+                <div style="display:flex; align-items:center; justify-content:space-between; margin-top:10px;">
+                  <a href="#" target="_blank" rel="noopener noreferrer" id="freepi-direct-link" class="secondary-button" style="display:none; text-decoration:none;">Buka di Tab Baru &rarr;</a>
+                  <span id="freepi-poll-live-indicator" class="ui-text-accent" style="font-size:11px;">Menunggu otorisasi...</span>
+                </div>
+              </div>
+            </div>
+          ` : ''}
+          <div id="tab-single-key-content" class="tab-pane ${meta.id === 'freepi' ? 'hidden' : 'active'}" style="display:grid; gap:12px;">
+            ${meta.id === 'freepi' ? `
+              <div class="prov-hero-banner" style="--accent-color:var(--accent);">
+                <strong>FreePi Session JWT (free-pi-cli)</strong>
+                <p>Salin <code>token</code> dari <code>~/.free-pi/agent/credentials.json</code>. FreePi memakai katalog model lokal (tanpa <code>/v1/models</code>), meniadakan <code>x-session-id</code>, dan memverifikasi model upstream terhadap silent-fallback.</p>
+              </div>
+            ` : ''}
             <div class="prov-modal-grid-2">
               <label>
                 Key Name / Label
                 <input name="name" value="Primary ${escapeHtml(meta.name)} Key" />
               </label>
               <label>
-                API Key
+                ${meta.id === 'freepi' ? 'FreePi Session JWT' : 'API Key'}
                 <input type="password" name="apiKey" placeholder="${escapeHtml(meta.keyPlaceholder || 'sk-...')}" required />
               </label>
             </div>
@@ -4161,10 +4798,37 @@ function providerConnectionModal(presetProviderId = 'antigravity', customNodeMet
                   <input type="number" name="priority" value="10" min="1" max="100" />
                 </label>
               </div>
-              <label>
-                Account Email (Optional)
-                <input type="email" name="email" placeholder="account@domain.com" />
-              </label>
+              ${meta.id === 'mistral' ? `
+                <div class="prov-modal-grid-2">
+                  <label>
+                    Mistral Pool Mode
+                    <select name="poolMode">
+                      <option value="apikey" selected>API Key (Standard)</option>
+                      <option value="vibe">Vibe Code (Inject Metadata)</option>
+                    </select>
+                  </label>
+                  <label>
+                    Account Email (Optional)
+                    <input type="email" name="email" placeholder="account@domain.com" />
+                  </label>
+                </div>
+              ` : meta.id === 'freepi' ? `
+                <div class="prov-modal-grid-2">
+                  <label>
+                    Client Version Header (Optional)
+                    <input name="clientVersion" placeholder="0.6.28" />
+                  </label>
+                  <label>
+                    Account Email / Handle (Optional)
+                    <input type="email" name="email" placeholder="handle@example.com" />
+                  </label>
+                </div>
+              ` : `
+                <label>
+                  Account Email (Optional)
+                  <input type="email" name="email" placeholder="account@domain.com" />
+                </label>
+              `}
             ` : `
               <label>
                 Priority (1 = Highest)
@@ -4234,136 +4898,21 @@ async function openProviderModal(provId = 'antigravity') {
       try { fn(); } catch {}
     });
     document.removeEventListener('keydown', onEscKey);
-    document.removeEventListener('click', onDocClick);
     backdrop.remove();
   };
 
-  // Custom searchable provider switcher
-  const switcherCombo = form.querySelector('#prov-switcher-combo');
-  const switcherTrigger = form.querySelector('#prov-switcher-trigger');
-  const switcherMenu = form.querySelector('#prov-switcher-menu');
-  const switcherSearch = form.querySelector('#prov-switcher-search');
-  const switcherOptions = form.querySelector('#prov-switcher-options');
-
-  const closeSwitcherMenu = () => {
-    if (!switcherMenu || switcherMenu.hidden) return;
-    switcherMenu.hidden = true;
-    switcherTrigger?.setAttribute('aria-expanded', 'false');
-    switcherCombo?.classList.remove('open');
-  };
-
   const onEscKey = (e) => {
-    if (e.key === 'Escape') {
-      if (switcherMenu && !switcherMenu.hidden) {
-        closeSwitcherMenu();
-        return;
-      }
-      if (!isSavingProvider) closeModal();
-    }
-  };
-  const onDocClick = (e) => {
-    if (switcherCombo && !switcherCombo.contains(e.target)) {
-      closeSwitcherMenu();
+    if (e.key === 'Escape' && !isSavingProvider) {
+      closeModal();
     }
   };
   document.addEventListener('keydown', onEscKey);
-  document.addEventListener('click', onDocClick);
   backdrop.addEventListener('click', (e) => {
     if (e.target === backdrop && !isSavingProvider) closeModal();
   });
   form.querySelector('#btn-close-provider-modal')?.addEventListener('click', () => {
     if (!isSavingProvider) closeModal();
   });
-
-  if (switcherCombo && switcherTrigger) {
-    const activeCatalogItem = KNOWN_PROVIDER_CATALOG.find((p) => p.id === provId) || { id: provId, name: provId, icon: '🔌', authType: 'apikey' };
-    const badgeCls = activeCatalogItem.authType === 'oauth' ? 'connected' : (activeCatalogItem.authType === 'free' ? 'node' : 'catalog');
-    switcherTrigger.innerHTML = `
-      <span class="alias-combo-val">
-        <span class="alias-combo-icon">${renderProviderIcon(activeCatalogItem.id, activeCatalogItem.icon)}</span>
-        <span class="alias-combo-name">${escapeHtml(activeCatalogItem.name || activeCatalogItem.id)}</span>
-      </span>
-      <span class="alias-combo-right">
-        <span class="alias-combo-badge ${badgeCls}">${escapeHtml(String(activeCatalogItem.authType || 'apikey').toUpperCase())}</span>
-        <span class="alias-combo-caret">&#9662;</span>
-      </span>
-    `;
-
-    const groupLabels = { oauth: 'OAuth & IDE Providers', free: 'Free Community Endpoints', apikey: 'API Key & Cookie Providers', custom: 'Custom Endpoints' };
-    const renderSwitcherOptions = (q = '') => {
-      if (!switcherOptions) return;
-      const cleanQ = q.trim().toLowerCase();
-      const filtered = KNOWN_PROVIDER_CATALOG.filter((p) => {
-        if (!cleanQ) return true;
-        return `${p.id} ${p.name || ''} ${p.alias || ''} ${p.authType || ''}`.toLowerCase().includes(cleanQ);
-      });
-      if (!filtered.length) {
-        switcherOptions.innerHTML = `<div class="alias-combo-empty">No providers match "${escapeHtml(q)}".</div>`;
-        return;
-      }
-      const grouped = new Map();
-      filtered.forEach((p) => {
-        const g = groupLabels[p.category] || 'Providers';
-        if (!grouped.has(g)) grouped.set(g, []);
-        grouped.get(g).push(p);
-      });
-      switcherOptions.innerHTML = Array.from(grouped.entries()).map(([gName, list]) => `
-        <div class="alias-combo-group">${escapeHtml(gName)}</div>
-        ${list.map((p) => {
-          const isCur = p.id === provId;
-          const bCls = p.authType === 'oauth' ? 'connected' : (p.authType === 'free' ? 'node' : 'catalog');
-          return `
-            <button type="button" class="alias-combo-opt ${isCur ? 'selected' : ''}" data-switch-prov="${escapeHtml(p.id)}" role="option" aria-selected="${isCur ? 'true' : 'false'}">
-              <span class="alias-combo-val">
-                <span class="alias-combo-icon">${renderProviderIcon(p.id, p.icon)}</span>
-                <span class="alias-combo-name">${escapeHtml(p.name)}</span>
-                <code class="alias-combo-id">${escapeHtml(p.id)}</code>
-              </span>
-              <span class="alias-combo-right">
-                <span class="alias-combo-badge ${bCls}">${escapeHtml(String(p.authType || 'apikey').toUpperCase())}</span>
-                ${isCur ? '<span class="alias-combo-check">&#10003;</span>' : ''}
-              </span>
-            </button>
-          `;
-        }).join('')}
-      `).join('');
-
-      switcherOptions.querySelectorAll('[data-switch-prov]').forEach((btn) => {
-        btn.onclick = () => {
-          const nextProv = btn.dataset.switchProv;
-          closeSwitcherMenu();
-          if (nextProv && nextProv !== provId) {
-            closeModal();
-            openProviderModal(nextProv);
-          }
-        };
-      });
-    };
-
-    switcherTrigger.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (!switcherMenu) return;
-      const opening = switcherMenu.hidden;
-      if (opening) {
-        switcherMenu.hidden = false;
-        switcherTrigger.setAttribute('aria-expanded', 'true');
-        switcherCombo.classList.add('open');
-        if (switcherSearch) switcherSearch.value = '';
-        renderSwitcherOptions('');
-        setTimeout(() => switcherSearch?.focus(), 0);
-      } else {
-        closeSwitcherMenu();
-      }
-    });
-    switcherSearch?.addEventListener('input', () => renderSwitcherOptions(switcherSearch.value));
-    switcherSearch?.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        const first = switcherOptions?.querySelector('[data-switch-prov]');
-        if (first) first.click();
-      }
-    });
-  }
 
   // Names and priorities are generated by the backend from account data/order.
   form.querySelectorAll('input[name="name"], input[name="priority"]').forEach((input) => {
@@ -4390,6 +4939,18 @@ async function openProviderModal(provId = 'antigravity') {
           submitBtn.style.display = isDevice ? 'none' : 'inline-flex';
           submitBtn.disabled = isDevice;
           submitBtn.textContent = isDevice ? 'Complete OAuth Above' : 'Simpan Token ZCode';
+        }
+        return;
+      }
+
+      if (tabName === 'freepi-oauth' || (form.dataset.providerId === 'freepi' && (tabName === 'single' || tabName === 'bulk'))) {
+        const isOAuth = tabName === 'freepi-oauth';
+        form.querySelector('#tab-pane-freepi-oauth')?.classList.toggle('hidden', !isOAuth);
+        form.querySelector('#tab-single-key-content')?.classList.toggle('hidden', tabName !== 'single');
+        form.querySelector('#tab-bulk-key-content')?.classList.toggle('hidden', tabName !== 'bulk');
+        if (submitBtn) {
+          submitBtn.style.display = isOAuth ? 'none' : 'inline-flex';
+          submitBtn.disabled = isOAuth;
         }
         return;
       }
@@ -5139,9 +5700,137 @@ async function openProviderModal(provId = 'antigravity') {
     startZCodeFlow(true);
   }
 
+  // FreePi Browser Connect OAuth flow (/auth/connect/start -> /auth/connect/poll).
+  const btnStartFreePi = form.querySelector('#btn-start-freepi-oauth');
+  if (btnStartFreePi) {
+    const copyBtn = form.querySelector('#btn-copy-freepi-url');
+    const urlInput = form.querySelector('#freepi-verification-url-input');
+    const confirmCodeEl = form.querySelector('#freepi-confirm-code');
+    const statusPill = form.querySelector('#freepi-status-pill');
+    const pollIndicator = form.querySelector('#freepi-poll-live-indicator');
+    const directLink = form.querySelector('#freepi-direct-link');
+    let verificationUrl = '';
+    let polling = false;
+
+    const startFreePiFlow = async (isAuto = false) => {
+      if (polling || modalDisposed) return;
+      polling = true;
+      btnStartFreePi.disabled = true;
+      btnStartFreePi.textContent = 'Meminta link...';
+      if (statusPill) statusPill.textContent = 'Menghubungkan ke api.freepi.ai...';
+      if (urlInput) urlInput.value = 'Menghubungkan ke server FreePi...';
+      if (copyBtn) {
+        copyBtn.disabled = true;
+        copyBtn.textContent = 'Salin Link';
+      }
+
+      let popup = null;
+      if (!isAuto) {
+        try {
+          popup = window.open('', '_blank');
+          if (popup && popup.document) {
+            const isDark = document.documentElement.dataset.theme !== 'light';
+            popup.document.write(`<!DOCTYPE html><html><head><title>Otorisasi FreePi...</title><style>body{background:${isDark ? '#161618' : '#f5f5f7'};color:${isDark ? '#f5f5f7' : '#1d1d1f'};font-family:-apple-system,BlinkMacSystemFont,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;}p{font-size:15px;font-weight:500;}</style></head><body><p>Menghubungkan ke FreePi, mohon tunggu...</p></body></html>`);
+          }
+        } catch {}
+      }
+
+      try {
+        const startResponse = await fetch(`${apiBase}/api/oauth/freepi/device-code`, { headers });
+        const device = await startResponse.json();
+        if (modalDisposed) {
+          if (popup && !popup.closed) popup.close();
+          return;
+        }
+        if (!startResponse.ok || !device.device_code) {
+          if (popup && !popup.closed) popup.close();
+          throw new Error(device.error || 'Flow FreePi gagal dibuat');
+        }
+        verificationUrl = device.verification_uri_complete || device.verification_uri || '';
+        if (popup && !popup.closed && verificationUrl) popup.location.href = verificationUrl;
+
+        if (confirmCodeEl) confirmCodeEl.textContent = device.user_code || '--';
+        if (urlInput && verificationUrl) urlInput.value = verificationUrl;
+        if (statusPill) {
+          statusPill.textContent = 'Link Siap! Silakan Login';
+          statusPill.style.color = 'var(--lime)';
+        }
+        if (pollIndicator) pollIndicator.textContent = 'Menunggu login di freepi.ai...';
+        if (directLink && verificationUrl) {
+          directLink.href = verificationUrl;
+          directLink.style.display = 'inline-flex';
+        }
+        if (copyBtn && verificationUrl) {
+          copyBtn.disabled = false;
+          copyBtn.onclick = async () => {
+            try {
+              await copyText(verificationUrl);
+              copyBtn.textContent = 'Tersalin!';
+              setTimeout(() => { copyBtn.textContent = 'Salin Link'; }, 2000);
+              showToast('Link login FreePi berhasil disalin!', 'success');
+            } catch {
+              if (urlInput) {
+                urlInput.select();
+                document.execCommand('copy');
+                copyBtn.textContent = 'Tersalin!';
+                setTimeout(() => { copyBtn.textContent = 'Salin Link'; }, 2000);
+              }
+            }
+          };
+        }
+
+        const deadline = Date.now() + ((Number(device.expires_in) > 0 ? Number(device.expires_in) : 300) * 1000);
+        while (!modalDisposed && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, Math.max(2000, (Number(device.interval) || 2) * 1000)));
+          if (modalDisposed) return;
+          const pollResponse = await fetch(`${apiBase}/api/oauth/freepi/poll`, {
+            method: 'POST',
+            headers: { ...headers, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              deviceCode: device.device_code,
+              session: device.session || {},
+              name: form.querySelector('input[name="name"]')?.value || ''
+            })
+          });
+          const result = await pollResponse.json();
+          if (result.success) {
+            if (pollIndicator) {
+              pollIndicator.style.color = 'var(--lime)';
+              pollIndicator.textContent = `Berhasil terhubung${result.email ? ` sebagai ${result.email}` : ''}!`;
+            }
+            showToast('FreePi berhasil terhubung!', 'success');
+            setTimeout(() => finishOAuthConnect('freepi'), 750);
+            return;
+          }
+          if (!result.pending) throw new Error(result.error || 'Login FreePi gagal');
+          if (pollIndicator) pollIndicator.textContent = 'Menunggu persetujuan di browser freepi.ai...';
+        }
+        if (!modalDisposed) throw new Error('Login FreePi timeout');
+      } catch (err) {
+        if (popup && !popup.closed) popup.close();
+        if (!modalDisposed) {
+          if (statusPill) {
+            statusPill.style.color = 'var(--danger-text)';
+            statusPill.textContent = `Gagal: ${err.message}`;
+          }
+          if (urlInput) urlInput.value = `Gagal: ${err.message}`;
+        }
+      } finally {
+        polling = false;
+        if (!modalDisposed) {
+          btnStartFreePi.disabled = false;
+          btnStartFreePi.textContent = 'Generate Ulang Link';
+        }
+      }
+    };
+
+    btnStartFreePi.onclick = () => startFreePiFlow(false);
+    startFreePiFlow(true);
+  }
+
   // Dedicated OAuth flows persist through their exchange/device actions.
   const dedicatedOAuthProvider = provId === 'cline' || provId === 'clinepass' || provId === 'grok-cli' || provId === 'zcode';
-  if (provId === 'zcode' && submitBtn) {
+  if ((provId === 'zcode' || provId === 'freepi') && submitBtn) {
     submitBtn.style.display = 'none';
   } else if (provId === 'deepseek-web' && submitBtn) {
     submitBtn.textContent = 'Hubungkan DeepSeek Web';
@@ -5370,6 +6059,12 @@ async function openProviderModal(provId = 'antigravity') {
       authTypeToSave = 'apikey';
       dataObj.apiKey = values.apiKey;
       if (values.baseUrl) dataObj.baseUrl = values.baseUrl;
+      const psd = {};
+      if (values.poolMode && values.poolMode !== 'apikey') psd.poolMode = values.poolMode;
+      if (values.clientVersion && values.clientVersion.trim()) psd.clientVersion = values.clientVersion.trim();
+      if (Object.keys(psd).length > 0) {
+        dataObj.providerSpecificData = psd;
+      }
     }
 
     try {
@@ -5403,17 +6098,6 @@ async function openProviderModal(provId = 'antigravity') {
 }
 
 function bindProviderGroupActions() {
-  const mainAddBtn = document.querySelector('#btn-open-add-provider');
-  if (mainAddBtn) {
-    mainAddBtn.onclick = () => {
-      let target = lastViewedProvider || 'zcode';
-      if (window.location.hash.startsWith('#provider/')) {
-        target = window.location.hash.split('/')[1] || target;
-      }
-      openProviderModal(target);
-    };
-  }
-
   const addOpenAINodeBtn = document.querySelector('#btn-add-openai-node');
   if (addOpenAINodeBtn) {
     addOpenAINodeBtn.onclick = () => openCompatibleNodeModal('openai');
@@ -7793,44 +8477,28 @@ function sortRecentRequests(items) {
 
 function renderLogs(payload = {}) {
   const recent = sortRecentRequests(payload.recentRequests);
-  const initialCount = recent.length;
+  window.__owLogStreamSeed = recent;
 
   return `
     <div class="console-view-container">
-      <!-- 1. Header Toolbar Bar -->
-      <div class="console-header-card">
-        <div class="ui-row">
-          <div class="console-status-indicator">
-            <span class="pulse-dot emerald" id="console-stream-pulse-dot"></span>
-            <span id="console-stream-status-text">Live Request Stream</span>
+      <div class="ow-ls-plate">
+        <div class="ow-ls-head">
+          <div class="ow-ls-title">
+            <span class="material-symbols-outlined" style="color:#2cc4ea; font-size:20px;">manage_search</span>
+            <span>Log stream</span>
+            <span class="table-badge" id="console-inflight-badge">0 IN-FLIGHT</span>
           </div>
-          <span class="table-badge" id="console-buffer-count">${initialCount} reqs</span>
-        </div>
-
-        <div class="ui-row">
-          <button class="secondary-button" id="btn-console-pause" type="button">
-            <span class="ui-text-warning">⏸</span> Pause Stream
-          </button>
-          <button class="cancel-button" id="btn-console-clear" type="button">
-            <span class="material-symbols-outlined">delete</span> Clear
-          </button>
-        </div>
-      </div>
-
-      <!-- 2. Search & Multi-Segment Filter Bar -->
-      <div class="console-filter-bar">
-        <div class="console-search-wrapper">
-          <span class="material-symbols-outlined" style="font-size:16px; color:var(--muted);">search</span>
-          <input class="console-search-input" id="console-search-input" placeholder="Search by ID, model, status (e.g. 200, claude, post)..." />
-        </div>
-
-        <div class="ui-row">
-          <div class="console-tab-group" id="console-status-filter">
-            <button type="button" class="console-tab-btn active" data-filter="all">All</button>
-            <button type="button" class="console-tab-btn" data-filter="2xx">2xx OK</button>
-            <button type="button" class="console-tab-btn" data-filter="4xx/5xx">4xx/5xx</button>
+          <div class="ow-ls-live">
+            <span class="ow-ls-dot" id="console-stream-pulse-dot"></span>
+            <span id="console-stream-status-text">Live</span>
           </div>
+        </div>
 
+        <div class="ow-ls-controls">
+          <label class="ow-ls-search-box" for="console-search-input">
+            <span class="material-symbols-outlined" style="font-size:16px;">search</span>
+            <input class="ow-ls-search-input" id="console-search-input" placeholder="Filter lines (source, model, status...)" spellcheck="false" />
+          </label>
           <select class="console-prov-select" id="console-provider-filter">
             <option value="all" selected>All Providers</option>
             <option value="codex">Codex</option>
@@ -7838,92 +8506,39 @@ function renderLogs(payload = {}) {
             <option value="gemini">Google Gemini</option>
             <option value="openai">OpenAI</option>
             <option value="mistral">Mistral</option>
+            <option value="freepi">FreePi</option>
             <option value="custom">Custom Nodes</option>
           </select>
+          <button class="secondary-button" id="btn-console-pause" type="button">Pause</button>
+          <button class="danger-button" id="btn-console-clear" type="button">Clear</button>
         </div>
-      </div>
 
-      <!-- 3. Active In-Flight Requests Slot -->
-      <div id="console-active-container" class="console-active-grid" style="display:none; padding:10px 20px;"></div>
-
-      <!-- 4. Cyber Live Request Stream Table -->
-      <div class="console-table-card">
-        <div style="max-height: 560px; overflow-y: auto;" id="console-scroll-container">
-          <table class="console-stream-table">
-            <thead>
-              <tr>
-                <th style="width: 80px;">STATUS</th>
-                <th style="width: 250px;">METHOD &amp; ID</th>
-                <th>MODEL &amp; PROVIDER</th>
-                <th style="width: 90px; text-align: right;">TOKENS</th>
-                <th style="width: 85px; text-align: right;">LATENCY</th>
-                <th style="width: 80px; text-align: right;">SAVINGS</th>
-                <th style="width: 195px; text-align: right;">TIME</th>
-              </tr>
-            </thead>
-            <tbody id="console-terminal-body">
-              ${recent.length === 0 ? `
-                <tr id="console-empty-row">
-                  <td colspan="7" style="text-align: center; color: var(--muted); padding: 48px 14px; font-style: italic;">
-                    Waiting for live requests... Run a client completion to see real-time streaming traffic.
-                  </td>
-                </tr>
-              ` : recent.map((req, idx) => {
-                const timeStr = formatWIBTimestamp(req.timestamp);
-                const isErr = req.status === 'error' || String(req.status).startsWith('4') || String(req.status).startsWith('5');
-                const statusCode = (req.status === 'ok' || req.status === 'success') ? 200 : (req.status || 200);
-                const statusDotColor = isErr ? 'var(--danger-text)' : 'var(--emerald)';
-                const totalTokens = (req.promptTokens || 0) + (req.completionTokens || 0);
-                const latencySec = req.durationMs ? (req.durationMs / 1000).toFixed(2) + 's' : (req.latency ? req.latency : '1.42s');
-                const latNum = parseFloat(latencySec) || 0;
-                const latClass = latNum > 15 ? 'slow' : (latNum > 4 ? 'med' : 'fast');
-                const reqId = req.id || `${Date.now() - idx * 1000}-${req.model || 'chat'}`;
-                const provName = (req.provider || 'gateway').toLowerCase();
-                const costSavings = req.savings ? `$${req.savings.toFixed(2)}` : '$0.00';
-
-                return `
-                  <tr class="console-row" data-request-key="${escapeHtml(req.id || `${req.timestamp}|${req.provider}|${req.model}|${req.account || ''}`)}" data-status="${escapeHtml(String(statusCode))}" data-provider="${escapeHtml(provName)}" data-query="${escapeHtml(`${reqId} ${provName} ${req.model || ''} ${statusCode}`.toLowerCase())}" data-req='${escapeHtml(JSON.stringify(req))}'>
-                    <td>
-                      <span style="display:inline-flex; align-items:center; gap:6px; font-weight:700; color:${statusDotColor};">
-                        <span style="font-size:9px;">●</span> ${escapeHtml(String(statusCode))}
-                      </span>
-                    </td>
-                    <td>
-                      <span class="method-tag post">POST</span>
-                      <span class="ui-mono-muted">${escapeHtml(reqId)}</span>
-                    </td>
-                    <td>
-                      <div class="ui-row">
-                        <span class="prov-pill ${escapeHtml(provName.startsWith('openai-compatible') ? 'custom' : provName)}">
-                          ${escapeHtml(provName)}
-                        </span>
-                        <strong style="color:var(--text-bright); font-size:11.5px;">${escapeHtml(req.model || 'model')}</strong>
-                      </div>
-                    </td>
-                    <td style="text-align: right; color:var(--text);">
-                      ${totalTokens > 0 ? `${totalTokens.toLocaleString()} tok` : '--'}
-                    </td>
-                    <td style="text-align: right;">
-                      <span class="latency-badge ${latClass}">${escapeHtml(latencySec)}</span>
-                    </td>
-                    <td style="text-align: right;" class="ui-text-warning">
-                      ${escapeHtml(costSavings)}
-                    </td>
-                    <td style="text-align: right; font-size:10.5px;" class="ui-mono-muted">
-                      ${escapeHtml(timeStr)}
-                    </td>
-                  </tr>
-                `;
-              }).join('')}
-            </tbody>
-          </table>
+        <div class="ow-ls-levels" id="console-level-filters" role="group" aria-label="Levels">
+          <button type="button" class="ow-ls-level-btn" data-lv="debug" aria-pressed="false">
+            <span class="ow-ls-level-bar"></span> Debug <span class="ow-ls-level-count" id="lv-count-debug">0</span>
+          </button>
+          <button type="button" class="ow-ls-level-btn active" data-lv="info" aria-pressed="true">
+            <span class="ow-ls-level-bar"></span> Info <span class="ow-ls-level-count" id="lv-count-info">0</span>
+          </button>
+          <button type="button" class="ow-ls-level-btn active" data-lv="warn" aria-pressed="true">
+            <span class="ow-ls-level-bar"></span> Warn <span class="ow-ls-level-count" id="lv-count-warn">0</span>
+          </button>
+          <button type="button" class="ow-ls-level-btn active" data-lv="error" aria-pressed="true">
+            <span class="ow-ls-level-bar"></span> Error <span class="ow-ls-level-count" id="lv-count-error">0</span>
+          </button>
         </div>
-      </div>
 
-      <!-- 5. Footer Info Bar -->
-      <div class="console-footer-bar">
-        <span>Click row to open Payload Inspector drawer</span>
-        <span id="console-footer-count">Showing <strong>${initialCount}</strong> of ${initialCount}</span>
+        <div class="ow-ls-viewport">
+          <div class="ow-ls-scroll" id="console-scroll-container">
+            <div id="console-terminal-body"></div>
+          </div>
+          <button type="button" class="ow-ls-jump-btn" id="btn-ls-jump" style="display:none;"></button>
+        </div>
+
+        <div class="ow-ls-footer">
+          <span id="console-footer-count">0 of 0 lines</span>
+          <span id="console-footer-errors">0 errors</span>
+        </div>
       </div>
     </div>
   `;
@@ -8508,8 +9123,18 @@ function bindTopologyMap(payload = {}) {
   const overlay = document.querySelector('#topology-map-overlay');
   const statusHudEl = document.querySelector('#topo3d-live-hud');
   if (canvas && window.zyTopologyMap) {
+    window.__pendingTopologyMount = null;
     window.zyTopologyMap.mount(canvas, overlay, payload, topologyModelFilter, { statusHudEl });
     window.zyTopologyMap.setAutoOrbit(topologyAutoOrbit);
+  } else if (canvas) {
+    window.__pendingTopologyMount = {
+      canvas,
+      overlay,
+      payload,
+      filterModel: topologyModelFilter,
+      statusHudEl,
+      autoOrbit: topologyAutoOrbit
+    };
   }
 
   const filterSelect = document.querySelector('#topo3d-model-filter');
@@ -9511,14 +10136,6 @@ function bindCreateForm(name) {
   actionBtn.onclick = () => {
     if (name === 'keys') {
       openCreateKeyModal();
-      return;
-    }
-    if (name === 'providers') {
-      let target = lastViewedProvider || 'zcode';
-      if (window.location.hash.startsWith('#provider/')) {
-        target = window.location.hash.split('/')[1] || target;
-      }
-      openProviderModal(target);
       return;
     }
     if (name === 'aliases') {
@@ -12085,124 +12702,217 @@ function bindLogStream() {
 
   const terminalBody = document.querySelector('#console-terminal-body');
   const scrollContainer = document.querySelector('#console-scroll-container');
-  const activeContainer = document.querySelector('#console-active-container');
   const inflightBadge = document.querySelector('#console-inflight-badge');
-  const bufferCountEl = document.querySelector('#console-buffer-count');
   const footerCountEl = document.querySelector('#console-footer-count');
+  const footerErrorsEl = document.querySelector('#console-footer-errors');
   const statusText = document.querySelector('#console-stream-status-text');
   const pauseBtn = document.querySelector('#btn-console-pause');
   const clearBtn = document.querySelector('#btn-console-clear');
   const searchInput = document.querySelector('#console-search-input');
-  const filterBtns = document.querySelectorAll('#console-status-filter .console-tab-btn');
+  const levelBtns = document.querySelectorAll('#console-level-filters .ow-ls-level-btn');
   const providerSelect = document.querySelector('#console-provider-filter');
+  const jumpBtn = document.querySelector('#btn-ls-jump');
 
-  let activeFilter = 'all';
+  const activeLevels = new Set(['info', 'warn', 'error']);
   let activeProvider = 'all';
   let activeSearch = '';
+  let stickToBottom = true;
+  let openLineKey = null;
 
-  const filterRows = () => {
-    if (!terminalBody) return;
-    let visibleCount = 0;
-    const allRows = terminalBody.querySelectorAll('.console-row');
-    allRows.forEach((row) => {
-      const status = row.dataset.status || '';
-      const provider = (row.dataset.provider || '').toLowerCase();
-      const query = row.dataset.query || '';
+  const toLogLine = (req) => {
+    const rawStatus = String(req.status ?? '').trim().toLowerCase();
+    const numericStatus = Number(rawStatus);
+    const statusCode = (rawStatus === 'ok' || rawStatus === 'success')
+      ? 200
+      : (Number.isFinite(numericStatus) && numericStatus > 0 ? numericStatus : (rawStatus === 'error' || req.errorMessage ? 500 : 200));
+    let level = 'info';
+    if (rawStatus === 'error' || statusCode >= 500 || (req.errorMessage && statusCode < 400)) level = 'error';
+    else if (statusCode >= 400) level = 'warn';
+    else if (req.durationMs && req.durationMs < 15) level = 'debug';
 
-      let matchesFilter = true;
-      if (activeFilter === '2xx') matchesFilter = status.startsWith('2');
-      else if (activeFilter === '4xx/5xx') matchesFilter = status.startsWith('4') || status.startsWith('5') || status === 'error';
+    const prov = String(req.provider || 'gateway').toLowerCase();
+    const model = String(req.model || req.alias || 'chat');
+    const tok = (req.promptTokens || 0) + (req.completionTokens || 0);
+    const ms = req.durationMs ? `${Math.round(req.durationMs)}ms` : (req.latency || '--');
+    const timeStr = formatWIBTimestamp(req.timestamp).split(' ').pop() || formatWIBTimestamp(req.timestamp);
+    const key = String(req.id || `${req.timestamp}|${prov}|${model}|${req.account || ''}`);
+    return {
+      key,
+      time: timeStr,
+      level,
+      source: prov,
+      message: `POST /v1/chat ${statusCode} · ${model} · ${tok > 0 ? `${tok} tok · ` : ''}${ms}`,
+      raw: req
+    };
+  };
 
-      let matchesProv = true;
-      if (activeProvider !== 'all') {
-        if (activeProvider === 'custom') matchesProv = provider.startsWith('openai-compatible') || provider.startsWith('anthropic-compatible');
-        else matchesProv = provider.includes(activeProvider);
-      }
+  let allLines = (Array.isArray(window.__owLogStreamSeed) ? window.__owLogStreamSeed : [])
+    .slice(0, 200)
+    .reverse()
+    .map(toLogLine);
+  let pendingLines = [];
+  const seenKeys = new Set(allLines.map((l) => l.key));
 
-      const matchesSearch = !activeSearch || query.includes(activeSearch);
+  const hlText = (str) => {
+    const safe = escapeHtml(str);
+    if (!activeSearch) return safe;
+    const idx = str.toLowerCase().indexOf(activeSearch);
+    if (idx < 0) return safe;
+    const before = escapeHtml(str.slice(0, idx));
+    const match = escapeHtml(str.slice(idx, idx + activeSearch.length));
+    const after = escapeHtml(str.slice(idx + activeSearch.length));
+    return `${before}<mark class="ow-ls-mark">${match}</mark>${after}`;
+  };
 
-      const isVisible = matchesFilter && matchesProv && matchesSearch;
-      row.style.display = isVisible ? '' : 'none';
-      if (isVisible) visibleCount++;
-    });
-
-    if (footerCountEl) {
-      footerCountEl.innerHTML = `Showing <strong>${visibleCount}</strong> of ${allRows.length}`;
+  const updateJumpPill = () => {
+    if (!jumpBtn) return;
+    if (consoleIsPaused && pendingLines.length > 0) {
+      jumpBtn.style.display = 'inline-flex';
+      jumpBtn.textContent = `↓ ${pendingLines.length} new line${pendingLines.length === 1 ? '' : 's'}`;
+    } else if (!stickToBottom) {
+      jumpBtn.style.display = 'inline-flex';
+      jumpBtn.textContent = '↓ Jump to latest';
+    } else {
+      jumpBtn.style.display = 'none';
     }
   };
+
+  const renderLines = () => {
+    if (!terminalBody) return;
+    const lvCounts = { debug: 0, info: 0, warn: 0, error: 0 };
+    allLines.forEach((l) => { lvCounts[l.level] = (lvCounts[l.level] || 0) + 1; });
+    ['debug', 'info', 'warn', 'error'].forEach((lv) => {
+      const el = document.querySelector(`#lv-count-${lv}`);
+      if (el) el.textContent = String(lvCounts[lv] || 0);
+    });
+
+    const shown = allLines.filter((l) => {
+      if (!activeLevels.has(l.level)) return false;
+      if (activeProvider !== 'all') {
+        if (activeProvider === 'custom') {
+          if (!l.source.startsWith('openai-compatible') && !l.source.startsWith('anthropic-compatible')) return false;
+        } else if (!l.source.includes(activeProvider)) {
+          return false;
+        }
+      }
+      if (activeSearch && !`${l.source} ${l.message}`.toLowerCase().includes(activeSearch)) return false;
+      return true;
+    });
+
+    if (shown.length === 0) {
+      terminalBody.innerHTML = `<div style="padding:120px 16px; text-align:center; color:var(--muted); font-family:var(--sans); font-size:13px;">${allLines.length ? 'No lines match these filters' : 'Waiting for logs…'}</div>`;
+    } else {
+      terminalBody.innerHTML = shown.map((l) => `
+        <div role="button" tabindex="0" class="ow-ls-row ${l.level === 'error' ? 'is-error' : ''}" data-line-key="${escapeHtml(l.key)}">
+          <span class="ow-ls-time">${escapeHtml(l.time)}</span>
+          <span class="ow-ls-bar lv-${escapeHtml(l.level)}" aria-label="${escapeHtml(l.level)}"></span>
+          <span class="ow-ls-line"><span class="ow-ls-source">${hlText(l.source)}</span>  ${hlText(l.message)}</span>
+        </div>
+      `).join('');
+
+      terminalBody.querySelectorAll('[data-line-key]').forEach((row) => {
+        const openDetail = () => {
+          const line = allLines.find((x) => x.key === row.dataset.lineKey);
+          if (line) openPayloadInspectorDrawer(line.raw);
+        };
+        row.onclick = openDetail;
+        row.onkeydown = (e) => {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDetail(); }
+        };
+      });
+    }
+
+    if (footerCountEl) footerCountEl.textContent = `${shown.length} of ${allLines.length} lines`;
+    if (footerErrorsEl) footerErrorsEl.textContent = `${lvCounts.error} error${lvCounts.error === 1 ? '' : 's'}`;
+    if (stickToBottom && scrollContainer) scrollContainer.scrollTop = scrollContainer.scrollHeight;
+    updateJumpPill();
+  };
+
+  if (scrollContainer) {
+    scrollContainer.addEventListener('scroll', () => {
+      const atEnd = scrollContainer.scrollHeight - scrollContainer.scrollTop - scrollContainer.clientHeight < 14;
+      if (atEnd !== stickToBottom) {
+        stickToBottom = atEnd;
+        updateJumpPill();
+      }
+    });
+  }
 
   if (searchInput) {
     searchInput.oninput = () => {
       activeSearch = searchInput.value.trim().toLowerCase();
-      filterRows();
+      renderLines();
     };
   }
 
-  filterBtns.forEach((btn) => {
+  levelBtns.forEach((btn) => {
     btn.onclick = () => {
-      filterBtns.forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
-      activeFilter = btn.dataset.filter;
-      filterRows();
+      const lv = btn.dataset.lv;
+      if (activeLevels.has(lv)) activeLevels.delete(lv);
+      else activeLevels.add(lv);
+      btn.classList.toggle('active', activeLevels.has(lv));
+      btn.setAttribute('aria-pressed', activeLevels.has(lv) ? 'true' : 'false');
+      renderLines();
     };
   });
 
   if (providerSelect) {
     providerSelect.onchange = () => {
       activeProvider = providerSelect.value;
-      filterRows();
+      renderLines();
     };
   }
 
+  const setPausedState = (paused) => {
+    consoleIsPaused = paused;
+    if (pauseBtn) pauseBtn.textContent = paused ? 'Resume' : 'Pause';
+    if (statusText) statusText.textContent = paused ? 'Paused' : 'Live';
+    const pulseDot = document.querySelector('#console-stream-pulse-dot');
+    if (pulseDot) pulseDot.classList.toggle('paused', paused);
+    if (!paused) {
+      if (pendingLines.length > 0) {
+        allLines = [...allLines, ...pendingLines].slice(-200);
+        pendingLines = [];
+      }
+      stickToBottom = true;
+      renderLines();
+    } else {
+      updateJumpPill();
+    }
+  };
+
   if (pauseBtn) {
-    pauseBtn.onclick = () => {
-      consoleIsPaused = !consoleIsPaused;
-      pauseBtn.innerHTML = consoleIsPaused
-        ? '<span class="ui-text-success" style="font-size:10px; margin-right:4px;">▶</span> Resume Stream'
-        : '<span class="ui-text-warning" style="font-size:10px; margin-right:4px;">⏸</span> Pause Stream';
-      if (statusText) statusText.textContent = consoleIsPaused ? 'Stream Paused' : 'Live Request Stream';
-      const pulseDot = document.querySelector('#console-stream-pulse-dot');
-      if (pulseDot) {
-        pulseDot.classList.toggle('paused', consoleIsPaused);
-        pulseDot.classList.toggle('emerald', !consoleIsPaused);
+    pauseBtn.onclick = () => setPausedState(!consoleIsPaused);
+  }
+  if (jumpBtn) {
+    jumpBtn.onclick = () => {
+      if (consoleIsPaused) setPausedState(false);
+      else {
+        stickToBottom = true;
+        if (scrollContainer) scrollContainer.scrollTop = scrollContainer.scrollHeight;
+        updateJumpPill();
       }
     };
   }
-
-  if (clearBtn && terminalBody) {
+  if (clearBtn) {
     clearBtn.onclick = () => {
-      terminalBody.innerHTML = `
-        <tr id="console-empty-row">
-          <td colspan="7" style="text-align: center; color: var(--muted); padding: 48px 14px; font-style: italic;">
-            Terminal buffer cleared. Listening on live stream...
-          </td>
-        </tr>
-      `;
-      if (bufferCountEl) bufferCountEl.textContent = '0 reqs';
-      if (footerCountEl) footerCountEl.innerHTML = 'Showing <strong>0</strong> of 0';
+      allLines = [];
+      pendingLines = [];
+      seenKeys.clear();
+      openLineKey = null;
+      renderLines();
     };
   }
 
-  // Row Click -> Payload Inspector Drawer
-  const attachRowClicks = () => {
-    if (!terminalBody) return;
-    terminalBody.querySelectorAll('.console-row').forEach((row) => {
-      row.onclick = () => {
-        let reqData = {};
-        try { reqData = JSON.parse(row.dataset.req || '{}'); } catch {}
-        openPayloadInspectorDrawer(reqData);
-      };
-    });
-  };
-  attachRowClicks();
+  renderLines();
 
   // Subscribe to live SSE usage stream
   const streamPath = '/api/usage/stream';
   const fallbackStreamPath = '/translator/console-logs/stream';
+  void fallbackStreamPath;
   const handleLogStream = (payload) => {
     if (!terminalBody || !document.body.contains(terminalBody)) return;
 
-    // 1. In-flight active requests
     const activeList = Array.isArray(payload.activeRequests) ? payload.activeRequests : [];
     const totalActive = activeList.reduce((sum, item) => sum + (item.count || 0), 0);
     if (inflightBadge) {
@@ -12210,98 +12920,27 @@ function bindLogStream() {
       inflightBadge.className = `table-badge ${totalActive > 0 ? 'active' : ''}`;
     }
 
-    // 2. Append completed requests to the console table.
-    if (!consoleIsPaused && Array.isArray(payload.recentRequests) && payload.recentRequests.length > 0) {
-      let addedAny = false;
+    if (Array.isArray(payload.recentRequests) && payload.recentRequests.length > 0) {
       const recent = sortRecentRequests(payload.recentRequests);
-      // Process from oldest to newest so newest ends up at the top
+      const newlyArrived = [];
       for (let i = recent.length - 1; i >= 0; i--) {
         const topReq = recent[i];
-        if (!topReq) continue;
-        const requestKey = String(topReq.id || `${topReq.timestamp}|${topReq.provider}|${topReq.model}|${topReq.account || ''}`);
-        const escapedKey = (typeof CSS !== 'undefined' && typeof CSS.escape === 'function')
-          ? CSS.escape(requestKey)
-          : requestKey.replace(/["\\]/g, '\\$&');
-        if (terminalBody.querySelector(`tr[data-request-key="${escapedKey}"]`)) {
-          continue;
-        }
-
+        const timeStr = formatWIBTimestamp(topReq.timestamp);
+        const line = toLogLine(topReq, timeStr);
+        if (seenKeys.has(line.key)) continue;
+        seenKeys.add(line.key);
+        newlyArrived.push(line);
+      }
+      if (newlyArrived.length > 0) {
         const emptyRow = terminalBody.querySelector('#console-empty-row');
         if (emptyRow) emptyRow.remove();
-
-        const timeStr = formatWIBTimestamp(topReq.timestamp);
-        const isErr = topReq.status === 'error' || String(topReq.status).startsWith('4') || String(topReq.status).startsWith('5');
-        const statusCode = (topReq.status === 'ok' || topReq.status === 'success') ? 200 : (topReq.status || 200);
-        const statusDotColor = isErr ? 'var(--danger-text)' : 'var(--emerald)';
-        const totalTokens = (topReq.promptTokens || 0) + (topReq.completionTokens || 0);
-        const latencySec = topReq.durationMs ? (topReq.durationMs / 1000).toFixed(2) + 's' : (topReq.latency ? topReq.latency : '1.78s');
-        const latNum = parseFloat(latencySec) || 0;
-        const latClass = latNum > 15 ? 'slow' : (latNum > 4 ? 'med' : 'fast');
-        const reqId = topReq.id || `${Date.now()}-${topReq.model || 'chat'}`;
-        const provName = (topReq.provider || 'gateway').toLowerCase();
-        const costSavings = topReq.savings ? `$${topReq.savings.toFixed(2)}` : '$0.00';
-
-        const row = document.createElement('tr');
-        row.className = `console-row live-stream-row ${isErr ? 'live-row-err' : 'live-row-ok'}`;
-        row.dataset.requestKey = requestKey;
-        row.dataset.status = String(statusCode);
-        row.dataset.provider = provName;
-        row.dataset.query = `${reqId} ${provName} ${topReq.model || ''} ${statusCode}`.toLowerCase();
-        row.dataset.req = JSON.stringify(topReq);
-        row.innerHTML = `
-          <td>
-            <span style="display:inline-flex; align-items:center; gap:6px; font-weight:700; color:${statusDotColor};">
-              <span class="live-dot-ping" style="font-size:9px;">●</span> ${escapeHtml(String(statusCode))}
-            </span>
-          </td>
-          <td>
-            <span class="method-tag post">POST</span>
-            <span class="ui-mono-muted">${escapeHtml(reqId)}</span>
-          </td>
-          <td>
-            <div class="ui-row">
-              <span class="prov-pill ${escapeHtml(provName.startsWith('openai-compatible') ? 'custom' : provName)}">
-                ${escapeHtml(provName)}
-              </span>
-              <strong style="color:var(--text-bright); font-size:11.5px;">${escapeHtml(topReq.model || 'model')}</strong>
-            </div>
-          </td>
-          <td style="text-align: right; color:var(--text);">
-            ${totalTokens > 0 ? `${totalTokens.toLocaleString()} tok` : '--'}
-          </td>
-          <td style="text-align: right;">
-            <span class="latency-badge ${latClass}">${escapeHtml(latencySec)}</span>
-          </td>
-          <td style="text-align: right;" class="ui-text-warning">
-            ${escapeHtml(costSavings)}
-          </td>
-          <td style="text-align: right; font-size:10.5px;" class="ui-mono-muted">
-            ${escapeHtml(timeStr)}
-          </td>
-        `;
-
-        row.onclick = () => {
-          let reqData = {};
-          try { reqData = JSON.parse(row.dataset.req || '{}'); } catch {}
-          openPayloadInspectorDrawer(reqData);
-        };
-
-        terminalBody.insertBefore(row, terminalBody.firstChild);
-        addedAny = true;
-      }
-
-      if (addedAny) {
-        // Keep buffer capped at 100 entries
-        const allRows = terminalBody.querySelectorAll('.console-row');
-        if (allRows.length > 100) {
-          for (let i = 100; i < allRows.length; i++) {
-            allRows[i].remove();
-          }
+        if (consoleIsPaused) {
+          pendingLines.push(...newlyArrived);
+          updateJumpPill();
+        } else {
+          allLines = [...allLines, ...newlyArrived].slice(-200);
+          renderLines();
         }
-
-        if (bufferCountEl) bufferCountEl.textContent = `${terminalBody.querySelectorAll('.console-row').length} reqs`;
-        if (scrollContainer) scrollContainer.scrollTop = 0;
-        filterRows();
       }
     }
   };
@@ -12453,6 +13092,10 @@ function setView(name) {
     document.querySelector('#generic-title').textContent = data[1];
     document.querySelector('#generic-subtitle').textContent = data[2];
     document.querySelector('#generic-action').textContent = data[3];
+    const genericActionBtn = document.querySelector('#generic-action-button');
+    if (genericActionBtn) {
+      genericActionBtn.style.display = (baseName === 'providers' || name.startsWith('provider/')) ? 'none' : '';
+    }
     const actionIcon = document.querySelector('#generic-action-button .material-symbols-outlined');
     if (actionIcon) actionIcon.textContent = baseName === 'topology' ? 'refresh' : 'add';
     renderView(name);
@@ -13283,19 +13926,44 @@ async function loadOverview() {
 
     // 4. Routing Success Rate Card V2
     const totalReqsNum = Number(usagePayload.totalRequests ?? recentReqs.length ?? 0);
+    const totalToksNum = Number(usagePayload.totalTokens ?? ((Number(usagePayload.promptTokens || 0) + Number(usagePayload.completionTokens || 0)) || 0));
     const sloRateEl = document.querySelector('#slo-rate-value');
+    const sloBreakdownEl = document.querySelector('#hero-slo-breakdown');
     const sloTotalEl = document.querySelector('#slo-total-reqs');
     const sloTotalSub = document.querySelector('#slo-total-sub');
     const sloLatencyEl = document.querySelector('#slo-avg-latency');
+    const heroStatProv = document.querySelector('#hero-stat-providers');
+    const heroStatTok = document.querySelector('#hero-stat-tokens');
+    const heroStatKeys = document.querySelector('#hero-stat-keys');
+    const heroStatLast = document.querySelector('#hero-stat-last');
 
     if (sloTotalEl) sloTotalEl.textContent = `${totalReqsNum} Reqs`;
     if (sloTotalSub) sloTotalSub.textContent = `${totalReqsNum} Total`;
+    if (heroStatProv) {
+      const activeConnsCount = Array.isArray(meshProviders) ? meshProviders.filter((c) => Number(c.isActive) === 1).length : 0;
+      heroStatProv.textContent = `${totalUpstreamProviders.size} Prov · ${activeConnsCount} Acct`;
+    }
+    if (heroStatTok) {
+      heroStatTok.textContent = totalToksNum >= 1000 ? `${(totalToksNum / 1000).toFixed(1)}K tok` : `${totalToksNum} tok`;
+    }
+    if (heroStatKeys) {
+      const activeKeysCount = Array.isArray(keysPayload?.keys) ? keysPayload.keys.filter((k) => Number(k.isActive) !== 0).length : 0;
+      heroStatKeys.textContent = `${activeKeysCount} Gateway Key${activeKeysCount === 1 ? '' : 's'}`;
+    }
 
     const overviewStreamBox = document.querySelector('#overview-recent-stream-box');
     if (recentReqs.length > 0) {
       const errCount = recentReqs.filter((r) => r.status === 'error' || String(r.status).startsWith('4') || String(r.status).startsWith('5')).length;
-      const successRate = (((recentReqs.length - errCount) / recentReqs.length) * 100).toFixed(2);
+      const okCount = recentReqs.length - errCount;
+      const successRate = ((okCount / recentReqs.length) * 100).toFixed(2);
       if (sloRateEl) sloRateEl.textContent = `${successRate}%`;
+      if (sloBreakdownEl) sloBreakdownEl.textContent = `${okCount} ok • ${errCount} err`;
+      if (heroStatLast) {
+        const latest = recentReqs[0];
+        const latestModel = latest?.model || latest?.alias || latest?.provider || 'routed';
+        const latestStatus = latest?.status || '200';
+        heroStatLast.textContent = `${latestModel} (${latestStatus})`;
+      }
 
       const validDurations = recentReqs.filter((r) => r.durationMs && r.durationMs > 0);
       const avgDuration = validDurations.length > 0 ? validDurations.reduce((sum, r) => sum + r.durationMs, 0) / validDurations.length : 0;
@@ -14497,3 +15165,367 @@ function startMeshProviderSync() {
 }
 
 startMeshProviderSync();
+
+// ─────────────────────────────────────────────────────────────
+// Universal Modern Glassmorphic <select> Enhancer
+// ─────────────────────────────────────────────────────────────
+(() => {
+  let activePortal = null;
+
+  const closeActivePortal = () => {
+    if (!activePortal) return;
+    const { menu, wrap, onDocClick, onKey, onScroll } = activePortal;
+    document.removeEventListener('mousedown', onDocClick, true);
+    document.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('scroll', onScroll, true);
+    window.removeEventListener('resize', closeActivePortal);
+    wrap.classList.remove('open');
+    menu.remove();
+    activePortal = null;
+  };
+
+  function enhanceSelectElement(selectEl) {
+    if (!selectEl || selectEl.tagName !== 'SELECT') return;
+    if (selectEl.multiple || selectEl.dataset.nativeSelect === 'true') return;
+    if (selectEl.dataset.zySelectEnhanced === '1') return;
+    if (selectEl.closest('.zy-select-wrap')) return;
+
+    selectEl.dataset.zySelectEnhanced = '1';
+
+    const wrap = document.createElement('div');
+    const isCompact = selectEl.classList.contains('console-prov-select') || selectEl.closest('.ui-row');
+    wrap.className = `zy-select-wrap${isCompact ? ' zy-select-compact' : ''}`;
+    if (selectEl.style.flex) wrap.style.flex = selectEl.style.flex;
+    if (selectEl.style.minWidth) wrap.style.minWidth = selectEl.style.minWidth;
+
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.className = 'zy-select-trigger';
+    trigger.innerHTML = `<span class="zy-select-label"></span><span class="zy-select-caret">&#9662;</span>`;
+
+    const labelSpan = trigger.querySelector('.zy-select-label');
+
+    const syncTrigger = () => {
+      const opt = selectEl.options[selectEl.selectedIndex];
+      labelSpan.textContent = opt ? opt.textContent : (selectEl.getAttribute('placeholder') || 'Select...');
+      trigger.disabled = Boolean(selectEl.disabled);
+      wrap.style.display = selectEl.style.display === 'none' ? 'none' : '';
+    };
+
+    selectEl.parentNode.insertBefore(wrap, selectEl);
+    wrap.appendChild(selectEl);
+    wrap.appendChild(trigger);
+    selectEl.classList.add('zy-select-native');
+    syncTrigger();
+
+    selectEl.addEventListener('change', syncTrigger);
+    const selectObserver = new MutationObserver(syncTrigger);
+    selectObserver.observe(selectEl, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['disabled', 'style']
+    });
+
+    trigger.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (selectEl.disabled) return;
+
+      if (activePortal && activePortal.selectEl === selectEl) {
+        closeActivePortal();
+        return;
+      }
+      closeActivePortal();
+
+      const menu = document.createElement('div');
+      menu.className = 'zy-select-portal-menu';
+
+      const allOpts = Array.from(selectEl.options);
+      const hasSearch = allOpts.length > 6;
+
+      let searchInput = null;
+      if (hasSearch) {
+        const searchWrap = document.createElement('div');
+        searchWrap.className = 'zy-select-portal-search-wrap';
+        searchInput = document.createElement('input');
+        searchInput.type = 'text';
+        searchInput.className = 'zy-select-portal-search';
+        searchInput.placeholder = 'Cari...';
+        searchWrap.appendChild(searchInput);
+        menu.appendChild(searchWrap);
+      }
+
+      const listEl = document.createElement('div');
+      listEl.className = 'zy-select-portal-list';
+      menu.appendChild(listEl);
+
+      const renderOptions = (q = '') => {
+        const cleanQ = q.trim().toLowerCase();
+        listEl.innerHTML = '';
+        let count = 0;
+
+        const appendOptBtn = (opt) => {
+          const text = opt.textContent || '';
+          if (cleanQ && !text.toLowerCase().includes(cleanQ) && !String(opt.value).toLowerCase().includes(cleanQ)) {
+            return;
+          }
+          count++;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          const isSelected = opt.index === selectEl.selectedIndex;
+          btn.className = `zy-select-portal-opt${isSelected ? ' selected' : ''}`;
+          btn.disabled = Boolean(opt.disabled);
+          btn.innerHTML = `<span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(text)}</span>${isSelected ? '<span class="alias-combo-check">&#10003;</span>' : ''}`;
+          btn.onclick = () => {
+            if (opt.disabled) return;
+            const changed = selectEl.value !== opt.value;
+            selectEl.value = opt.value;
+            syncTrigger();
+            closeActivePortal();
+            if (changed) {
+              selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+              selectEl.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+          };
+          listEl.appendChild(btn);
+        };
+
+        Array.from(selectEl.children).forEach((child) => {
+          if (child.tagName === 'OPTGROUP') {
+            const groupOpts = Array.from(child.children).filter((o) => o.tagName === 'OPTION');
+            const matching = groupOpts.filter((o) => !cleanQ || (o.textContent || '').toLowerCase().includes(cleanQ));
+            if (matching.length > 0) {
+              const gLabel = document.createElement('div');
+              gLabel.className = 'alias-combo-group';
+              gLabel.textContent = child.label || '';
+              listEl.appendChild(gLabel);
+              matching.forEach(appendOptBtn);
+            }
+          } else if (child.tagName === 'OPTION') {
+            appendOptBtn(child);
+          }
+        });
+
+        if (count === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'alias-combo-empty';
+          empty.textContent = 'Tidak ada pilihan cocok';
+          listEl.appendChild(empty);
+        }
+      };
+
+      renderOptions('');
+      document.body.appendChild(menu);
+      wrap.classList.add('open');
+
+      const rect = trigger.getBoundingClientRect();
+      const menuWidth = Math.max(rect.width, 200);
+      const maxLeft = Math.max(8, window.innerWidth - menuWidth - 8);
+      menu.style.width = `${Math.min(menuWidth, window.innerWidth - 16)}px`;
+      menu.style.left = `${Math.min(rect.left, maxLeft)}px`;
+
+      const menuHeight = Math.min(menu.offsetHeight || 300, 320);
+      const spaceBelow = window.innerHeight - rect.bottom - 10;
+      const spaceAbove = rect.top - 10;
+      if (spaceBelow < menuHeight && spaceAbove > spaceBelow) {
+        menu.style.top = `${Math.max(8, rect.top - menuHeight - 6)}px`;
+      } else {
+        menu.style.top = `${Math.min(window.innerHeight - menuHeight - 8, rect.bottom + 6)}px`;
+      }
+
+      if (searchInput) {
+        searchInput.addEventListener('input', () => renderOptions(searchInput.value));
+        setTimeout(() => searchInput.focus(), 0);
+      }
+
+      const onDocClick = (ev) => {
+        if (!menu.contains(ev.target) && !wrap.contains(ev.target)) {
+          closeActivePortal();
+        }
+      };
+      const onKey = (ev) => {
+        if (ev.key === 'Escape') {
+          ev.stopPropagation();
+          closeActivePortal();
+        }
+      };
+      const onScroll = (ev) => {
+        if (menu.contains(ev.target)) return;
+        closeActivePortal();
+      };
+
+      document.addEventListener('mousedown', onDocClick, true);
+      document.addEventListener('keydown', onKey, true);
+      window.addEventListener('scroll', onScroll, true);
+      window.addEventListener('resize', closeActivePortal);
+
+      activePortal = { selectEl, menu, wrap, onDocClick, onKey, onScroll };
+    });
+  }
+
+  function enhanceAllSelects(root = document) {
+    if (!root || !root.querySelectorAll) return;
+    root.querySelectorAll('select').forEach(enhanceSelectElement);
+  }
+
+  const domObserver = new MutationObserver((mutations) => {
+    for (const m of mutations) {
+      for (const node of m.addedNodes) {
+        if (node.nodeType !== 1) continue;
+        if (node.tagName === 'SELECT') {
+          enhanceSelectElement(node);
+        } else if (node.querySelectorAll) {
+          enhanceAllSelects(node);
+        }
+      }
+    }
+  });
+
+  if (document.body) {
+    enhanceAllSelects(document.body);
+    domObserver.observe(document.body, { childList: true, subtree: true });
+  } else {
+    document.addEventListener('DOMContentLoaded', () => {
+      enhanceAllSelects(document.body);
+      domObserver.observe(document.body, { childList: true, subtree: true });
+    });
+  }
+})();
+
+// ─────────────────────────────────────────────────────────────
+// Interactive Cursor Rim-Light & Smoke Cursor Trail
+// ─────────────────────────────────────────────────────────────
+(() => {
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    return;
+  }
+  const GLASS_SELECTOR = '.card, .provider-card, .bento-card, .prov-modal-card, .alias-modal-card, .cyber-modal-card';
+  let rafGlassPending = false;
+  let lastEvent = null;
+
+  const updateGlassCoords = () => {
+    rafGlassPending = false;
+    const e = lastEvent;
+    if (!e || !e.target || !e.target.closest) return;
+    const surface = e.target.closest(GLASS_SELECTOR);
+    if (!surface) return;
+    const rect = surface.getBoundingClientRect();
+    surface.style.setProperty('--glass-mx', `${Math.round(e.clientX - rect.left)}px`);
+    surface.style.setProperty('--glass-my', `${Math.round(e.clientY - rect.top)}px`);
+  };
+
+  const canvas = document.createElement('canvas');
+  canvas.id = 'zy-smoke-trail';
+  const ctx = canvas.getContext('2d');
+  const mountCanvas = () => {
+    if (!canvas.parentNode && document.body) document.body.appendChild(canvas);
+  };
+  if (document.body) mountCanvas();
+  else document.addEventListener('DOMContentLoaded', mountCanvas);
+
+  let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  const resizeCanvas = () => {
+    dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    canvas.width = Math.floor(window.innerWidth * dpr);
+    canvas.height = Math.floor(window.innerHeight * dpr);
+    if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  };
+  resizeCanvas();
+  window.addEventListener('resize', resizeCanvas, { passive: true });
+
+  const particles = [];
+  const MAX_PARTICLES = 90;
+  let lastX = null;
+  let lastY = null;
+  let loopRunning = false;
+
+  const spawnSmoke = (x, y, vx, vy) => {
+    if (particles.length >= MAX_PARTICLES) particles.shift();
+    particles.push({
+      x: x + (Math.random() - 0.5) * 6,
+      y: y + (Math.random() - 0.5) * 6,
+      vx: vx * 0.12 + (Math.random() - 0.5) * 0.55,
+      vy: vy * 0.12 - 0.35 - Math.random() * 0.45,
+      radius: 10 + Math.random() * 12,
+      growth: 0.45 + Math.random() * 0.4,
+      life: 1,
+      decay: 0.018 + Math.random() * 0.012,
+      rot: Math.random() * Math.PI * 2,
+      vRot: (Math.random() - 0.5) * 0.04
+    });
+  };
+
+  const renderSmoke = () => {
+    if (!ctx) return;
+    ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+
+    const isLight = document.documentElement.dataset.theme === 'light';
+    ctx.globalCompositeOperation = isLight ? 'source-over' : 'lighter';
+
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.x += p.vx;
+      p.y += p.vy;
+      p.vx *= 0.97;
+      p.vy = p.vy * 0.97 - 0.015;
+      p.radius += p.growth;
+      p.rot += p.vRot;
+      p.life -= p.decay;
+
+      if (p.life <= 0) {
+        particles.splice(i, 1);
+        continue;
+      }
+
+      const alpha = p.life * p.life * (isLight ? 0.16 : 0.22);
+      const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.radius);
+      if (isLight) {
+        grad.addColorStop(0, `rgba(59, 130, 246, ${alpha})`);
+        grad.addColorStop(0.5, `rgba(100, 116, 139, ${alpha * 0.55})`);
+        grad.addColorStop(1, 'rgba(100, 116, 139, 0)');
+      } else {
+        grad.addColorStop(0, `rgba(186, 230, 253, ${alpha})`);
+        grad.addColorStop(0.45, `rgba(96, 165, 250, ${alpha * 0.55})`);
+        grad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      }
+
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    if (particles.length > 0) {
+      requestAnimationFrame(renderSmoke);
+    } else {
+      loopRunning = false;
+    }
+  };
+
+  window.addEventListener('pointermove', (e) => {
+    lastEvent = e;
+    const x = e.clientX;
+    const y = e.clientY;
+    const vx = lastX === null ? 0 : x - lastX;
+    const vy = lastY === null ? 0 : y - lastY;
+    lastX = x;
+    lastY = y;
+
+    const dist = Math.hypot(vx, vy);
+    const count = dist > 18 ? 3 : (dist > 4 ? 2 : 1);
+    for (let i = 0; i < count; i++) {
+      const t = (i + 1) / count;
+      spawnSmoke(x - vx * (1 - t), y - vy * (1 - t), vx, vy);
+    }
+
+    if (!loopRunning) {
+      loopRunning = true;
+      requestAnimationFrame(renderSmoke);
+    }
+    if (!rafGlassPending) {
+      rafGlassPending = true;
+      requestAnimationFrame(updateGlassCoords);
+    }
+  }, { passive: true });
+})();

@@ -24,7 +24,7 @@
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" />
     <link rel="stylesheet" href="https://fonts.googleapis.com/icon?family=Material+Icons" />
-    <link rel="stylesheet" href="./styles.css?v=2.15.1" />
+    <link rel="stylesheet" href="./styles.css?v=2.15.23" />
   </head>
   <body>
     <canvas id="liquid-glass-canvas" aria-hidden="true"></canvas>
@@ -200,17 +200,19 @@
           <!-- BENTO ROW 1: HERO GATEWAY STATUS + SMOOTH AREA TREND CHART -->
           <div class="bento-top-row">
             <article class="card bento-hero-card">
-              <div class="bento-hero-top">
+              <div class="bento-hero-top" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
                 <span class="overview-hero-pill">
                   <span class="pulse-dot emerald"></span>
                   <span id="zyrouter-version-badge" class="zyrouter-version-text">Zyrouter v1.8.4</span>
                 </span>
+                <span class="kicker" id="hero-slo-label">ROUTING SUCCESS RATE</span>
               </div>
 
               <div class="bento-hero-body">
                 <div class="bento-hero-metrics">
-                  <div class="bento-hero-primary">
+                  <div class="bento-hero-primary" style="display:flex; align-items:baseline; gap:10px; flex-wrap:wrap;">
                     <span class="bento-hero-slo" id="slo-rate-value">--</span>
+                    <span class="ui-mono-muted" id="hero-slo-breakdown" style="font-size:12px;">0 ok &bull; 0 err</span>
                   </div>
                   <div class="bento-hero-subline">
                     <span class="bento-metric-chip">
@@ -220,6 +222,25 @@
                     <span class="bento-metric-chip" id="slo-avg-latency">-- avg</span>
                     <span class="bento-metric-chip" id="slo-total-reqs">0 Reqs</span>
                     <span class="bento-sr-only" id="slo-total-sub">0 Total</span>
+                  </div>
+                </div>
+
+                <div class="bento-hero-stat-grid">
+                  <div class="bento-hero-stat-tile">
+                    <span class="bento-hero-stat-label">Fabric Nodes</span>
+                    <strong class="bento-hero-stat-val" id="hero-stat-providers">--</strong>
+                  </div>
+                  <div class="bento-hero-stat-tile">
+                    <span class="bento-hero-stat-label">Total Tokens</span>
+                    <strong class="bento-hero-stat-val" id="hero-stat-tokens">--</strong>
+                  </div>
+                  <div class="bento-hero-stat-tile">
+                    <span class="bento-hero-stat-label">Active Keys</span>
+                    <strong class="bento-hero-stat-val" id="hero-stat-keys">--</strong>
+                  </div>
+                  <div class="bento-hero-stat-tile">
+                    <span class="bento-hero-stat-label">Latest Route</span>
+                    <strong class="bento-hero-stat-val" id="hero-stat-last">Idle</strong>
                   </div>
                 </div>
               </div>
@@ -424,8 +445,8 @@
         </section>
       </main>
     </div>
-    <script type="module" src="./liquid-scene.js?v=2.15.1"></script>
-    <script type="module" src="./topology-map.js?v=2.15.1"></script>
-    <script src="./app.js?v=2.15.1"></script>
+    <script type="module" src="./liquid-scene.js?v=2.15.23"></script>
+    <script type="module" src="./topology-map.js?v=2.15.23"></script>
+    <script src="./app.js?v=2.15.23"></script>
   </body>
 </html>

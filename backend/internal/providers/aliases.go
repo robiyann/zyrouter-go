@@ -36,6 +36,7 @@ var ProviderAliasMap = map[string]string{
 	"fal":            "fal-ai",
 	"fish":           "fish-audio",
 	"fl":             "featherless",
+	"fp":             "freepi",
 	"fw":             "fireworks",
 	"gb":             "grok-cli",
 	"gc":             "gemini-cli",
@@ -102,16 +103,16 @@ func ResolveAlias(alias string) string {
 
 // CanonicalDefaultAliasMap maps canonical provider IDs to their primary default alias.
 var CanonicalDefaultAliasMap = map[string]string{
-	"opencode":         "oc",
-	"opencode-go":      "ocg",
-	"antigravity":      "ag",
-	"codex":            "cx",
-	"github":           "gh",
-	"claude":           "cc",
-	"kiro":             "kr",
-	"qoder":            "qd",
-	"mimo-free":        "mmf",
-	"xiaomi-mimo":      "mimo",
+	"opencode":    "oc",
+	"opencode-go": "ocg",
+	"antigravity": "ag",
+	"codex":       "cx",
+	"github":      "gh",
+	"claude":      "cc",
+	"kiro":        "kr",
+	"qoder":       "qd",
+	"mimo-free":   "mmf",
+	"xiaomi-mimo": "mimo",
 }
 
 // GetDefaultProviderAlias returns the default routing prefix alias for a canonical provider.

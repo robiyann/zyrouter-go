@@ -12,23 +12,24 @@ import (
 
 // Request holds all inputs for an executor.
 type Request struct {
-	Ctx            context.Context
-	Client         *http.Client
-	Config         *providers.ProviderConfig
-	APIKey         string
-	Body           []byte
-	IsStream       bool
-	ClaudeClient   bool // /v1/messages client: downstream expects Claude Messages
-	TranslateResp  bool
-	ConnectionID   string    // for OAuth refresh by fallback
-	SessionID      string            // client session / conversation id
-	ProjectID      string            // for gemini-native (antigravity)
-	ConnData       map[string]any    // connection providerSpecificData
-	ModelName      string            // extracted model name
-	Endpoint       string            // custom URL override (azure)
-	ResponseBuf    io.Writer         // writer to capture response text for token estimation & logging
-	StartTime      time.Time         // request start time for TTFT tracking
-	TTFT           *int64            // pointer to TTFT metric (ms to first chunk)
+	Ctx           context.Context
+	Client        *http.Client
+	Config        *providers.ProviderConfig
+	APIKey        string
+	Body          []byte
+	IsStream      bool
+	ClaudeClient  bool // /v1/messages client: downstream expects Claude Messages
+	TranslateResp bool
+	ConnectionID  string         // for OAuth refresh by fallback
+	SessionID     string         // client session / conversation id
+	ProjectID     string         // for gemini-native (antigravity)
+	ConnData      map[string]any // connection providerSpecificData
+	ModelName     string         // extracted model name
+	PublicModel   string         // client-facing public alias / requested model
+	Endpoint      string         // custom URL override (azure)
+	ResponseBuf   io.Writer      // writer to capture response text for token estimation & logging
+	StartTime     time.Time      // request start time for TTFT tracking
+	TTFT          *int64         // pointer to TTFT metric (ms to first chunk)
 }
 
 // markTTFT stamps the time-to-first-token on the first emitted chunk, once.

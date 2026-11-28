@@ -72,3 +72,34 @@ func TestAdminUsageHistoryCursorUsesFriendlyMetadata(t *testing.T) {
 		t.Fatalf("metadata was not extracted: %#v", item)
 	}
 }
+
+func TestAdminUsageHistoryCursorIncludesErrorRequestDetails(t *testing.T) {
+	database, err := OpenDatabase(filepath.Join(t.TempDir(), "usage-admin-errors.sqlite"))
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	defer database.Close()
+
+	if _, err := database.Exec(`INSERT INTO usageHistory (timestamp, provider, model, promptTokens, completionTokens, status, meta) VALUES ('2026-09-29T12:00:00Z', 'provider', 'ok-model', 3, 5, '200', '{}')`); err != nil {
+		t.Fatalf("insert usage row: %v", err)
+	}
+	errData := `{"statusCode":429,"latency":{"total":55},"proxy":"Direct","strategy":"fallback","errorMessage":"rate limited"}`
+	if _, err := database.Exec(`INSERT INTO requestDetails (id, timestamp, provider, model, connectionId, status, data) VALUES ('err-cursor-1', '2026-09-29T12:05:00.000Z', 'provider', 'err-model', 'conn-err', 'error', ?)`, errData); err != nil {
+		t.Fatalf("insert error detail: %v", err)
+	}
+
+	result, err := NewRepo(database).GetAdminUsageHistoryCursor(10, "", "", "")
+	if err != nil {
+		t.Fatalf("get admin usage history: %v", err)
+	}
+	items := result["items"].([]map[string]any)
+	if len(items) != 2 {
+		t.Fatalf("expected 2 items (success + error), got %#v", result)
+	}
+	if items[0]["status"] != "429" || items[0]["errorMessage"] != "rate limited" {
+		t.Fatalf("expected newest item to be 429 error, got %#v", items[0])
+	}
+	if items[1]["status"] != "200" {
+		t.Fatalf("expected second item to be 200 success, got %#v", items[1])
+	}
+}

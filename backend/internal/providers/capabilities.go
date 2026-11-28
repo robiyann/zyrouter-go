@@ -31,36 +31,36 @@ var DefaultCapabilities = Capabilities{
 }
 
 var modelCapabilities = map[string]Capabilities{
-	"claude-opus-5":                  {Vision: true, Reasoning: true, Search: true, Tools: true},
-	"claude-opus-5-thinking":         {Vision: true, Reasoning: true, Search: true, Tools: true},
-	"claude-opus-5-agentic":          {Vision: true, Reasoning: true, Search: true, Tools: true},
-	"claude-opus-5-thinking-agentic": {Vision: true, Reasoning: true, Search: true, Tools: true},
-	"claude-opus-4.6":                {Vision: true, Reasoning: true, Search: true, Tools: true},
-	"claude-opus-4.7":                {Vision: true, Reasoning: true, Search: true, Tools: true},
-	"claude-opus-4-7":                {Vision: true, Reasoning: true, Search: true, Tools: true},
-	"claude-opus-4.8":                {Vision: true, Reasoning: true, Search: true, Tools: true},
-	"claude-opus-4-6":                {Vision: true, Reasoning: true, Search: true, Tools: true},
-	"claude-opus-4-8":                {Vision: true, Reasoning: true, Search: true, Tools: true},
-	"claude-opus-4.8-thinking":       {Vision: true, Reasoning: true, Search: true, Tools: true},
-	"claude-opus-4-8-thinking":       {Vision: true, Reasoning: true, Search: true, Tools: true},
-	"claude-sonnet-4.6":              {Vision: true, Reasoning: true, Search: true, Tools: true},
-	"claude-sonnet-4-6":              {Vision: true, Reasoning: true, Search: true, Tools: true},
-	"claude-sonnet-5":                {Vision: true, Reasoning: true, Search: true, Tools: true},
-	"claude-sonnet-5-thinking":       {Vision: true, Reasoning: true, Search: true, Tools: true},
-	"claude-sonnet-5-agentic":        {Vision: true, Reasoning: true, Search: true, Tools: true},
+	"claude-opus-5":                    {Vision: true, Reasoning: true, Search: true, Tools: true},
+	"claude-opus-5-thinking":           {Vision: true, Reasoning: true, Search: true, Tools: true},
+	"claude-opus-5-agentic":            {Vision: true, Reasoning: true, Search: true, Tools: true},
+	"claude-opus-5-thinking-agentic":   {Vision: true, Reasoning: true, Search: true, Tools: true},
+	"claude-opus-4.6":                  {Vision: true, Reasoning: true, Search: true, Tools: true},
+	"claude-opus-4.7":                  {Vision: true, Reasoning: true, Search: true, Tools: true},
+	"claude-opus-4-7":                  {Vision: true, Reasoning: true, Search: true, Tools: true},
+	"claude-opus-4.8":                  {Vision: true, Reasoning: true, Search: true, Tools: true},
+	"claude-opus-4-6":                  {Vision: true, Reasoning: true, Search: true, Tools: true},
+	"claude-opus-4-8":                  {Vision: true, Reasoning: true, Search: true, Tools: true},
+	"claude-opus-4.8-thinking":         {Vision: true, Reasoning: true, Search: true, Tools: true},
+	"claude-opus-4-8-thinking":         {Vision: true, Reasoning: true, Search: true, Tools: true},
+	"claude-sonnet-4.6":                {Vision: true, Reasoning: true, Search: true, Tools: true},
+	"claude-sonnet-4-6":                {Vision: true, Reasoning: true, Search: true, Tools: true},
+	"claude-sonnet-5":                  {Vision: true, Reasoning: true, Search: true, Tools: true},
+	"claude-sonnet-5-thinking":         {Vision: true, Reasoning: true, Search: true, Tools: true},
+	"claude-sonnet-5-agentic":          {Vision: true, Reasoning: true, Search: true, Tools: true},
 	"claude-sonnet-5-thinking-agentic": {Vision: true, Reasoning: true, Search: true, Tools: true},
-	"gpt-image-1":                    {ImageOutput: true},
-	"glm-4.6v":                       {Vision: true, Reasoning: true, Tools: true},
-	"vision-model":                   {Vision: true, Reasoning: true, Tools: true},
-	"coder-model":                    {Reasoning: true, Tools: true},
-	"kimi-k3":                        {Vision: true, VideoInput: true, Reasoning: true, Tools: true},
-	"k3":                             {Vision: true, VideoInput: true, Reasoning: true, Tools: true},
-	"kimi-for-coding":                {Vision: true, VideoInput: true, Reasoning: true, Tools: true},
-	"kimi-for-coding-highspeed":      {Vision: true, VideoInput: true, Reasoning: true, Tools: true},
-	"kimi-k2.7-code":                 {Vision: true, VideoInput: true, Reasoning: true, Tools: true},
-	"kimi-k2.7-code-highspeed":       {Vision: true, VideoInput: true, Reasoning: true, Tools: true},
-	"union-alpha":                 {Vision: true, Reasoning: true, Tools: true},
-	"union-alpha-free":            {Vision: true, Reasoning: true, Tools: true},
+	"gpt-image-1":                      {ImageOutput: true},
+	"glm-4.6v":                         {Vision: true, Reasoning: true, Tools: true},
+	"vision-model":                     {Vision: true, Reasoning: true, Tools: true},
+	"coder-model":                      {Reasoning: true, Tools: true},
+	"kimi-k3":                          {Vision: true, VideoInput: true, Reasoning: true, Tools: true},
+	"k3":                               {Vision: true, VideoInput: true, Reasoning: true, Tools: true},
+	"kimi-for-coding":                  {Vision: true, VideoInput: true, Reasoning: true, Tools: true},
+	"kimi-for-coding-highspeed":        {Vision: true, VideoInput: true, Reasoning: true, Tools: true},
+	"kimi-k2.7-code":                   {Vision: true, VideoInput: true, Reasoning: true, Tools: true},
+	"kimi-k2.7-code-highspeed":         {Vision: true, VideoInput: true, Reasoning: true, Tools: true},
+	"union-alpha":                      {Vision: true, Reasoning: true, Tools: true},
+	"union-alpha-free":                 {Vision: true, Reasoning: true, Tools: true},
 }
 
 var providerCapabilities = map[string]map[string]Capabilities{
@@ -105,18 +105,18 @@ var providerCapabilities = map[string]map[string]Capabilities{
 func init() {
 	kiroGpt56 := Capabilities{Vision: true, Reasoning: true, Search: true, Tools: true}
 	providerCapabilities["kiro"] = map[string]Capabilities{
-		"gpt-5.6-sol":                  kiroGpt56,
-		"gpt-5.6-terra":                kiroGpt56,
-		"gpt-5.6-luna":                 kiroGpt56,
-		"gpt-5.6-sol-thinking":         kiroGpt56,
-		"gpt-5.6-terra-thinking":       kiroGpt56,
-		"gpt-5.6-luna-thinking":        kiroGpt56,
-		"gpt-5.6-sol-agentic":          kiroGpt56,
-		"gpt-5.6-terra-agentic":        kiroGpt56,
-		"gpt-5.6-luna-agentic":         kiroGpt56,
-		"gpt-5.6-sol-thinking-agentic": kiroGpt56,
+		"gpt-5.6-sol":                    kiroGpt56,
+		"gpt-5.6-terra":                  kiroGpt56,
+		"gpt-5.6-luna":                   kiroGpt56,
+		"gpt-5.6-sol-thinking":           kiroGpt56,
+		"gpt-5.6-terra-thinking":         kiroGpt56,
+		"gpt-5.6-luna-thinking":          kiroGpt56,
+		"gpt-5.6-sol-agentic":            kiroGpt56,
+		"gpt-5.6-terra-agentic":          kiroGpt56,
+		"gpt-5.6-luna-agentic":           kiroGpt56,
+		"gpt-5.6-sol-thinking-agentic":   kiroGpt56,
 		"gpt-5.6-terra-thinking-agentic": kiroGpt56,
-		"gpt-5.6-luna-thinking-agentic": kiroGpt56,
+		"gpt-5.6-luna-thinking-agentic":  kiroGpt56,
 	}
 }
 
@@ -234,6 +234,8 @@ var patternCapabilities = []patternCapability{
 
 	{"*hunyuan*", Capabilities{Reasoning: true, Tools: true}},
 	{"hy3*", Capabilities{Reasoning: true, Tools: true}},
+	{"*hy4*", Capabilities{Reasoning: true, Tools: true}},
+	{"*solar-mini*", Capabilities{Reasoning: true, Tools: true}},
 	{"*step-*", Capabilities{Reasoning: true, Tools: true}},
 	{"*nemotron*", Capabilities{Reasoning: true, Tools: true}},
 	{"*ling-*", Capabilities{Reasoning: true, Tools: true}},
@@ -254,6 +256,8 @@ func GetModelTokenLimits(model string) (contextWindow int, maxOutput int) {
 	m := strings.ToLower(model)
 
 	switch {
+	case strings.Contains(m, "deepseek-v4-1-flash") || strings.Contains(m, "zai-glm-5-3-flash"):
+		return 1048576, 8192
 	case strings.Contains(m, "union-alpha"):
 		return 262144, 131072
 	case strings.Contains(m, "gemini-1.5") || strings.Contains(m, "gemini-2.0") || strings.Contains(m, "gemini-2.5") || strings.Contains(m, "gemini-3"):
@@ -264,7 +268,7 @@ func GetModelTokenLimits(model string) (contextWindow int, maxOutput int) {
 		return 128000, 16384
 	case strings.Contains(m, "o1") || strings.Contains(m, "o3"):
 		return 200000, 100000
-	case strings.Contains(m, "deepseek") || strings.Contains(m, "qwen") || strings.Contains(m, "glm") || strings.Contains(m, "kimi"):
+	case strings.Contains(m, "deepseek") || strings.Contains(m, "qwen") || strings.Contains(m, "glm") || strings.Contains(m, "kimi") || strings.Contains(m, "gpt-oss-20b") || strings.Contains(m, "ling-") || strings.Contains(m, "solar-mini") || strings.Contains(m, "hy4"):
 		return 131072, 8192
 	default:
 		return 128000, 4096

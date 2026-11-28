@@ -343,6 +343,38 @@ func TestHandleFetchProviderConnectionModels_IncludesCatalog(t *testing.T) {
 	}
 }
 
+func TestHandleFetchProviderConnectionModels_FreePiUsesLocalCatalog(t *testing.T) {
+	repo, cleanup := setupAdminTestDB(t)
+	defer cleanup()
+
+	h := NewAdminHandler(repo)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/providers/freepi/models", nil)
+	chiCtx := chi.NewRouteContext()
+	chiCtx.URLParams.Add("id", "freepi")
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, chiCtx))
+	rec := httptest.NewRecorder()
+
+	h.HandleFetchProviderConnectionModels(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var payload struct {
+		Provider  string           `json:"provider"`
+		Models    []map[string]any `json:"models"`
+		Inventory map[string]any   `json:"inventory"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("failed to decode: %v", err)
+	}
+	if payload.Inventory["liveFetchAttempted"] != false {
+		t.Fatalf("expected liveFetchAttempted=false for freepi, got %#v", payload.Inventory["liveFetchAttempted"])
+	}
+	if len(payload.Models) != 10 {
+		t.Fatalf("expected 10 freepi catalog models, got %d", len(payload.Models))
+	}
+}
+
 func TestHandleTestProviderModel_Validation(t *testing.T) {
 	repo, cleanup := setupAdminTestDB(t)
 	defer cleanup()
