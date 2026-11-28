@@ -9234,7 +9234,7 @@ async function renderView(name) {
         topology: () => request('/api/topology/map'),
         usage: async () => {
           const [stats, history] = await Promise.all([
-            request('/api/usage/stats?period=all&days=all'),
+            request('/api/usage/stats?period=all&days=all&includeRecent=0'),
             request(`/api/usage/history?limit=${usageRecentPageSize}&cursor=${encodeURIComponent(usageHistoryCursor)}`).catch(() => ({ items: [], hasMore: false, nextCursor: '' }))
           ]);
           usageHistoryNextCursor = history.nextCursor || '';
@@ -15403,11 +15403,16 @@ startMeshProviderSync();
   const GLASS_SELECTOR = '.card, .provider-card, .bento-card, .prov-modal-card, .alias-modal-card, .cyber-modal-card';
   let rafGlassPending = false;
   let lastEvent = null;
+  let lastGlassX = -999;
+  let lastGlassY = -999;
 
   const updateGlassCoords = () => {
     rafGlassPending = false;
     const e = lastEvent;
     if (!e || !e.target || !e.target.closest) return;
+    if (Math.abs(e.clientX - lastGlassX) < 6 && Math.abs(e.clientY - lastGlassY) < 6) return;
+    lastGlassX = e.clientX;
+    lastGlassY = e.clientY;
     const surface = e.target.closest(GLASS_SELECTOR);
     if (!surface) return;
     const rect = surface.getBoundingClientRect();
@@ -15424,21 +15429,43 @@ startMeshProviderSync();
   if (document.body) mountCanvas();
   else document.addEventListener('DOMContentLoaded', mountCanvas);
 
-  let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
   const resizeCanvas = () => {
-    dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-    canvas.width = Math.floor(window.innerWidth * dpr);
-    canvas.height = Math.floor(window.innerHeight * dpr);
-    if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
   };
   resizeCanvas();
   window.addEventListener('resize', resizeCanvas, { passive: true });
 
+  const makeSmokeSprite = (isLight) => {
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const g = c.getContext('2d');
+    if (g) {
+      const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      if (isLight) {
+        grad.addColorStop(0, 'rgba(59, 130, 246, 0.16)');
+        grad.addColorStop(0.5, 'rgba(100, 116, 139, 0.09)');
+        grad.addColorStop(1, 'rgba(100, 116, 139, 0)');
+      } else {
+        grad.addColorStop(0, 'rgba(186, 230, 253, 0.22)');
+        grad.addColorStop(0.45, 'rgba(96, 165, 250, 0.12)');
+        grad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      }
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 64, 64);
+    }
+    return c;
+  };
+  const spriteDark = makeSmokeSprite(false);
+  const spriteLight = makeSmokeSprite(true);
+
   const particles = [];
-  const MAX_PARTICLES = 90;
+  const MAX_PARTICLES = 24;
   let lastX = null;
   let lastY = null;
   let loopRunning = false;
+  let lastSmokeFrame = 0;
 
   const spawnSmoke = (x, y, vx, vy) => {
     if (particles.length >= MAX_PARTICLES) particles.shift();
@@ -15448,29 +15475,32 @@ startMeshProviderSync();
       vx: vx * 0.12 + (Math.random() - 0.5) * 0.55,
       vy: vy * 0.12 - 0.35 - Math.random() * 0.45,
       radius: 10 + Math.random() * 12,
-      growth: 0.45 + Math.random() * 0.4,
+      growth: 0.55 + Math.random() * 0.4,
       life: 1,
-      decay: 0.018 + Math.random() * 0.012,
-      rot: Math.random() * Math.PI * 2,
-      vRot: (Math.random() - 0.5) * 0.04
+      decay: 0.032 + Math.random() * 0.015
     });
   };
 
-  const renderSmoke = () => {
+  const renderSmoke = (now) => {
     if (!ctx) return;
-    ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    if (now - lastSmokeFrame < 32) {
+      requestAnimationFrame(renderSmoke);
+      return;
+    }
+    lastSmokeFrame = now;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
 
     const isLight = document.documentElement.dataset.theme === 'light';
+    const sprite = isLight ? spriteLight : spriteDark;
     ctx.globalCompositeOperation = isLight ? 'source-over' : 'lighter';
 
     for (let i = particles.length - 1; i >= 0; i--) {
       const p = particles[i];
       p.x += p.vx;
       p.y += p.vy;
-      p.vx *= 0.97;
-      p.vy = p.vy * 0.97 - 0.015;
+      p.vx *= 0.96;
+      p.vy = p.vy * 0.96 - 0.02;
       p.radius += p.growth;
-      p.rot += p.vRot;
       p.life -= p.decay;
 
       if (p.life <= 0) {
@@ -15478,23 +15508,11 @@ startMeshProviderSync();
         continue;
       }
 
-      const alpha = p.life * p.life * (isLight ? 0.16 : 0.22);
-      const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.radius);
-      if (isLight) {
-        grad.addColorStop(0, `rgba(59, 130, 246, ${alpha})`);
-        grad.addColorStop(0.5, `rgba(100, 116, 139, ${alpha * 0.55})`);
-        grad.addColorStop(1, 'rgba(100, 116, 139, 0)');
-      } else {
-        grad.addColorStop(0, `rgba(186, 230, 253, ${alpha})`);
-        grad.addColorStop(0.45, `rgba(96, 165, 250, ${alpha * 0.55})`);
-        grad.addColorStop(1, 'rgba(56, 189, 248, 0)');
-      }
-
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.globalAlpha = p.life * p.life;
+      const d = p.radius * 2;
+      ctx.drawImage(sprite, p.x - p.radius, p.y - p.radius, d, d);
     }
+    ctx.globalAlpha = 1;
 
     if (particles.length > 0) {
       requestAnimationFrame(renderSmoke);
@@ -15513,15 +15531,12 @@ startMeshProviderSync();
     lastY = y;
 
     const dist = Math.hypot(vx, vy);
-    const count = dist > 18 ? 3 : (dist > 4 ? 2 : 1);
-    for (let i = 0; i < count; i++) {
-      const t = (i + 1) / count;
-      spawnSmoke(x - vx * (1 - t), y - vy * (1 - t), vx, vy);
-    }
-
-    if (!loopRunning) {
-      loopRunning = true;
-      requestAnimationFrame(renderSmoke);
+    if (dist > 6) {
+      spawnSmoke(x, y, vx, vy);
+      if (!loopRunning) {
+        loopRunning = true;
+        requestAnimationFrame(renderSmoke);
+      }
     }
     if (!rafGlassPending) {
       rafGlassPending = true;

@@ -286,6 +286,10 @@ func (h *AdminHandler) HandleHealthCheckProviderConnections(w http.ResponseWrite
 			strategyProxyPoolID = strat.ProxyPoolID
 		}
 	}
+	nodeBaseURL := ""
+	if _, nodeData, nErr := h.repo.GetProviderNodeByID(canonical); nErr == nil && nodeData != nil {
+		nodeBaseURL = strings.TrimRight(strings.TrimSpace(nodeData.BaseURL), "/")
+	}
 
 	results := make([]connectionHealthResult, len(targets))
 	sem := make(chan struct{}, 4) // bounded concurrency across separate accounts
@@ -301,6 +305,9 @@ func (h *AdminHandler) HandleHealthCheckProviderConnections(w http.ResponseWrite
 			connData := &chat.ConnectionData{}
 			if strings.TrimSpace(c.Data) != "" {
 				_ = json.Unmarshal([]byte(c.Data), connData)
+			}
+			if strings.TrimSpace(connData.BaseURL) == "" && nodeBaseURL != "" {
+				connData.BaseURL = nodeBaseURL
 			}
 			if connData.ProxyPoolID == "" && strategyProxyPoolID != "" {
 				connData.ProxyPoolID = strategyProxyPoolID
@@ -583,22 +590,40 @@ func buildAuthenticProbeRequest(
 		return req, true
 	}
 
-	// OpenAI-compatible providers with safe /models endpoint
+	// Custom Anthropic-compatible nodes
+	if strings.HasPrefix(provider, "anthropic-compatible-") && baseOverride != "" {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, deriveHealthModelsURL(baseOverride), nil)
+		if err != nil {
+			return nil, false
+		}
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("anthropic-version", "2023-06-01")
+		if conn.AuthType == "oauth" {
+			req.Header.Set("Authorization", "Bearer "+cred)
+		} else {
+			req.Header.Set("x-api-key", cred)
+		}
+		return req, true
+	}
+
+	// OpenAI-compatible & known API providers with safe /models endpoint
 	if cfg, ok := providers.KnownProviders[provider]; ok {
 		modelsURL := ""
 		if baseOverride != "" {
 			modelsURL = deriveHealthModelsURL(baseOverride)
-		} else if strings.Contains(cfg.BaseURL, "/chat/completions") {
-			modelsURL = strings.Replace(cfg.BaseURL, "/chat/completions", "/models", 1)
+		} else if strings.TrimSpace(cfg.BaseURL) != "" {
+			modelsURL = deriveHealthModelsURL(cfg.BaseURL)
 		}
-		if modelsURL != "" && (cfg.AuthHeader == "" || strings.EqualFold(cfg.AuthHeader, "Authorization")) {
+		if modelsURL != "" {
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, modelsURL, nil)
 			if err != nil {
 				return nil, false
 			}
 			req.Header.Set("Accept", "application/json")
 			if cred != "" && !cfg.NoAuth {
-				if strings.EqualFold(cfg.AuthScheme, "raw") {
+				if strings.EqualFold(cfg.AuthHeader, "x-api-key") {
+					req.Header.Set("x-api-key", cred)
+				} else if strings.EqualFold(cfg.AuthScheme, "raw") {
 					req.Header.Set("Authorization", cred)
 				} else {
 					req.Header.Set("Authorization", "Bearer "+cred)
@@ -609,6 +634,19 @@ func buildAuthenticProbeRequest(
 			}
 			return req, true
 		}
+	}
+
+	// Custom OpenAI-compatible nodes or any provider with an explicit baseUrl
+	if baseOverride != "" {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, deriveHealthModelsURL(baseOverride), nil)
+		if err != nil {
+			return nil, false
+		}
+		req.Header.Set("Accept", "application/json")
+		if cred != "" {
+			req.Header.Set("Authorization", "Bearer "+cred)
+		}
+		return req, true
 	}
 
 	return nil, false
