@@ -827,12 +827,25 @@ func (h *AdminHandler) HandleFetchProviderConnectionModels(w http.ResponseWriter
 	} else if canonical == "freepi" {
 		// FreePi does not expose GET /v1/models (returns 404); use local catalog + custom models.
 		liveFetchAttempted = false
-	} else if baseUrl != "" {
+	} else if baseUrl != "" && (canonical != "zcode-pass" || conn != nil) {
 		liveFetchAttempted = true
-		client := &http.Client{Timeout: 10 * time.Second}
-		url := strings.TrimRight(baseUrl, "/") + "/models"
-		req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, url, nil)
+		client := http.DefaultClient
+		modelsURL := strings.TrimRight(baseUrl, "/") + "/models"
+		var staticHeaders map[string]string
+		var err error
+		if canonical == "zcode-pass" {
+			client, modelsURL, staticHeaders, err = h.zcodePassInventoryRoute(conn, baseUrl)
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		var req *http.Request
 		if err == nil {
+			req, err = http.NewRequestWithContext(ctx, http.MethodGet, modelsURL, nil)
+		}
+		if err == nil {
+			for key, value := range staticHeaders {
+				req.Header.Set(key, value)
+			}
 			if apiKey != "" {
 				req.Header.Set("Authorization", "Bearer "+apiKey)
 			}
@@ -919,6 +932,25 @@ func (h *AdminHandler) HandleFetchProviderConnectionModels(w http.ResponseWriter
 			"sourceCounts":       sourceCounts,
 		},
 	})
+}
+
+// zcodePassInventoryRoute uses the same account and proxy settings as chat,
+// with the read-only model inventory as the upstream target.
+func (h *AdminHandler) zcodePassInventoryRoute(conn *models.ProviderConnection, baseURL string) (*http.Client, string, map[string]string, error) {
+	router, ok := h.chatTester.(*chat.ChatHandler)
+	if !ok {
+		router = chat.NewChatHandler(h.repo)
+	}
+	_, connData, err := router.GetBestConnection(conn.Provider, conn.ID, nil, "")
+	if err != nil {
+		return nil, "", nil, err
+	}
+	connData.BaseURL = strings.TrimSuffix(strings.TrimRight(baseURL, "/"), "/chat/completions") + "/models"
+	cfg, err := router.GetProviderConfig(conn.Provider, connData)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	return router.GetClientForConnection(connData), cfg.BaseURL, cfg.StaticHeaders, nil
 }
 
 func fetchAntigravityAvailableModels(ctx context.Context, repo *db.Repo, conn *models.ProviderConnection, connData map[string]any) ([]string, int, bool) {

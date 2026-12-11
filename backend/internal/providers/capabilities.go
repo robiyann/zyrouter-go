@@ -64,6 +64,11 @@ var modelCapabilities = map[string]Capabilities{
 }
 
 var providerCapabilities = map[string]map[string]Capabilities{
+	"zcode-pass": {
+		"glm-5.4":       {Vision: true, Reasoning: true, Tools: true},
+		"glm-5.3":       {Reasoning: true, Tools: true},
+		"glm-5.3-flash": {Vision: true, Reasoning: true, Tools: true},
+	},
 	"nvidia": {
 		"minimaxai/minimax-m2.7":        {Reasoning: true, Tools: true},
 		"minimaxai/minimax-m3":          {Vision: true, Reasoning: true, Tools: true},

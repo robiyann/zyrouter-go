@@ -1,5 +1,10 @@
 # Zyrouter Unified Changelog
 
+### 2026-12-12 · ZCode Pass
+
+- Add ZCode Pass as a separate built-in provider for Z.ai GLM Coding Plan API keys, with the standard account rotation and proxy routing.
+- Register GLM 5.4, GLM 5.3, and GLM 5.3 Flash in the ZCode Pass model catalog.
+
 ### 2026-12-11 · Built-in provider selection
 
 - Enable Mistral, ZCode, and Antigravity by default and show the enabled built-in catalog in the dashboard.

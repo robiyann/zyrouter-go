@@ -148,6 +148,43 @@ func TestBuiltInProviderAllowlistPreservesCustomNodes(t *testing.T) {
 	}
 }
 
+func TestZCodePassInventoryUsesConfiguredProxy(t *testing.T) {
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		target, path := r.Header.Get("X-Relay-Target"), r.Header.Get("X-Relay-Path")
+		if r.Method != http.MethodGet || target != "https://api.z.ai" || path != "/api/coding/paas/v4/models" {
+			t.Errorf("unexpected upstream inventory route: %s %s%s", r.Method, target, path)
+		}
+		if r.Header.Get("Authorization") != "Bearer mock-coding-plan-key" {
+			t.Error("model inventory request is missing the account's bearer credential")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"data":[{"id":"mock-live-inventory-model"}]}`)
+	}))
+	defer proxy.Close()
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+	pool, err := repo.InsertProxyPool(db.ProxyPoolData{Name: "Coding Plan test proxy", Type: "vercel", ProxyURL: proxy.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(map[string]any{"apiKey": "mock-coding-plan-key", "proxyPoolId": pool["id"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(`INSERT INTO providerConnections (id, provider, authType, isActive, data, createdAt, updatedAt)
+		VALUES ('coding-plan-test', 'zcode-pass', 'apikey', 1, ?, '2026-01-01', '2026-01-01')`, string(data)); err != nil {
+		t.Fatal(err)
+	}
+	router := chi.NewRouter()
+	SetupRoutes(router, repo, nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/providers/zcode-pass/models", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "mock-live-inventory-model") {
+		t.Fatalf("proxied live model was not returned: %d %s", rec.Code, rec.Body)
+	}
+}
+
 func TestAuthLogoutRejectsCrossOriginBrowserRequest(t *testing.T) {
 	database, cleanup := setupTestDB(t)
 	defer cleanup()

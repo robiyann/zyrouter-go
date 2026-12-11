@@ -167,7 +167,7 @@ try {
     const headers = { 'Content-Type': 'application/json', Cookie: cookieHeader };
     const catalog = await fetch(`${baseUrl}/api/providers?summary=1`, { headers });
     assert.equal(catalog.status, 200);
-    assert.deepEqual((await catalog.json()).enabledBuiltInProviders, ['antigravity', 'mistral', 'zcode']);
+    assert.deepEqual((await catalog.json()).enabledBuiltInProviders, ['antigravity', 'mistral', 'zcode', 'zcode-pass']);
 
     const topology = await fetch(`${baseUrl}/api/topology/map`, { headers });
     assert.equal(topology.status, 200);

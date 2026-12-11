@@ -1028,6 +1028,11 @@ var OfficialProviderModels = map[string][]string{
 		"glm-5.3",
 		"glm-5.3-flash",
 	},
+	"zcode-pass": {
+		"glm-5.4",
+		"glm-5.3",
+		"glm-5.3-flash",
+	},
 }
 
 func init() {

@@ -28,6 +28,9 @@ func Provider(repo Resolver, provider string) string {
 		}
 	}
 	lower := strings.ToLower(provider)
+	if lower == "zcode-pass" {
+		return "ZCode Pass"
+	}
 	if strings.HasPrefix(lower, "anthropic-compatible-") {
 		return "Anthropic Compatible"
 	}
