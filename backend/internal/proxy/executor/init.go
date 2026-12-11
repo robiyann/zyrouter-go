@@ -79,4 +79,5 @@ func RegisterAll() {
 	Register("zed", func() Executor { return ForwardOpenAI })
 	Register("deepseek-web", func() Executor { return ForwardDeepSeekWeb })
 	Register("zcode", func() Executor { return ForwardZcode })
+	Register("zcode-pass", func() Executor { return ForwardOpenAI })
 }

@@ -245,10 +245,12 @@ Environment variables can be supplied via `.env` or systemd / PM2:
 | `PORT` | HTTP Server port | `20128` |
 | `DB_PATH` | Path to SQLite database | `./data/zyrouter.sqlite` |
 | `FRONTEND_DIR` | Directory holding static dashboard assets | `./frontend` |
-| `ENABLED_PROVIDERS` | Comma-separated allowlist for built-in provider routing and the dashboard catalog | `antigravity,mistral,zcode` |
+| `ENABLED_PROVIDERS` | Comma-separated allowlist for built-in provider routing and the dashboard catalog | `antigravity,mistral,zcode,zcode-pass` |
 | `CF_EDGE_SHARED_SECRET` | Shared secret header for Cloudflare Edge Worker | `""` |
 
 Custom OpenAI-compatible and Anthropic-compatible nodes have their own settings. Changing the built-in allowlist takes effect when the server restarts and preserves existing connection and alias records.
+
+In **Providers → ZCode Pass**, add a GLM Coding Plan API key, then publish a model alias for `glm-5.4`, `glm-5.3`, or `glm-5.3-flash`. Use multiple connections and select **Round Robin** to rotate keys. The provider and account proxy settings are available in the same view. Installations with an explicit `ENABLED_PROVIDERS` list need to include `zcode-pass`. [Z.ai GLM Coding Plan quick start](https://docs.z.ai/devpack/quick-start)
 
 ---
 

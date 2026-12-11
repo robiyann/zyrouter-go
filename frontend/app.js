@@ -1068,6 +1068,21 @@ const BUILTIN_PROVIDER_CATALOG = [
     "alias": "zc"
   },
   {
+    "id": "zcode-pass",
+    "name": "ZCode Pass",
+    "desc": "Z.ai GLM Coding Plan via API key",
+    "icon": "⚡",
+    "category": "apikey",
+    "authType": "apikey",
+    "keyPlaceholder": "GLM Coding Plan API key",
+    "defaultModels": [
+      "glm-5.4",
+      "glm-5.3",
+      "glm-5.3-flash"
+    ],
+    "alias": "zcode-pass"
+  },
+  {
     "id": "deepseek-web",
     "name": "DeepSeek Web",
     "desc": "DeepSeek-V4 Pro, DeepSeek-V4 Flash, DeepSeek-R1 & DeepSeek-V3.2",
@@ -2219,7 +2234,7 @@ const BUILTIN_PROVIDER_CATALOG = [
   }
 ];
 
-const DEFAULT_PROVIDER_IDS = new Set(['antigravity', 'mistral', 'zcode']);
+const DEFAULT_PROVIDER_IDS = new Set(['antigravity', 'mistral', 'zcode', 'zcode-pass']);
 let KNOWN_PROVIDER_CATALOG = BUILTIN_PROVIDER_CATALOG.filter((provider) => DEFAULT_PROVIDER_IDS.has(provider.id));
 
 function renderProviderIcon(providerId, fallbackEmoji = '🔌') {
@@ -2234,6 +2249,7 @@ function renderProviderIcon(providerId, fallbackEmoji = '🔌') {
     'opencode': 'opencode',
     'duckduckgo-ai': 'brave-search',
     'xiaomi-mimo': 'xiaomi-mimo',
+    'zcode-pass': 'glm',
     'baidu-qianfan': 'baidu',
     'cloudflare': 'cloudflare-ai',
     'jina': 'jina-ai',
