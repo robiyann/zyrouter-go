@@ -2,8 +2,8 @@ package chat
 
 import (
 	"bytes"
-	"encoding/json"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -150,7 +150,7 @@ func collectPanel(ctx context.Context, calls []func() *fusionResult, ft FusionTu
 func (h *ChatHandler) makePanelCall(ctx context.Context, body []byte, entry string) func() *fusionResult {
 	return func() *fusionResult {
 		modelInfo := h.resolveModelEntry(entry)
-		if modelInfo == nil {
+		if modelInfo == nil || !providers.IsProviderEnabled(modelInfo.Provider) {
 			return &fusionResult{model: entry, err: fmt.Errorf("unresolved model: %s", entry)}
 		}
 
@@ -201,7 +201,7 @@ type responseBuffer struct {
 	code   int
 }
 
-func (b *responseBuffer) Header() http.Header        { return b.header }
+func (b *responseBuffer) Header() http.Header         { return b.header }
 func (b *responseBuffer) Write(p []byte) (int, error) { return b.body.Write(p) }
 func (b *responseBuffer) WriteHeader(code int)        { b.code = code }
 

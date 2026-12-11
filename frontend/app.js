@@ -131,6 +131,10 @@ const request = (path, options = {}) => fetch(`${apiBase}${path}`, {
     err.payload = payload;
     throw err;
   }
+  if (Array.isArray(payload?.enabledBuiltInProviders)) {
+    const enabled = new Set(payload.enabledBuiltInProviders);
+    KNOWN_PROVIDER_CATALOG = BUILTIN_PROVIDER_CATALOG.filter((provider) => enabled.has(provider.id));
+  }
   return payload;
 });
 function isItemActive(item) {
@@ -2215,38 +2219,8 @@ const BUILTIN_PROVIDER_CATALOG = [
   }
 ];
 
-// Keep the catalog focused on the providers enabled for this deployment.
-// Custom provider nodes remain available through the provider-node workflow.
-const ENABLED_PROVIDER_IDS = new Set([
-  'custom-openai-compatible',
-  'custom-anthropic-compatible',
-  'custom-embedding',
-  'antigravity',
-  'codex',
-  'opencode',
-  'zcode',
-  'deepseek-web',
-  'github',
-  'claude',
-  'grok-cli',
-  'grok-web',
-  'cursor',
-  'windsurf',
-  'kiro',
-  'qoder',
-  'iflow',
-  'openai',
-  'anthropic',
-  'deepseek',
-  'gemini',
-  'groq',
-  'openrouter',
-  'mistral',
-  'freepi',
-  'xai',
-  'ollama'
-]);
-const KNOWN_PROVIDER_CATALOG = BUILTIN_PROVIDER_CATALOG.filter((provider) => ENABLED_PROVIDER_IDS.has(provider.id));
+const DEFAULT_PROVIDER_IDS = new Set(['antigravity', 'mistral', 'zcode']);
+let KNOWN_PROVIDER_CATALOG = BUILTIN_PROVIDER_CATALOG.filter((provider) => DEFAULT_PROVIDER_IDS.has(provider.id));
 
 function renderProviderIcon(providerId, fallbackEmoji = '🔌') {
   let iconName = (providerId || '').toLowerCase();
@@ -2307,6 +2281,7 @@ function renderProviders(payload) {
   const apiKeyItems = KNOWN_PROVIDER_CATALOG.filter((p) => p.category === 'apikey');
 
   function renderCategoryGrid(items, categoryTitle, extraActionHtml = '') {
+    if (items.length === 0) return '';
     return `
       <section class="provider-category-section">
         <div class="provider-category-head">
@@ -2462,6 +2437,10 @@ async function renderProviderDetail(provId) {
       };
     }
     if (!meta) {
+      if (BUILTIN_PROVIDER_CATALOG.some((provider) => provider.id === provId)) {
+        content.innerHTML = '<div class="card generic-empty"><p>This built-in provider is disabled.</p><a href="#providers">Back to providers</a></div>';
+        return;
+      }
       meta = { id: provId, name: provId.toUpperCase(), desc: 'Custom Provider', icon: '🔌', defaultModels: [] };
     }
 

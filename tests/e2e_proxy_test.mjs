@@ -84,7 +84,7 @@ for (const suffix of ['', '-wal', '-shm']) {
 }
 
 // 3. Ensure binary is available
-const binPath = path.join(backendDir, 'zyrouter.exe');
+const binPath = process.env.ZYROUTER_TEST_BINARY || path.join(backendDir, 'zyrouter.exe');
 if (!existsSync(binPath)) {
   console.log('[*] Building backend binary...');
   const build = spawn('go', ['build', '-trimpath', '-o', 'zyrouter.exe', './cmd/zyrouter'], {
@@ -106,6 +106,7 @@ const proxyProcess = spawn(binPath, [], {
     PORT: String(testPort),
     DB_PATH: dbPath,
     INITIAL_PASSWORD: adminPassword,
+    ENABLED_PROVIDERS: '',
     TELEGRAM_POLLING_ENABLED: 'false',
     FRONTEND_DIR: path.join(rootDir, 'frontend'),
   },
@@ -162,6 +163,25 @@ try {
     console.log('  -> PASS: admin login successful');
   }
 
+  {
+    const headers = { 'Content-Type': 'application/json', Cookie: cookieHeader };
+    const catalog = await fetch(`${baseUrl}/api/providers?summary=1`, { headers });
+    assert.equal(catalog.status, 200);
+    assert.deepEqual((await catalog.json()).enabledBuiltInProviders, ['antigravity', 'mistral', 'zcode']);
+
+    const topology = await fetch(`${baseUrl}/api/topology/map`, { headers });
+    assert.equal(topology.status, 200);
+    assert.deepEqual((await topology.json()).providers, [], 'Disabled OpenCode must not appear in an empty topology');
+
+    const disabled = await fetch(`${baseUrl}/api/providers`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ provider: 'openai', authType: 'apikey' }),
+    });
+    assert.equal(disabled.status, 403);
+    console.log('  -> PASS: default built-in provider catalog and disabled connection creation verified');
+  }
+
   // Scenario 3: Create Provider Connection pointing to Mock Upstream
   let connId = '';
   {
@@ -170,7 +190,7 @@ try {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: cookieHeader },
       body: JSON.stringify({
-        provider: 'openai',
+        provider: 'mistral',
         name: 'Mock Upstream Node',
         authType: 'apikey',
         data: JSON.stringify({ apiKey: 'sk-mock-key', baseUrl: `http://127.0.0.1:${mockPort}` }),
@@ -191,7 +211,7 @@ try {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: cookieHeader },
       body: JSON.stringify({
-        model: 'openai/mock-raw-gpt',
+        model: 'mistral/mock-raw-gpt',
         messages: [{ role: 'user', content: 'test' }],
       }),
     });
@@ -222,9 +242,9 @@ try {
       headers: { 'Content-Type': 'application/json', Cookie: cookieHeader },
       body: JSON.stringify({
         alias: 'fast-llm',
-        provider: 'openai',
+        provider: 'mistral',
         upstreamModel: 'mock-raw-gpt',
-        target: 'openai/mock-raw-gpt',
+        target: 'mistral/mock-raw-gpt',
         isActive: 1,
       }),
     });
@@ -249,9 +269,8 @@ try {
         kind: 'composite',
         comboName: 'fallback-pipeline',
         strategy: 'fallback',
-        // Composite alias members are admin-internal provider/model targets;
-        // only smart-combo is exposed to the client.
-        members: ['openai/mock-raw-gpt', 'openai/mock-raw-gpt-2'],
+        // A retired member at the head of a stored combo must not block Mistral.
+        members: ['openai/mock-legacy', 'mistral/mock-raw-gpt', 'mistral/mock-raw-gpt-2'],
       }),
     });
     assert.equal(comboRes.status, 201);
@@ -336,7 +355,7 @@ try {
       headers: { 'Content-Type': 'application/json', Cookie: cookieHeader },
       body: JSON.stringify({
         alias: 'unauthorized-model',
-        target: 'openai/mock-raw-gpt',
+        target: 'mistral/mock-raw-gpt',
         isActive: 1,
       }),
     });
@@ -454,7 +473,7 @@ try {
   {
     console.log('[TEST 14] Testing POST /api/providers/{id}/test-model & catalog discovery...');
     // Test provider catalog endpoint returns models list
-    const modelsRes = await fetch(`${baseUrl}/api/providers/gemini/models`, {
+    const modelsRes = await fetch(`${baseUrl}/api/providers/zcode/models?cached=1`, {
       headers: { Cookie: cookieHeader },
     });
     assert.equal(modelsRes.status, 200);

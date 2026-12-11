@@ -3,6 +3,7 @@ package providers
 import (
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 )
@@ -756,21 +757,47 @@ func ConfigureEnabled(enabled []string) {
 	enabledProvider = make(map[string]struct{}, len(enabled))
 	for _, provider := range enabled {
 		if provider = strings.ToLower(strings.TrimSpace(provider)); provider != "" {
-			enabledProvider[provider] = struct{}{}
+			enabledProvider[ResolveAlias(provider)] = struct{}{}
 		}
 	}
 }
 
-// IsProviderEnabled reports whether a provider is allowed by the startup
-// allowlist. An empty allowlist means all providers remain enabled.
+// IsProviderEnabled applies the startup allowlist to built-in providers.
+// Custom provider nodes are managed separately.
 func IsProviderEnabled(provider string) bool {
 	enabledMu.RLock()
 	defer enabledMu.RUnlock()
-	if len(enabledProvider) == 0 {
+	return isProviderEnabled(ResolveAlias(strings.ToLower(strings.TrimSpace(provider))))
+}
+
+func isProviderEnabled(canonical string) bool {
+	if _, builtIn := KnownProviders[canonical]; !builtIn || len(enabledProvider) == 0 {
 		return true
 	}
-	_, ok := enabledProvider[strings.ToLower(strings.TrimSpace(provider))]
+	_, ok := enabledProvider[canonical]
 	return ok
+}
+
+// BuiltInAvailability returns the enabled catalog and the IDs and aliases
+// excluded from connection listings.
+func BuiltInAvailability() (enabled, disabled []string) {
+	enabledMu.RLock()
+	defer enabledMu.RUnlock()
+	enabled = make([]string, 0, len(KnownProviders))
+	for id := range KnownProviders {
+		if isProviderEnabled(id) {
+			enabled = append(enabled, id)
+		} else {
+			disabled = append(disabled, id)
+		}
+	}
+	for alias, canonical := range ProviderAliasMap {
+		if !isProviderEnabled(canonical) {
+			disabled = append(disabled, alias)
+		}
+	}
+	sort.Strings(enabled)
+	return enabled, disabled
 }
 
 // RetryableStatusCodes are HTTP status codes that trigger account fallback.

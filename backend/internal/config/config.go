@@ -49,13 +49,13 @@ func loadDotenv(path string) {
 
 // Config holds the proxy gateway configuration.
 type Config struct {
-	Host                   string
-	Port                   int
-	DatabasePath           string
-	JWTSecret              string
-	InitialPassword        string
-	APIKeySecret           string
-	MachineIDSalt          string
+	Host             string
+	Port             int
+	DatabasePath     string
+	JWTSecret        string
+	InitialPassword  string
+	APIKeySecret     string
+	MachineIDSalt    string
 	RTKEnabled       bool
 	CavemanEnabled   bool
 	PonytailEnabled  bool
@@ -125,15 +125,18 @@ func LoadConfig() *Config {
 			enabledProviders = append(enabledProviders, provider)
 		}
 	}
+	if len(enabledProviders) == 0 {
+		enabledProviders = []string{"antigravity", "mistral", "zcode"}
+	}
 
 	return &Config{
-		Host:                   host,
-		Port:                   port,
-		DatabasePath:           dbPath,
-		JWTSecret:              loadJWTSecret(dataDir),
-		InitialPassword:        initialPassword,
-		APIKeySecret:           apiKeySecret,
-		MachineIDSalt:          machineIDSalt,
+		Host:             host,
+		Port:             port,
+		DatabasePath:     dbPath,
+		JWTSecret:        loadJWTSecret(dataDir),
+		InitialPassword:  initialPassword,
+		APIKeySecret:     apiKeySecret,
+		MachineIDSalt:    machineIDSalt,
 		RTKEnabled:       rtkEnabled,
 		CavemanEnabled:   cavemanEnabled,
 		PonytailEnabled:  ponytailEnabled,

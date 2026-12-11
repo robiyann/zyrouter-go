@@ -15,6 +15,7 @@ import (
 	"zyrouter/backend/internal/handlers/shared"
 	"zyrouter/backend/internal/handlerutil"
 	"zyrouter/backend/internal/middleware"
+	"zyrouter/backend/internal/providers"
 )
 
 // Re-export TokenSaverConfig for root compatibility
@@ -23,6 +24,20 @@ type TokenSaverConfig = shared.TokenSaverConfig
 // NewTokenSaverConfig re-exports shared.NewTokenSaverConfig.
 func NewTokenSaverConfig(rtk, caveman, ponytail bool) *TokenSaverConfig {
 	return shared.NewTokenSaverConfig(rtk, caveman, ponytail)
+}
+
+func requireEnabledOAuthProvider(provider string, handler http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id := provider
+		if id == "" {
+			id = chi.URLParam(r, "provider")
+		}
+		if !providers.IsProviderEnabled(id) {
+			handlerutil.WriteJSONError(w, http.StatusForbidden, "provider is disabled by ENABLED_PROVIDERS")
+			return
+		}
+		handler(w, r)
+	}
 }
 
 // SetupRoutes mounts all domain handlers on the provided router.
@@ -136,18 +151,18 @@ func SetupRoutes(r interface {
 	r.Post("/proxy-pools/deno-deploy", deploymentH.HandleDenoDeploy)
 	r.Post("/proxy-pools/cloudflare-deploy", deploymentH.HandleCloudflareDeploy)
 	// OAuth & Import Tokens Domain
-	r.Post("/api/oauth/{provider}/import", oauthH.HandleOAuthImport)
-	r.Get("/api/oauth/{provider}/authorize", oauthH.HandleOAuthAuthorize)
-	r.Post("/api/oauth/{provider}/exchange", oauthH.HandleOAuthExchange)
-	r.Post("/api/oauth/github/device-code", oauthH.HandleGitHubDeviceCode)
-	r.Post("/api/oauth/github/poll", oauthH.HandleGitHubPoll)
-	r.Get("/api/oauth/{provider}/device-code", oauthH.HandleOAuthDeviceCode)
-	r.Post("/api/oauth/{provider}/device-code", oauthH.HandleOAuthDeviceCode)
-	r.Post("/api/oauth/{provider}/poll", oauthH.HandleOAuthDevicePoll)
-	r.Get("/api/oauth/cursor/auto-import", oauthH.HandleCursorAutoImport)
-	r.Get("/api/oauth/kiro/social-authorize", oauthH.HandleOAuthKiroSocialAuthorize)
-	r.Post("/api/oauth/kiro/social-exchange", oauthH.HandleOAuthKiroSocialExchange)
-	r.Post("/api/oauth/codex/bulk-import", oauthH.HandleOAuthCodexBulkImport)
+	r.Post("/api/oauth/{provider}/import", requireEnabledOAuthProvider("", oauthH.HandleOAuthImport))
+	r.Get("/api/oauth/{provider}/authorize", requireEnabledOAuthProvider("", oauthH.HandleOAuthAuthorize))
+	r.Post("/api/oauth/{provider}/exchange", requireEnabledOAuthProvider("", oauthH.HandleOAuthExchange))
+	r.Post("/api/oauth/github/device-code", requireEnabledOAuthProvider("github", oauthH.HandleGitHubDeviceCode))
+	r.Post("/api/oauth/github/poll", requireEnabledOAuthProvider("github", oauthH.HandleGitHubPoll))
+	r.Get("/api/oauth/{provider}/device-code", requireEnabledOAuthProvider("", oauthH.HandleOAuthDeviceCode))
+	r.Post("/api/oauth/{provider}/device-code", requireEnabledOAuthProvider("", oauthH.HandleOAuthDeviceCode))
+	r.Post("/api/oauth/{provider}/poll", requireEnabledOAuthProvider("", oauthH.HandleOAuthDevicePoll))
+	r.Get("/api/oauth/cursor/auto-import", requireEnabledOAuthProvider("cursor", oauthH.HandleCursorAutoImport))
+	r.Get("/api/oauth/kiro/social-authorize", requireEnabledOAuthProvider("kiro", oauthH.HandleOAuthKiroSocialAuthorize))
+	r.Post("/api/oauth/kiro/social-exchange", requireEnabledOAuthProvider("kiro", oauthH.HandleOAuthKiroSocialExchange))
+	r.Post("/api/oauth/codex/bulk-import", requireEnabledOAuthProvider("codex", oauthH.HandleOAuthCodexBulkImport))
 
 	// Live Console Logs Domain (dashboard "Monitor Console Log")
 	r.Get("/translator/console-logs", HandleConsoleLogsGet)

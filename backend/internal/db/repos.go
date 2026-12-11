@@ -1099,7 +1099,7 @@ func parseJSONString(raw string) string {
 }
 
 // GetProviderConnectionsPaginated retrieves provider connections with pagination and optional summary mode.
-func (r *Repo) GetProviderConnectionsPaginated(provider string, activeOnly bool, summaryOnly bool, limit int, offset int) ([]*models.ProviderConnection, int, error) {
+func (r *Repo) GetProviderConnectionsPaginated(provider string, activeOnly bool, summaryOnly bool, limit int, offset int, excludedProviders ...string) ([]*models.ProviderConnection, int, error) {
 	var where []string
 	var args []any
 
@@ -1115,6 +1115,7 @@ func (r *Repo) GetProviderConnectionsPaginated(provider string, activeOnly bool,
 	if len(where) > 0 {
 		clause = strings.Join(where, " AND ")
 	}
+	clause, args = excludeProviders(clause, args, excludedProviders)
 
 	countQuery := fmt.Sprintf("SELECT COUNT(*) FROM providerConnections WHERE %s", clause)
 	var total int
@@ -1160,7 +1161,7 @@ func (r *Repo) GetProviderConnectionsPaginated(provider string, activeOnly bool,
 
 // GetProviderConnectionStats returns aggregate counts without materializing
 // every provider connection row in an admin catalog response.
-func (r *Repo) GetProviderConnectionStats(provider string, activeOnly bool) (map[string]map[string]int, error) {
+func (r *Repo) GetProviderConnectionStats(provider string, activeOnly bool, excludedProviders ...string) (map[string]map[string]int, error) {
 	where := "1=1"
 	args := make([]any, 0, 2)
 	if provider = strings.TrimSpace(provider); provider != "" {
@@ -1170,6 +1171,7 @@ func (r *Repo) GetProviderConnectionStats(provider string, activeOnly bool) (map
 	if activeOnly {
 		where += " AND isActive = 1"
 	}
+	where, args = excludeProviders(where, args, excludedProviders)
 	rows, err := r.db.Query(`SELECT provider, COUNT(*), COALESCE(SUM(CASE WHEN isActive=1 THEN 1 ELSE 0 END),0) FROM providerConnections WHERE `+where+` GROUP BY provider`, args...)
 	if err != nil {
 		return nil, err
@@ -1185,4 +1187,14 @@ func (r *Repo) GetProviderConnectionStats(provider string, activeOnly bool) (map
 		result[name] = map[string]int{"total": total, "active": active}
 	}
 	return result, rows.Err()
+}
+
+func excludeProviders(where string, args []any, excluded []string) (string, []any) {
+	if len(excluded) == 0 {
+		return where, args
+	}
+	for _, provider := range excluded {
+		args = append(args, provider)
+	}
+	return where + " AND lower(trim(provider)) NOT IN (?" + strings.Repeat(",?", len(excluded)-1) + ")", args
 }

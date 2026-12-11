@@ -10,6 +10,7 @@ import (
 	"zyrouter/backend/internal/geoip"
 	"zyrouter/backend/internal/handlerutil"
 	"zyrouter/backend/internal/labels"
+	"zyrouter/backend/internal/providers"
 	"zyrouter/backend/internal/usagetracker"
 )
 
@@ -122,7 +123,7 @@ func HandleTopologyMap(repo *db.Repo) http.HandlerFunc {
 						continue
 					}
 					pid := strings.ToLower(strings.TrimSpace(conn.Provider))
-					if pid == "" {
+					if pid == "" || !providers.IsProviderEnabled(pid) {
 						continue
 					}
 					entry, exists := providerMap[pid]
@@ -140,8 +141,7 @@ func HandleTopologyMap(repo *db.Repo) http.HandlerFunc {
 			}
 		}
 
-		// Always keep public OpenCode node visible as a valid route target.
-		if _, ok := providerMap["opencode"]; !ok {
+		if _, ok := providerMap["opencode"]; !ok && providers.IsProviderEnabled("opencode") {
 			pg := resolveProviderGeo("opencode", origin)
 			pg.Name = "OpenCode Zen (Free)"
 			pg.Active = 1

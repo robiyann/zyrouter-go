@@ -431,6 +431,7 @@ func (h *AdminHandler) HandleDeleteKey(w http.ResponseWriter, r *http.Request) {
 
 func (h *AdminHandler) HandleGetProviders(w http.ResponseWriter, r *http.Request) {
 	provider := r.URL.Query().Get("provider")
+	enabledBuiltIn, disabledBuiltIn := providers.BuiltInAvailability()
 	summary := r.URL.Query().Get("summary") == "1" || r.URL.Query().Get("summary") == "true"
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
@@ -447,7 +448,7 @@ func (h *AdminHandler) HandleGetProviders(w http.ResponseWriter, r *http.Request
 		// Overview and other summary consumers need the complete provider
 		// topology. Do not apply the paginated catalog limit here; aggregate
 		// counts remain database-side so large connection pools are cheap.
-		connections, total, err := h.repo.GetProviderConnectionsPaginated(provider, false, true, 0, 0)
+		connections, total, err := h.repo.GetProviderConnectionsPaginated(provider, false, true, 0, 0, disabledBuiltIn...)
 		if err != nil {
 			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -455,7 +456,7 @@ func (h *AdminHandler) HandleGetProviders(w http.ResponseWriter, r *http.Request
 		if connections == nil {
 			connections = []*models.ProviderConnection{}
 		}
-		providerStats, statsErr := h.repo.GetProviderConnectionStats(provider, false)
+		providerStats, statsErr := h.repo.GetProviderConnectionStats(provider, false, disabledBuiltIn...)
 		if statsErr != nil {
 			handlerutil.WriteJSONError(w, http.StatusInternalServerError, statsErr.Error())
 			return
@@ -466,16 +467,17 @@ func (h *AdminHandler) HandleGetProviders(w http.ResponseWriter, r *http.Request
 			return
 		}
 		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
-			"connections":   connections,
-			"total":         total,
-			"providerStats": providerStats,
-			"stats":         providerStats,
-			"nodes":         nodes,
+			"enabledBuiltInProviders": enabledBuiltIn,
+			"connections":             connections,
+			"total":                   total,
+			"providerStats":           providerStats,
+			"stats":                   providerStats,
+			"nodes":                   nodes,
 		})
 		return
 	}
 
-	connections, total, err := h.repo.GetProviderConnectionsPaginated(provider, false, summary, limit, offset)
+	connections, total, err := h.repo.GetProviderConnectionsPaginated(provider, false, summary, limit, offset, disabledBuiltIn...)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -483,15 +485,16 @@ func (h *AdminHandler) HandleGetProviders(w http.ResponseWriter, r *http.Request
 	if connections == nil {
 		connections = []*models.ProviderConnection{}
 	}
-	providerStats, _ := h.repo.GetProviderConnectionStats(provider, false)
+	providerStats, _ := h.repo.GetProviderConnectionStats(provider, false, disabledBuiltIn...)
 
 	res := map[string]any{
-		"connections":   connections,
-		"total":         total,
-		"providerStats": providerStats,
-		"page":          (offset / limit) + 1,
-		"pageSize":      limit,
-		"totalPages":    (total + limit - 1) / limit,
+		"enabledBuiltInProviders": enabledBuiltIn,
+		"connections":             connections,
+		"total":                   total,
+		"providerStats":           providerStats,
+		"page":                    (offset / limit) + 1,
+		"pageSize":                limit,
+		"totalPages":              (total + limit - 1) / limit,
 	}
 	res["limit"] = limit
 	res["offset"] = offset
@@ -504,6 +507,10 @@ func (h *AdminHandler) HandleCreateProvider(w http.ResponseWriter, r *http.Reque
 	var conn models.ProviderConnection
 	if err := decodeJSON(r, &conn); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if !providers.IsProviderEnabled(conn.Provider) {
+		handlerutil.WriteJSONError(w, http.StatusForbidden, "provider is disabled by ENABLED_PROVIDERS")
 		return
 	}
 	if conn.ID == "" {
@@ -717,6 +724,11 @@ func (h *AdminHandler) HandleFetchProviderConnectionModels(w http.ResponseWriter
 	}
 	if canonical == "google" {
 		canonical = "gemini"
+	}
+
+	if !providers.IsProviderEnabled(canonical) {
+		handlerutil.WriteJSONError(w, http.StatusForbidden, "provider is disabled by ENABLED_PROVIDERS")
+		return
 	}
 
 	// If provider is a custom node, get baseUrl from node if empty
@@ -1064,6 +1076,10 @@ func (h *AdminHandler) testProviderModel(ctx context.Context, id, model, prompt 
 	if conn != nil {
 		provider = conn.Provider
 		pinnedConnID = conn.ID
+	}
+
+	if !providers.IsProviderEnabled(provider) {
+		return &ProviderTestResult{Status: "error", Provider: provider, Model: model, StatusCode: http.StatusForbidden, Message: "provider is disabled by ENABLED_PROVIDERS"}, nil
 	}
 
 	if h.chatTester != nil {

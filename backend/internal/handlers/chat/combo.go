@@ -376,7 +376,7 @@ func (h *ChatHandler) handleComboFallback(ctx context.Context, w http.ResponseWr
 
 		for _, entry := range models {
 			modelInfo := h.resolveModelEntry(entry)
-			if modelInfo == nil {
+			if modelInfo == nil || !providers.IsProviderEnabled(modelInfo.Provider) {
 				continue
 			}
 
@@ -568,7 +568,7 @@ func (h *ChatHandler) handleMessagesComboFallback(ctx context.Context, w http.Re
 
 		for _, entry := range models {
 			modelInfo := h.resolveModelEntry(entry)
-			if modelInfo == nil {
+			if modelInfo == nil || !providers.IsProviderEnabled(modelInfo.Provider) {
 				continue
 			}
 
