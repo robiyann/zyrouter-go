@@ -252,6 +252,8 @@ Custom OpenAI-compatible and Anthropic-compatible nodes have their own settings.
 
 In **Providers → ZCode Pass**, add a GLM Coding Plan API key, then publish a model alias for `glm-5.4`, `glm-5.3`, or `glm-5.3-flash`. Use multiple connections and select **Round Robin** to rotate keys. The provider and account proxy settings are available in the same view. Installations with an explicit `ENABLED_PROVIDERS` list need to include `zcode-pass`. [Z.ai GLM Coding Plan quick start](https://docs.z.ai/devpack/quick-start)
 
+For Anthropic Messages, use the published alias as the model and send a Zyrouter API key in `x-api-key`. The full endpoint is `http://127.0.0.1:20128/v1/messages` on a local instance. Use the server root for clients that append `/v1/messages` and the base URL ending in `/v1` for clients that append `/messages`. OpenAI Chat Completions clients use the base URL ending in `/v1` and a bearer key.
+
 ---
 
 ## 📄 License

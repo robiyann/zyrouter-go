@@ -1,5 +1,15 @@
 # Zyrouter Unified Changelog
 
+### 2026-12-12 · ZCode Pass Messages compatibility
+
+- Finish translated Anthropic streams with a single `message_stop` after the upstream usage arrives, and emit Anthropic error events on failed streams.
+- Preserve `top_p` and stop sequences when translating Anthropic requests to Chat Completions.
+
+### 2026-12-12 · Published model context limits
+
+- Resolve model metadata from the upstream model and provider so both model endpoints report the same limits for published aliases.
+- Publish a 1,000,000-token context window and a 131,072-token maximum output for the three ZCode Pass models.
+
 ### 2026-12-12 · ZCode Pass
 
 - Add ZCode Pass as a separate built-in provider for Z.ai GLM Coding Plan API keys, with the standard account rotation and proxy routing.

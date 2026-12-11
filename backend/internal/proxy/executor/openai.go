@@ -15,6 +15,12 @@ import (
 	"zyrouter/backend/internal/translator"
 )
 
+func ForwardZCodePass(w http.ResponseWriter, req *Request) error {
+	request := *req
+	request.anthropicSSE = req.TranslateResp
+	return ForwardOpenAI(w, &request)
+}
+
 // ForwardOpenAI sends an OpenAI-format request and writes the response.
 func ForwardOpenAI(w http.ResponseWriter, req *Request) error {
 	resp, err := proxy.ForwardOpenAI(req.Ctx, req.Client, req.Config, req.APIKey, req.Body, req.IsStream)
@@ -42,11 +48,11 @@ func execSSEStream(w http.ResponseWriter, upstream io.Reader, req *Request) erro
 	if startTime.IsZero() {
 		startTime = time.Now()
 	}
-	return sseStream(w, upstream, req.TranslateResp, startTime, req.TTFT, req.ResponseBuf, req.Ctx)
+	return sseStream(w, upstream, req.TranslateResp, req.anthropicSSE, startTime, req.TTFT, req.ResponseBuf, req.Ctx)
 }
 
 // sseStream pipes SSE chunks to client with optional format translation.
-func sseStream(w http.ResponseWriter, upstream io.Reader, translate bool, startTime time.Time, ttft *int64, buf io.Writer, ctx context.Context) error {
+func sseStream(w http.ResponseWriter, upstream io.Reader, translate, anthropicSSE bool, startTime time.Time, ttft *int64, buf io.Writer, ctx context.Context) error {
 	flusher := proxy.WriteSSEHeaders(w)
 
 	if !translate {
@@ -62,48 +68,62 @@ func sseStream(w http.ResponseWriter, upstream io.Reader, translate bool, startT
 
 	sessionKey := fmt.Sprintf("stream-%d", time.Now().UnixNano())
 	defer translator.ClearStreamState(sessionKey)
-	finished := false
-	streamError := false
-	err := proxy.ScanStream(upstream, func(chunk []byte) {
-		if streamError {
+	translateChunk := translator.TranslateOpenAIToClaudeStreamSession
+	if anthropicSSE {
+		translateChunk = translator.TranslateOpenAIToAnthropicStreamSession
+	}
+	writeChunk := func(chunk []byte) {
+		if len(chunk) == 0 {
 			return
-		}
-		if proxy.IsErrorPayload(chunk) {
-			streamError = true
-			frame := proxy.SafeSSEErrorFrame()
-			if buf != nil {
-				buf.Write(frame)
-			}
-			_, _ = w.Write(frame)
-			if flusher != nil {
-				flusher.Flush()
-			}
-			return
-		}
-		translated, err := translator.TranslateOpenAIToClaudeStreamSession(sessionKey, chunk)
-		if err != nil {
-			log.Error("executor", "translate error", "error", err)
-			return
-		}
-		if translated == nil {
-			return
-		}
-		if bytes.Contains(translated, []byte("[DONE]")) {
-			finished = true
 		}
 		if ttft != nil && *ttft == 0 {
 			*ttft = time.Since(startTime).Milliseconds()
 		}
 		if buf != nil {
-			buf.Write(translated)
+			buf.Write(chunk)
 		}
-		w.Write(translated)
+		w.Write(chunk)
 		if flusher != nil {
 			flusher.Flush()
 		}
+	}
+	finished := false
+	streamError := false
+	writeStreamError := func() {
+		streamError = true
+		frame := proxy.SafeSSEErrorFrame()
+		if anthropicSSE {
+			frame = []byte("event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"Upstream service unavailable.\"}}\n\n")
+		}
+		writeChunk(frame)
+	}
+	err := proxy.ScanStream(upstream, func(chunk []byte) {
+		if streamError || (anthropicSSE && finished) {
+			return
+		}
+		if proxy.IsErrorPayload(chunk) {
+			writeStreamError()
+			return
+		}
+		translated, err := translateChunk(sessionKey, chunk)
+		if err != nil {
+			log.Error("executor", "translate error", "error", err)
+			return
+		}
+		if (anthropicSSE && bytes.Contains(translated, []byte("event: message_stop\n"))) ||
+			(!anthropicSSE && bytes.Equal(translated, []byte("data: [DONE]\n\n"))) {
+			finished = true
+		}
+		writeChunk(translated)
 	})
-	// Same shutdown terminator as the chat path: end with [DONE] on abort.
-	if shutdown.Fired() && !finished {
+	if anthropicSSE && !finished && !streamError {
+		if final := translator.FinishAnthropicStream(sessionKey); len(final) > 0 {
+			writeChunk(final)
+		} else {
+			writeStreamError()
+		}
+	}
+	if !anthropicSSE && shutdown.Fired() && !finished {
 		w.Write([]byte("data: [DONE]\n\n"))
 		if flusher != nil {
 			flusher.Flush()

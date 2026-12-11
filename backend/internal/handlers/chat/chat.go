@@ -417,7 +417,7 @@ func (h *ChatHandler) handlePublishedAliasModels(w http.ResponseWriter, r *http.
 				continue
 			}
 		}
-		ctxLen, maxOut := providers.GetModelTokenLimits(info.Model)
+		ctxLen, maxOut := providers.GetTokenLimitsForModel(info.Provider, info.Model)
 		data = append(data, modelObj{ID: alias, Object: "model", Created: time.Now().Unix(), OwnedBy: "zyrouter", ContextLength: ctxLen, MaxCompletionTokens: maxOut})
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"object": "list", "data": data})
@@ -461,7 +461,7 @@ func (h *ChatHandler) HandleModelsInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctxLen, maxOut := providers.GetModelTokenLimits(modelID)
+	ctxLen, maxOut := providers.GetTokenLimitsForModel(modelInfo.Provider, modelInfo.Model)
 
 	info := map[string]any{
 		"id":                    modelID,

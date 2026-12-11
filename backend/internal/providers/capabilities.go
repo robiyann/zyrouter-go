@@ -256,7 +256,18 @@ func matchPattern(pattern, s string) bool {
 	return matched
 }
 
-// GetModelTokenLimits returns the context window and maximum output tokens for a model.
+// GetTokenLimitsForModel uses provider-specific limits where available.
+func GetTokenLimitsForModel(provider, model string) (contextWindow int, maxOutput int) {
+	if provider == "zcode-pass" {
+		switch strings.ToLower(strings.TrimSpace(model)) {
+		case "glm-5.4", "glm-5.3", "glm-5.3-flash":
+			return 1_000_000, 131_072
+		}
+	}
+	return GetModelTokenLimits(model)
+}
+
+// GetModelTokenLimits estimates the context window and maximum output tokens by model ID.
 func GetModelTokenLimits(model string) (contextWindow int, maxOutput int) {
 	m := strings.ToLower(model)
 
