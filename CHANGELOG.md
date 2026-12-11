@@ -1,5 +1,10 @@
 # Zyrouter Unified Changelog
 
+### 2026-12-11 · Built-in provider selection
+
+- Enable Mistral, ZCode, and Antigravity by default and show the enabled built-in catalog in the dashboard.
+- Apply the built-in selection to connection listings, provider checks, model discovery, and request routing. Custom compatible nodes remain available.
+
 ### [2026-10-03 13:10 WIB] - [Codex] - Antigravity Claude Sonnet 5.5 Tiers
 - **Modul**: `Backend / Frontend / Provider Catalog / Tests`
 - **Deskripsi Perubahan**:

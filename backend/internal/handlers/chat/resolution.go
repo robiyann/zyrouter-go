@@ -61,19 +61,30 @@ func (h *ChatHandler) resolveClientModel(modelStr string) (*ModelInfo, error) {
 	// 1. Direct alias match
 	target, err := h.Repo.GetModelAlias(modelStr)
 	if err == nil && strings.TrimSpace(target) != "" {
-		return h.resolveModel(modelStr)
+		return h.resolveEnabledModel(modelStr)
 	}
 
 	// 2. If model contains a slash (e.g. "oc/mimo-v2.5-free"), check if the sub-model is an alias
 	if strings.Contains(modelStr, "/") {
 		parts := strings.SplitN(modelStr, "/", 2)
 		if subTarget, sErr := h.Repo.GetModelAlias(parts[1]); sErr == nil && strings.TrimSpace(subTarget) != "" {
-			return h.resolveModel(parts[1])
+			return h.resolveEnabledModel(parts[1])
 		}
 		return nil, auth.ErrProviderPrefixForbidden
 	}
 
 	return nil, auth.ErrModelAliasRequired
+}
+
+func (h *ChatHandler) resolveEnabledModel(alias string) (*ModelInfo, error) {
+	info, err := h.resolveModel(alias)
+	if err != nil {
+		return nil, err
+	}
+	if !providers.IsProviderEnabled(info.Provider) {
+		return nil, auth.ErrModelAliasRequired
+	}
+	return info, nil
 }
 
 func modelResolutionStatus(err error) int {
@@ -493,6 +504,18 @@ func (h *ChatHandler) resolveComboName(name string) (*ModelInfo, error) {
 	first := h.resolveModelEntry(flattened[0])
 	if first == nil {
 		return nil, fmt.Errorf("published combo alias target cannot resolve")
+	}
+	if !providers.IsProviderEnabled(first.Provider) {
+		first = nil
+		for _, member := range flattened[1:] {
+			if info := h.resolveModelEntry(member); info != nil && providers.IsProviderEnabled(info.Provider) {
+				first = info
+				break
+			}
+		}
+		if first == nil {
+			return nil, auth.ErrModelAliasRequired
+		}
 	}
 	first.ComboModels = flattened
 	first.Strategy = combo.Strategy

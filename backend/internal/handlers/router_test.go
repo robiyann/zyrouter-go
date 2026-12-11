@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 
 	"zyrouter/backend/internal/auth"
 	"zyrouter/backend/internal/db"
+	"zyrouter/backend/internal/providers"
 )
 
 func setupTestDB(t *testing.T) (*sql.DB, func()) {
@@ -75,6 +77,73 @@ func TestSetupRoutes(t *testing.T) {
 		r.ServeHTTP(w, req)
 		if w.Code != http.StatusNotFound {
 			t.Errorf("expected retired model kind %s to be unavailable, got status %d", path, w.Code)
+		}
+	}
+}
+
+func TestBuiltInProviderAllowlistPreservesCustomNodes(t *testing.T) {
+	providers.ConfigureEnabled([]string{"ag", "mistral", "zcode"})
+	t.Cleanup(func() { providers.ConfigureEnabled(nil) })
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+	for _, nodeType := range []string{"openai-compatible", "anthropic-compatible"} {
+		if _, err := repo.CreateProviderNode(nodeType+"-test", nodeType, nodeType, map[string]any{"prefix": nodeType}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, provider := range []string{"mistral", "openai", "oa", "openai-compatible-test", "anthropic-compatible-test"} {
+		if _, err := database.Exec(`INSERT INTO providerConnections (id, provider, authType, isActive, data, createdAt, updatedAt)
+			VALUES (?, ?, 'apikey', 1, '{}', '2026-01-01', '2026-01-01')`, provider, provider); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := database.Exec(`INSERT INTO modelAliases (id, alias, provider, upstreamModel, isActive, createdAt, updatedAt)
+			VALUES (?, ?, ?, 'example', 1, '2026-01-01', '2026-01-01')`, provider, "model-"+provider, provider); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	router := chi.NewRouter()
+	SetupRoutes(router, repo, nil)
+	for _, query := range []string{"?summary=1", "?limit=1"} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/providers"+query, nil))
+		var payload struct {
+			EnabledBuiltInProviders []string
+			Total                   int
+			ProviderStats           map[string]map[string]int
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Code != http.StatusOK || strings.Join(payload.EnabledBuiltInProviders, ",") != "antigravity,mistral,zcode" || payload.Total != 3 {
+			t.Fatalf("unexpected provider catalog: %d %s", rec.Code, rec.Body)
+		}
+		for _, id := range []string{"mistral", "openai-compatible-test", "anthropic-compatible-test"} {
+			if payload.ProviderStats[id]["active"] != 1 {
+				t.Errorf("missing active provider %s: %v", id, payload.ProviderStats)
+			}
+		}
+	}
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/models", nil))
+	for _, alias := range []string{"model-anthropic-compatible-test", "model-mistral", "model-openai-compatible-test"} {
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"`+alias+`"`) {
+			t.Errorf("missing published alias %s: %d %s", alias, rec.Code, rec.Body)
+		}
+	}
+	for _, alias := range []string{"model-oa", "model-openai"} {
+		if strings.Contains(rec.Body.String(), `"`+alias+`"`) {
+			t.Errorf("disabled model is still published: %s", alias)
+		}
+	}
+
+	for _, path := range []string{"/api/providers/openai/models?cached=1", "/api/oauth/codex/authorize", "/v1/models/info?id=model-openai"} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("expected disabled provider on %s to return 403, got %d: %s", path, rec.Code, rec.Body)
 		}
 	}
 }

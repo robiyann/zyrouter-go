@@ -408,7 +408,7 @@ func (h *ChatHandler) handlePublishedAliasModels(w http.ResponseWriter, r *http.
 		if allowedAccountAliases != nil && !allowedAccountAliases[alias] {
 			continue
 		}
-		info, resolveErr := h.resolveModel(alias)
+		info, resolveErr := h.resolveEnabledModel(alias)
 		if resolveErr != nil || info == nil {
 			continue
 		}

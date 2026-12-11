@@ -47,6 +47,9 @@ func (h *ChatHandler) getBestConnection(provider string, connectionID string, ex
 		if conn == nil {
 			return nil, nil, fmt.Errorf("connection %s not found", connectionID)
 		}
+		if !providers.IsProviderEnabled(conn.Provider) {
+			return nil, nil, fmt.Errorf("provider %q is disabled by ENABLED_PROVIDERS", conn.Provider)
+		}
 	} else {
 		connections, queryErr := h.Repo.GetProviderConnections(provider, true)
 		if queryErr != nil {
@@ -271,6 +274,9 @@ func (h *ChatHandler) GetProviderConfig(provider string, connData *ConnectionDat
 }
 
 func (h *ChatHandler) getProviderConfig(provider string, connData *ConnectionData) (*providers.ProviderConfig, error) {
+	if !providers.IsProviderEnabled(provider) {
+		return nil, fmt.Errorf("provider %q is disabled by ENABLED_PROVIDERS", provider)
+	}
 	var baseCfg *providers.ProviderConfig
 
 	if connData != nil && connData.BaseURL != "" {

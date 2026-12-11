@@ -236,6 +236,10 @@ func (h *AdminHandler) HandleHealthCheckProviderConnections(w http.ResponseWrite
 	canonical := providers.ResolveAlias(rawID)
 
 	var req healthCheckRequest
+	if !providers.IsProviderEnabled(canonical) {
+		handlerutil.WriteJSONError(w, http.StatusForbidden, "provider is disabled by ENABLED_PROVIDERS")
+		return
+	}
 	if r.Body != nil && r.ContentLength != 0 {
 		if err := decodeJSON(r, &req); err != nil {
 			handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid JSON body")
