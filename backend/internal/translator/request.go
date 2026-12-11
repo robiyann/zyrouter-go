@@ -3,9 +3,9 @@ package translator
 import (
 	"encoding/json"
 	"fmt"
-	"zyrouter/backend/internal/log"
-		"regexp"
+	"regexp"
 	"strings"
+	"zyrouter/backend/internal/log"
 )
 
 var billingHeaderRegex = regexp.MustCompile(`(?i)^x-anthropic-billing-header:[^\n]*(?:\r?\n)?`)
@@ -173,7 +173,7 @@ func convertClaudeMessage(msg ClaudeMessage) ([]OpenAIMessage, error) {
 		msg := OpenAIMessage{
 			Role:             "assistant",
 			ReasoningContent: reasoningContent,
-			ToolCalls: toolCalls,
+			ToolCalls:        toolCalls,
 		}
 		if len(textParts) > 0 {
 			msg.Content = collapseTextParts(textParts)
@@ -295,6 +295,8 @@ func TranslateClaudeToOpenAI(claudeBody []byte) ([]byte, error) {
 	var oreq OpenAIRequest
 	oreq.Model = creq.Model
 	oreq.Temperature = creq.Temperature
+	oreq.TopP = creq.TopP
+	oreq.Stop = creq.StopSequences
 	oreq.MaxTokens = creq.MaxTokens
 	oreq.Stream = creq.Stream
 

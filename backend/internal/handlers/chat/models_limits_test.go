@@ -71,6 +71,64 @@ func TestHandleModels_IncludesTokenLimits(t *testing.T) {
 	}
 }
 
+func TestPublishedModelLimitsUseResolvedProviderAndModel(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+	cases := []struct {
+		alias, provider, model string
+		context, output        int
+	}{
+		{"coding-main", "zcode-pass", "glm-5.4", 1_000_000, 131_072},
+		{"coding-default", "zcode-pass", "glm-5.3", 1_000_000, 131_072},
+		{"coding-quick", "zcode-pass", "glm-5.3-flash", 1_000_000, 131_072},
+		{"coding-oauth", "zcode", "glm-5.3-flash", 131_072, 8192},
+	}
+	for _, tc := range cases {
+		if err := repo.SetModelAliasRecord(tc.alias, tc.provider, tc.model, nil, nil, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	type limits struct {
+		ID         string `json:"id"`
+		Context    int    `json:"context_length"`
+		Completion int    `json:"max_completion_tokens"`
+		Input      int    `json:"max_input_tokens"`
+		Output     int    `json:"max_output_tokens"`
+	}
+	handler := NewChatHandler(repo)
+	rec := httptest.NewRecorder()
+	handler.HandleModels(rec, httptest.NewRequest(http.MethodGet, "/v1/models", nil))
+	var list struct{ Data []limits }
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); rec.Code != http.StatusOK || err != nil {
+		t.Fatalf("decode model list: %d %v %s", rec.Code, err, rec.Body)
+	}
+	listed := make(map[string]limits, len(list.Data))
+	for _, model := range list.Data {
+		listed[model.ID] = model
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.alias, func(t *testing.T) {
+			item := listed[tc.alias]
+			if item.Context != tc.context || item.Completion != tc.output {
+				t.Errorf("unexpected list limits: %+v", item)
+			}
+			rec := httptest.NewRecorder()
+			handler.HandleModelsInfo(rec, httptest.NewRequest(http.MethodGet, "/v1/models/info?id="+tc.alias, nil))
+			var info limits
+			if err := json.Unmarshal(rec.Body.Bytes(), &info); rec.Code != http.StatusOK || err != nil {
+				t.Fatalf("decode model info: %d %v %s", rec.Code, err, rec.Body)
+			}
+			want := limits{ID: tc.alias, Context: tc.context, Completion: tc.output, Input: tc.context - tc.output, Output: tc.output}
+			if info != want {
+				t.Errorf("model info limits = %+v, want %+v", info, want)
+			}
+		})
+	}
+}
+
 func TestHandleModels_AllowsModelsForAllowedConnectionID(t *testing.T) {
 	database, cleanup := setupChatTestDB(t)
 	defer cleanup()

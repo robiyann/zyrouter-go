@@ -30,6 +30,7 @@ type Request struct {
 	ResponseBuf   io.Writer      // writer to capture response text for token estimation & logging
 	StartTime     time.Time      // request start time for TTFT tracking
 	TTFT          *int64         // pointer to TTFT metric (ms to first chunk)
+	anthropicSSE  bool           // emit Anthropic events through the final usage sidecar
 }
 
 // markTTFT stamps the time-to-first-token on the first emitted chunk, once.

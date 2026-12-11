@@ -22,6 +22,7 @@ type StreamState struct {
 	ToolCalls            map[int]ToolCallState
 	ToolArgBuffers       map[int]string
 	FinishReason         string
+	MessageStopSent      bool
 	Usage                *OpenAIUsage
 }
 
@@ -34,15 +35,15 @@ type ToolCallState struct {
 
 // OpenAIUsage tracks token counts.
 type OpenAIUsage struct {
-	PromptTokens             int                      `json:"prompt_tokens"`
-	CompletionTokens         int                      `json:"completion_tokens"`
-	CachedTokens             int                      `json:"cached_tokens"`
-	CacheCreationInputTokens int                      `json:"cache_creation_input_tokens"`
-	CacheCreation5mInputTokens int                    `json:"cache_creation_5m_input_tokens,omitempty"`
-	CacheCreation1hInputTokens int                    `json:"cache_creation_1h_input_tokens,omitempty"`
-	PromptTokensDetails      *PromptTokensDetails     `json:"prompt_tokens_details,omitempty"`
-	CompletionTokensDetails  *CompletionTokensDetails `json:"completion_tokens_details,omitempty"`
-	PromptCacheIncluded        bool                   `json:"-"`
+	PromptTokens               int                      `json:"prompt_tokens"`
+	CompletionTokens           int                      `json:"completion_tokens"`
+	CachedTokens               int                      `json:"cached_tokens"`
+	CacheCreationInputTokens   int                      `json:"cache_creation_input_tokens"`
+	CacheCreation5mInputTokens int                      `json:"cache_creation_5m_input_tokens,omitempty"`
+	CacheCreation1hInputTokens int                      `json:"cache_creation_1h_input_tokens,omitempty"`
+	PromptTokensDetails        *PromptTokensDetails     `json:"prompt_tokens_details,omitempty"`
+	CompletionTokensDetails    *CompletionTokensDetails `json:"completion_tokens_details,omitempty"`
+	PromptCacheIncluded        bool                     `json:"-"`
 }
 
 // claudeCacheCreation is Anthropic's per-window split of a cache write.
@@ -105,17 +106,17 @@ type OpenAIChoice struct {
 
 // OpenAIResponse represents a non-streaming OpenAI-compatible response.
 type OpenAIResponse struct {
-	ID      string              `json:"id"`
-	Model   string              `json:"model"`
+	ID      string                 `json:"id"`
+	Model   string                 `json:"model"`
 	Choices []OpenAIResponseChoice `json:"choices"`
-	Usage   *OpenAIUsage        `json:"usage"`
+	Usage   *OpenAIUsage           `json:"usage"`
 }
 
 // OpenAIResponseChoice holds one choice from a non-streaming OpenAI response.
 type OpenAIResponseChoice struct {
-	Index        int              `json:"index"`
-	Message      OpenAIRespMsg    `json:"message"`
-	FinishReason *string          `json:"finish_reason"`
+	Index        int           `json:"index"`
+	Message      OpenAIRespMsg `json:"message"`
+	FinishReason *string       `json:"finish_reason"`
 }
 
 // OpenAIRespMsg holds the message in a non-streaming OpenAI response choice.
@@ -197,21 +198,23 @@ type ClaudeToolChoice struct {
 
 // ClaudeThinking represents the thinking configuration in a Claude request.
 type ClaudeThinking struct {
-	Type    string `json:"type"`
-	Budget  int    `json:"budget_tokens"`
+	Type   string `json:"type"`
+	Budget int    `json:"budget_tokens"`
 }
 
 // ClaudeRequest is the full Claude /v1/messages request body.
 type ClaudeRequest struct {
-	Model       string           `json:"model"`
-	Messages    []ClaudeMessage  `json:"messages"`
-	System      json.RawMessage  `json:"system,omitempty"`
-	Temperature *float64         `json:"temperature,omitempty"`
-	MaxTokens   *int             `json:"max_tokens,omitempty"`
-	Thinking    *ClaudeThinking  `json:"thinking,omitempty"`
-	Tools       []ClaudeTool     `json:"tools,omitempty"`
-	ToolChoice  *json.RawMessage `json:"tool_choice,omitempty"`
-	Stream      bool             `json:"stream,omitempty"`
+	Model         string           `json:"model"`
+	Messages      []ClaudeMessage  `json:"messages"`
+	System        json.RawMessage  `json:"system,omitempty"`
+	Temperature   *float64         `json:"temperature,omitempty"`
+	TopP          *float64         `json:"top_p,omitempty"`
+	StopSequences []string         `json:"stop_sequences,omitempty"`
+	MaxTokens     *int             `json:"max_tokens,omitempty"`
+	Thinking      *ClaudeThinking  `json:"thinking,omitempty"`
+	Tools         []ClaudeTool     `json:"tools,omitempty"`
+	ToolChoice    *json.RawMessage `json:"tool_choice,omitempty"`
+	Stream        bool             `json:"stream,omitempty"`
 }
 
 // OpenAIRequest is the translated OpenAI-compatible request body.
@@ -219,6 +222,8 @@ type OpenAIRequest struct {
 	Model           string          `json:"model"`
 	Messages        []OpenAIMessage `json:"messages"`
 	Temperature     *float64        `json:"temperature,omitempty"`
+	TopP            *float64        `json:"top_p,omitempty"`
+	Stop            []string        `json:"stop,omitempty"`
 	MaxTokens       *int            `json:"max_tokens,omitempty"`
 	Tools           []OpenAITool    `json:"tools,omitempty"`
 	ToolChoice      any             `json:"tool_choice,omitempty"`

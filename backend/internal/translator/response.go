@@ -36,8 +36,8 @@ func CachedTokensFromJSON(raw []byte) int {
 		return 0
 	}
 	var usage struct {
-		CachedTokens         *float64 `json:"cached_tokens"`
-		CacheReadInputTokens *float64 `json:"cache_read_input_tokens"`
+		CachedTokens          *float64 `json:"cached_tokens"`
+		CacheReadInputTokens  *float64 `json:"cache_read_input_tokens"`
 		PromptEvalCachedCount *float64 `json:"prompt_eval_cached_count"`
 		PromptTokensDetails   *struct {
 			CachedTokens *float64 `json:"cached_tokens"`
@@ -245,8 +245,9 @@ func TranslateOpenAIToClaude(openaiResp []byte) ([]byte, *OpenAIUsage, error) {
 	}
 	if reasoning != "" {
 		contentBlocks = append(contentBlocks, map[string]any{
-			"type":     "thinking",
-			"thinking": reasoning,
+			"type":      "thinking",
+			"thinking":  reasoning,
+			"signature": "",
 		})
 	}
 
@@ -319,7 +320,7 @@ func TranslateOpenAIToClaude(openaiResp []byte) ([]byte, *OpenAIUsage, error) {
 		CompletionTokensDetails:  details,
 	}
 	claudeUsageMap := map[string]any{
-		"input_tokens":  inputTokens,
+		"input_tokens":  max(0, inputTokens-cachedTokens-cacheCreationTokens),
 		"output_tokens": outputTokens,
 	}
 	if cachedTokens > 0 {
@@ -360,11 +361,24 @@ func TranslateOpenAIToClaudeStream(openaiChunk []byte) ([]byte, error) {
 // defer ClearStreamState(sessionKey) after the stream ends so state cannot
 // collide with another request or leak.
 func TranslateOpenAIToClaudeStreamSession(sessionKey string, openaiChunk []byte) ([]byte, error) {
+	return translateOpenAIToClaudeStreamSession(sessionKey, openaiChunk, false)
+}
+
+// TranslateOpenAIToAnthropicStreamSession emits only Anthropic SSE events and
+// waits for the OpenAI usage sidecar before emitting the message's final usage.
+func TranslateOpenAIToAnthropicStreamSession(sessionKey string, openaiChunk []byte) ([]byte, error) {
+	return translateOpenAIToClaudeStreamSession(sessionKey, openaiChunk, true)
+}
+
+func translateOpenAIToClaudeStreamSession(sessionKey string, openaiChunk []byte, deferStop bool) ([]byte, error) {
 	trimmed := bytes.TrimSpace(openaiChunk)
 	if len(trimmed) == 0 {
 		return nil, nil
 	}
 	if string(trimmed) == "[DONE]" {
+		if deferStop {
+			return FinishAnthropicStream(sessionKey), nil
+		}
 		return []byte("data: [DONE]\n\n"), nil
 	}
 
@@ -384,6 +398,9 @@ func TranslateOpenAIToClaudeStreamSession(sessionKey string, openaiChunk []byte)
 	}
 
 	if isDone {
+		if deferStop {
+			return FinishAnthropicStream(sessionKey), nil
+		}
 		return []byte("data: [DONE]\n\n"), nil
 	}
 
@@ -520,8 +537,9 @@ func TranslateOpenAIToClaudeStreamSession(sessionKey string, openaiChunk []byte)
 				"type":  "content_block_start",
 				"index": state.ThinkingBlockIndex,
 				"content_block": map[string]any{
-					"type":     "thinking",
-					"thinking": "",
+					"type":      "thinking",
+					"thinking":  "",
+					"signature": "",
 				},
 			})
 		}
@@ -625,36 +643,10 @@ func TranslateOpenAIToClaudeStreamSession(sessionKey string, openaiChunk []byte)
 				"index": toolInfo.BlockIndex,
 			})
 		}
-		finishReason := *choice.FinishReason
-		state.FinishReason = finishReason
-		claudeStop := "end_turn"
-		switch finishReason {
-		case "stop":
-			claudeStop = "end_turn"
-		case "length":
-			claudeStop = "max_tokens"
-		case "tool_calls":
-			claudeStop = "tool_use"
+		state.FinishReason = *choice.FinishReason
+		if !deferStop {
+			results = append(results, claudeStreamStopEvents(state, false)...)
 		}
-		finalUsage := map[string]any{
-			"input_tokens":  0,
-			"output_tokens": 0,
-		}
-		if state.Usage != nil {
-			finalUsage["input_tokens"] = state.Usage.PromptTokens
-			finalUsage["output_tokens"] = state.Usage.CompletionTokens
-		}
-		results = append(results, map[string]any{
-			"type": "message_delta",
-			"delta": map[string]any{
-				"stop_reason":   claudeStop,
-				"stop_sequence": nil,
-			},
-			"usage": finalUsage,
-		})
-		results = append(results, map[string]any{
-			"type": "message_stop",
-		})
 		// NOTE: the state is intentionally left in the map here so callers can
 		// still read accumulated usage via GetStreamUsage(sessionKey) after the
 		// finish chunk. Cleanup is the caller's job via ClearStreamState (defer).
@@ -665,4 +657,50 @@ func TranslateOpenAIToClaudeStreamSession(sessionKey string, openaiChunk []byte)
 		buf.WriteString(formatSSE(res))
 	}
 	return buf.Bytes(), nil
+}
+
+// FinishAnthropicStream flushes a finished message if the upstream ended
+// without a sentinel. It is safe to call again after a sentinel.
+func FinishAnthropicStream(sessionKey string) []byte {
+	statesMu.Lock()
+	state := states[sessionKey]
+	statesMu.Unlock()
+	if state == nil {
+		return nil
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.FinishReason == "" || state.MessageStopSent {
+		return nil
+	}
+	state.MessageStopSent = true
+	var buf bytes.Buffer
+	for _, event := range claudeStreamStopEvents(state, true) {
+		buf.WriteString(formatSSE(event))
+	}
+	return buf.Bytes()
+}
+
+func claudeStreamStopEvents(state *StreamState, includeCacheUsage bool) []map[string]any {
+	stop := "end_turn"
+	switch state.FinishReason {
+	case "length":
+		stop = "max_tokens"
+	case "tool_calls":
+		stop = "tool_use"
+	}
+	usage := map[string]any{"input_tokens": 0, "output_tokens": 0}
+	if u := state.Usage; u != nil {
+		usage["input_tokens"] = u.PromptTokens
+		usage["output_tokens"] = u.CompletionTokens
+		if includeCacheUsage {
+			usage["input_tokens"] = max(0, u.PromptTokens-u.CachedTokens-u.CacheCreationInputTokens)
+			usage["cache_read_input_tokens"] = u.CachedTokens
+			usage["cache_creation_input_tokens"] = u.CacheCreationInputTokens
+		}
+	}
+	return []map[string]any{
+		{"type": "message_delta", "delta": map[string]any{"stop_reason": stop, "stop_sequence": nil}, "usage": usage},
+		{"type": "message_stop"},
+	}
 }
