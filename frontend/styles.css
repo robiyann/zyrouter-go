@@ -6204,7 +6204,7 @@ html[data-theme] body :is(.bento-trend-card,.bento-providers-card,.bento-stack-c
 
 /* Frosted data surfaces with a brighter edge and independently readable rows. */
 :root {
-  --card-glass-fill: linear-gradient(150deg, rgba(50,56,72,.73), rgba(26,30,43,.76));
+  --card-glass-fill: linear-gradient(150deg, rgba(50,56,72,.52), rgba(26,30,43,.58));
   --card-glass-row: rgba(30,34,46,.63);
   --card-glass-edge: rgba(218,225,250,.16);
   --card-glass-highlight: rgba(238,245,255,.21);
@@ -6213,7 +6213,7 @@ html[data-theme] body :is(.bento-trend-card,.bento-providers-card,.bento-stack-c
   --card-glass-solid: #282c37;
 }
 html[data-theme="light"] {
-  --card-glass-fill: linear-gradient(150deg, rgba(255,255,255,.76), rgba(247,247,255,.58));
+  --card-glass-fill: linear-gradient(150deg, rgba(255,255,255,.56), rgba(247,247,255,.38));
   --card-glass-row: rgba(251,251,255,.65);
   --card-glass-edge: rgba(85,89,134,.14);
   --card-glass-highlight: rgba(255,255,255,.84);
