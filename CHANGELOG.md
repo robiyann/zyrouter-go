@@ -1,5 +1,10 @@
 # Zyrouter Unified Changelog
 
+### 2026-12-12 · Magpie Bridge provider
+
+- Add Magpie as a built-in OpenAI-compatible provider with a per-account bridge URL, gateway key, and live model discovery.
+- Default GPT-6.2 requests through Magpie to low reasoning effort when omitted.
+
 ### 2026-12-12 · ZCode Pass Messages compatibility
 
 - Finish translated Anthropic streams with a single `message_stop` after the upstream usage arrives, and emit Anthropic error events on failed streams.
