@@ -9023,7 +9023,7 @@ function routeExplorerDetail(ev) {
   const upstream = ev.provider || ev.providerRaw || 'Provider not recorded';
   const time = ev.timestamp ? formatWIBTime(ev.timestamp) : 'Time not recorded';
   const count = (n) => n != null && Number.isFinite(Number(n)) ? Number(n).toLocaleString() : '—';
-  return `<div class="route-explorer-detail-head"><div><span class="kicker">REQUEST DETAIL</span><h3>${escapeHtml(ev.model || 'Model not recorded')}</h3><p>${escapeHtml(time)}${ev.id ? ' · ' + escapeHtml(ev.id) : ''}</p></div>${topologyBadge(ev)}</div>
+  return `<div class="route-explorer-detail-head"><div><span class="kicker">Request detail</span><h3>${escapeHtml(ev.model || 'Model not recorded')}</h3><p>${escapeHtml(time)}${ev.id ? ' · ' + escapeHtml(ev.id) : ''}</p></div>${topologyBadge(ev)}</div>
     <div class="route-explorer-metrics">
       <div><span>Latency</span><strong>${escapeHtml(topologyLatency(ev))}</strong></div>
       <div><span>Input tokens</span><strong>${count(ev.promptTokens)}</strong></div>
@@ -9146,7 +9146,7 @@ function renderTopologyMap(payload = {}) {
     <div id="route-explorer-route-panel" class="route-explorer-panel">
       <div class="route-explorer-grid">
         <section class="card route-explorer-feed" aria-label="Recent requests">
-          <header><div><span class="kicker">FEED</span><h2>Recent requests</h2></div><small id="route-explorer-count"></small></header>
+          <header><div><span class="kicker">Activity</span><h2>Recent requests</h2></div><small id="route-explorer-count"></small></header>
           <div class="route-explorer-filters">
             <select id="route-explorer-model" aria-label="Filter by model"></select>
             <select id="route-explorer-status" aria-label="Filter by status">
@@ -9169,27 +9169,26 @@ function renderTopologyMap(payload = {}) {
 
 function renderTopologyGeo(payload = {}) {
   latestTopologyMapPayload = payload;
-  const { events, providers, stats, sat, models, rowsHtml } = computeTopologyViewData(payload);
+  const { events, providers, stats, models, rowsHtml } = computeTopologyViewData(payload);
 
   return `
     <div class="topo3d-stats-strip">
       <article class="card topo3d-stat-card">
-        <span class="stat-kicker">Server Relay Orbit</span>
-        <strong class="topo3d-stat-val" id="topo3d-stat-sat">${escapeHtml(sat.name || 'Zyrouter Orbital Core')}</strong>
-        <small class="ui-mono-muted" id="topo3d-sub-sat">${Number(sat.altitudeKm || 35786).toLocaleString('en-US')} km · visual motif</small>
+        <span class="stat-kicker">Recent requests</span>
+        <strong class="topo3d-stat-val" id="topo3d-stat-requests">${events.length}</strong>
       </article>
       <article class="card topo3d-stat-card">
-        <span class="stat-kicker">Active Uplinks</span>
+        <span class="stat-kicker">Active requests</span>
         <strong class="topo3d-stat-val" id="topo3d-stat-active">${Number(stats.activeCount || 0)}</strong>
-        <small class="ui-mono-muted" id="topo3d-sub-active">${providers.filter((p) => p.active > 0).length}/${providers.length} provider entries active</small>
+        <small class="ui-mono-muted" id="topo3d-sub-active">${providers.filter((p) => p.active > 0).length}/${providers.length} providers active</small>
       </article>
       <article class="card topo3d-stat-card">
-        <span class="stat-kicker">Tracked Client IPs</span>
+        <span class="stat-kicker">Client IPs</span>
         <strong class="topo3d-stat-val" id="topo3d-stat-ips">${Number(stats.uniqueIPs || 0)}</strong>
         <small class="ui-mono-muted" id="topo3d-sub-ips">${Number(stats.resolvedIPCount || 0)} public · ${Number(stats.privateIPCount || 0)} local origin</small>
       </article>
       <article class="card topo3d-stat-card">
-        <span class="stat-kicker">Tracked Model Paths</span>
+        <span class="stat-kicker">Models</span>
         <strong class="topo3d-stat-val" id="topo3d-stat-models">${models.length}</strong>
         <small class="ui-mono-muted" id="topo3d-sub-models">${events.length} recent requests</small>
       </article>
@@ -9199,13 +9198,12 @@ function renderTopologyGeo(payload = {}) {
       <section class="card topo3d-stage-card">
         <div class="topo3d-toolbar">
           <div class="topo3d-legend">
-            <span class="topo3d-legend-item"><i class="dot-sat"></i> Satellite motif</span>
-            <span class="topo3d-legend-item"><i class="dot-up"></i> Approximate client / provider locations</span>
-            <span class="topo3d-legend-item"><i class="dot-down"></i> Selected route estimate</span>
+            <span class="topo3d-legend-item"><i class="dot-up"></i> Approximate locations</span>
+            <span class="topo3d-legend-item"><i class="dot-down"></i> Estimated route</span>
           </div>
           <div class="topo3d-controls">
             <select id="topo3d-model-filter" class="topo3d-select" aria-label="Filter geographic routes by model">
-              <option value="all" ${topologyModelFilter === 'all' ? 'selected' : ''}>All Models (${events.length})</option>
+              <option value="all" ${topologyModelFilter === 'all' ? 'selected' : ''}>All models (${models.length})</option>
               ${models.map((m) => `<option value="${escapeHtml(m)}" ${topologyModelFilter === m ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('')}
             </select>
             <button type="button" class="secondary-button ${topologyAutoOrbit ? 'active' : ''}" id="btn-topo3d-orbit" aria-pressed="${topologyAutoOrbit}">
@@ -9214,7 +9212,7 @@ function renderTopologyGeo(payload = {}) {
             </button>
             <button type="button" class="secondary-button" id="btn-topo3d-replay">
               <span class="material-symbols-outlined">bolt</span>
-              <span>Focus selection</span>
+              <span>Focus request</span>
             </button>
             <button type="button" class="secondary-button" id="btn-topo3d-reset">
               <span class="material-symbols-outlined">center_focus_strong</span>
@@ -9224,28 +9222,28 @@ function renderTopologyGeo(payload = {}) {
         </div>
 
         <div class="topo3d-viewport">
-          <canvas id="topology-map-canvas" aria-label="Three.js Orbital Satellite Route Map"></canvas>
+          <canvas id="topology-map-canvas" aria-label="Approximate locations of routed requests"></canvas>
           <div id="topology-map-overlay" class="topo3d-overlay" aria-hidden="true"></div>
           <div id="topo3d-live-hud" class="topo3d-live-hud"></div>
-          <div class="topo3d-space-hud" aria-hidden="true">DRAG TO ORBIT · SCROLL TO ZOOM</div>
+          <div class="topo3d-space-hud" aria-hidden="true">Drag to turn · Scroll to zoom</div>
         </div>
       </section>
 
       <section class="card topo3d-ledger-card">
         <div class="card-top">
           <div>
-            <span class="kicker">Geo Telemetry</span>
-            <h2>Client IP &amp; Model Relay Ledger</h2>
+            <span class="kicker">Requests</span>
+            <h2>Request locations</h2>
           </div>
-          <span class="live-chip active">Async GeoIP Cache</span>
+          <span class="live-chip active">Approximate</span>
         </div>
         <div class="data-table-container topo3d-table-wrap">
           <table class="data-table">
             <thead>
               <tr>
-                <th>Model / Time</th>
-                <th>Client IP &amp; Origin</th>
-                <th>Upstream Cloud</th>
+                <th>Model</th>
+                <th>Client</th>
+                <th>Provider region</th>
                 <th style="text-align:right;">Status</th>
               </tr>
             </thead>
@@ -9282,16 +9280,15 @@ function bindTopologyLedgerRows() {
 
 function syncTopologyMapInPlace(payload = {}) {
   latestTopologyMapPayload = payload;
-  const { events, providers, stats, sat, models, rowsHtml } = computeTopologyViewData(payload);
+  const { events, providers, stats, models, rowsHtml } = computeTopologyViewData(payload);
 
   const setTxt = (sel, val) => {
     const el = document.querySelector(sel);
     if (el) el.textContent = val;
   };
-  setTxt('#topo3d-stat-sat', sat.name || 'Zyrouter Orbital Core');
-  setTxt('#topo3d-sub-sat', `${Number(sat.altitudeKm || 35786).toLocaleString('en-US')} km · visual motif`);
+  setTxt('#topo3d-stat-requests', String(events.length));
   setTxt('#topo3d-stat-active', String(Number(stats.activeCount || 0)));
-  setTxt('#topo3d-sub-active', `${providers.filter((p) => p.active > 0).length}/${providers.length} provider entries active`);
+  setTxt('#topo3d-sub-active', `${providers.filter((p) => p.active > 0).length}/${providers.length} providers active`);
   setTxt('#topo3d-stat-ips', String(Number(stats.uniqueIPs || 0)));
   setTxt('#topo3d-sub-ips', `${Number(stats.resolvedIPCount || 0)} public · ${Number(stats.privateIPCount || 0)} local origin`);
   setTxt('#topo3d-stat-models', String(models.length));
@@ -9302,7 +9299,7 @@ function syncTopologyMapInPlace(payload = {}) {
     if (topologyModelFilter !== 'all' && !models.includes(topologyModelFilter)) {
       topologyModelFilter = 'all';
     }
-    filterSelect.innerHTML = `<option value="all" ${topologyModelFilter === 'all' ? 'selected' : ''}>All Models (${events.length})</option>` +
+    filterSelect.innerHTML = `<option value="all" ${topologyModelFilter === 'all' ? 'selected' : ''}>All models (${models.length})</option>` +
       models.map((m) => `<option value="${escapeHtml(m)}" ${topologyModelFilter === m ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('');
   }
 

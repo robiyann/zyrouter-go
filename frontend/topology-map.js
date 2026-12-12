@@ -467,7 +467,7 @@ class OrbitalTopologyController {
     if (this.statusHudEl) {
       this.statusHudEl.textContent = !route ? 'No request selected'
         : route.origin && route.destination ? 'Selected route · Approximate geography'
-          : 'Selected request · Route line unavailable without both locations';
+          : 'Both locations are needed to draw a route';
     }
   }
 
@@ -674,16 +674,7 @@ class OrbitalTopologyController {
     const placed = [];
     const overlaps = (x, y) => placed.some((p) => Math.abs(p.x - x) < 116 && Math.abs(p.y - y) < 26);
 
-    const satWorld = this.satGroup.position.clone().applyMatrix4(this.worldGroup.matrixWorld);
-    const satProj = satWorld.clone().project(this.camera);
     const items = [];
-
-    if (satProj.z < 1) {
-      const sx = Math.max(92, Math.min(width - 92, (satProj.x * 0.5 + 0.5) * width));
-      const sy = Math.max(24, Math.min(height - 24, (-satProj.y * 0.5 + 0.5) * height - 22));
-      placed.push({ x: sx, y: sy });
-      items.push({ x: sx, y: sy, text: 'ZYROUTER ORBITAL SAT', kind: 'satellite', opacity: 1 });
-    }
 
     // Only project labels for active comets currently in flight (max 3 labels, collision-free)
     const camPos = this.camera.position.clone();
@@ -986,7 +977,7 @@ window.zyTopologyMap = {
       }
     }
     if (overlayEl) {
-      overlayEl.innerHTML = `<span class="topo3d-pin-label is-satellite" style="left:${w / 2}px;top:36px;">ZYROUTER ORBITAL SAT (2D FALLBACK)</span>`;
+      overlayEl.innerHTML = `<span class="topo3d-pin-label is-satellite" style="left:${w / 2}px;top:36px;">2D map</span>`;
     }
   },
 };
