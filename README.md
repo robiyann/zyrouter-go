@@ -245,7 +245,7 @@ Environment variables can be supplied via `.env` or systemd / PM2:
 | `PORT` | HTTP Server port | `20128` |
 | `DB_PATH` | Path to SQLite database | `./data/zyrouter.sqlite` |
 | `FRONTEND_DIR` | Directory holding static dashboard assets | `./frontend` |
-| `ENABLED_PROVIDERS` | Comma-separated allowlist for built-in provider routing and the dashboard catalog | `antigravity,mistral,zcode,zcode-pass` |
+| `ENABLED_PROVIDERS` | Comma-separated allowlist for built-in provider routing and the dashboard catalog | `antigravity,magpie,mistral,zcode,zcode-pass` |
 | `CF_EDGE_SHARED_SECRET` | Shared secret header for Cloudflare Edge Worker | `""` |
 
 Custom OpenAI-compatible and Anthropic-compatible nodes have their own settings. Changing the built-in allowlist takes effect when the server restarts and preserves existing connection and alias records.
@@ -253,6 +253,12 @@ Custom OpenAI-compatible and Anthropic-compatible nodes have their own settings.
 In **Providers → ZCode Pass**, add a GLM Coding Plan API key, then publish a model alias for `glm-5.4`, `glm-5.3`, or `glm-5.3-flash`. Use multiple connections and select **Round Robin** to rotate keys. The provider and account proxy settings are available in the same view. Installations with an explicit `ENABLED_PROVIDERS` list need to include `zcode-pass`. [Z.ai GLM Coding Plan quick start](https://docs.z.ai/devpack/quick-start)
 
 For Anthropic Messages, use the published alias as the model and send a Zyrouter API key in `x-api-key`. The full endpoint is `http://127.0.0.1:20128/v1/messages` on a local instance. Use the server root for clients that append `/v1/messages` and the base URL ending in `/v1` for clients that append `/messages`. OpenAI Chat Completions clients use the base URL ending in `/v1` and a bearer key.
+
+### Magpie Bridge
+
+In **Providers → Magpie**, add a Magpie gateway key and the bridge URL as seen from the Zyrouter process. With a reverse SSH tunnel on the same host, use `http://127.0.0.1:<TUNNEL_PORT>/v1` and route that connection directly to the tunnel. Refresh the provider's models, then publish a model alias using the exact upstream ID returned by Magpie, including its prefix where present. If the server uses an explicit `ENABLED_PROVIDERS` list, include `magpie`.
+
+Magpie sends `reasoning_effort: "low"` for GPT-6.2 when the client omits the field. Explicit effort settings are forwarded as given.
 
 ---
 

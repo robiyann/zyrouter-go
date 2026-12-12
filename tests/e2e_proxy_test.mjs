@@ -19,6 +19,8 @@ console.log('--- Starting Zyrouter E2E Proxy & Governance Integration Test ---')
 
 // 1. Setup Mock Upstream Server
 let mockCalls = 0;
+const magpieRequests = [];
+const magpieModel = 'cx/plugin/gpt-6.2-sol';
 const mockServer = http.createServer((req, res) => {
   mockCalls++;
   let body = '';
@@ -26,6 +28,22 @@ const mockServer = http.createServer((req, res) => {
   req.on('end', () => {
     let parsedBody = {};
     try { parsedBody = JSON.parse(body); } catch {}
+
+    if (req.url?.startsWith('/magpie/')) {
+      if (req.headers.authorization !== 'Bearer mock-magpie-key') {
+        res.writeHead(401);
+        res.end();
+        return;
+      }
+      if (req.method === 'GET' && req.url === '/magpie/v1/models') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ data: [{ id: magpieModel }] }));
+        return;
+      }
+      if (req.method === 'POST' && req.url === '/magpie/v1/chat/completions') {
+        magpieRequests.push(parsedBody);
+      }
+    }
 
     if (req.method === 'POST' && (req.url === '/' || req.url?.includes('chat/completions'))) {
       if (parsedBody.stream) {
@@ -167,7 +185,7 @@ try {
     const headers = { 'Content-Type': 'application/json', Cookie: cookieHeader };
     const catalog = await fetch(`${baseUrl}/api/providers?summary=1`, { headers });
     assert.equal(catalog.status, 200);
-    assert.deepEqual((await catalog.json()).enabledBuiltInProviders, ['antigravity', 'mistral', 'zcode', 'zcode-pass']);
+    assert.deepEqual((await catalog.json()).enabledBuiltInProviders, ['antigravity', 'magpie', 'mistral', 'zcode', 'zcode-pass']);
 
     const topology = await fetch(`${baseUrl}/api/topology/map`, { headers });
     assert.equal(topology.status, 200);
@@ -545,8 +563,52 @@ try {
     console.log('  -> PASS: secure reveal, anti-loopback guard, and rotation verified');
   }
 
+  {
+    console.log('[TEST 16] Testing Magpie Bridge discovery, alias routing, and reasoning defaults...');
+    const headers = { 'Content-Type': 'application/json', Cookie: cookieHeader };
+    const createConnection = (data) => fetch(`${baseUrl}/api/providers`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ provider: 'magpie', authType: 'apikey', data: JSON.stringify(data) }),
+    });
+    assert.equal((await createConnection({ apiKey: 'mock-magpie-key' })).status, 400);
+    const created = await createConnection({
+      apiKey: 'mock-magpie-key',
+      baseUrl: `http://127.0.0.1:${mockPort}/magpie/v1/`,
+    });
+    assert.equal(created.status, 201);
+
+    const inventory = await fetch(`${baseUrl}/api/providers/magpie/models`, { headers });
+    assert.equal(inventory.status, 200);
+    assert.ok((await inventory.json()).models.some((model) => model.id === magpieModel && model.source === 'upstream'));
+
+    const publish = await fetch(`${baseUrl}/api/model-aliases`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ alias: 'magpie-sol', provider: 'magpie', upstreamModel: magpieModel }),
+    });
+    assert.equal(publish.status, 200);
+
+    const chat = (model, options = {}) => fetch(`${baseUrl}/v1/chat/completions`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ model, messages: [{ role: 'user', content: 'hello' }], ...options }),
+    });
+    assert.equal((await chat(`magpie/${magpieModel}`)).status, 403);
+    const normal = await chat('magpie-sol');
+    assert.equal(normal.status, 200);
+    assert.equal((await normal.json()).choices[0].message.content, 'Zyrouter E2E Non-Stream OK!');
+    const stream = await chat('magpie-sol', { stream: true, reasoning_effort: 'high' });
+    assert.equal(stream.status, 200);
+    assert.match(await stream.text(), /data: \[DONE\]/);
+    assert.deepEqual(magpieRequests.map((r) => [r.model, r.reasoning_effort]), [
+      [magpieModel, 'low'],
+      [magpieModel, 'high'],
+    ]);
+  }
+
   console.log('================================================================');
-  console.log('🎉 ALL 15 E2E PROXY & GOVERNANCE INTEGRATION SCENARIOS PASSED! 🎉');
+  console.log('🎉 ALL 16 E2E PROXY & GOVERNANCE INTEGRATION SCENARIOS PASSED! 🎉');
   console.log('================================================================');
 } finally {
   // Graceful teardown

@@ -80,4 +80,5 @@ func RegisterAll() {
 	Register("deepseek-web", func() Executor { return ForwardDeepSeekWeb })
 	Register("zcode", func() Executor { return ForwardZcode })
 	Register("zcode-pass", func() Executor { return ForwardZCodePass })
+	Register("magpie", func() Executor { return ForwardMagpie })
 }

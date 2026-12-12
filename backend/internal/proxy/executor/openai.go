@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path"
+	"strings"
 	"time"
 
 	"zyrouter/backend/internal/log"
@@ -18,6 +20,28 @@ import (
 func ForwardZCodePass(w http.ResponseWriter, req *Request) error {
 	request := *req
 	request.anthropicSSE = req.TranslateResp
+	return ForwardOpenAI(w, &request)
+}
+
+// ForwardMagpie applies the bridge's GPT-6.2 latency default.
+func ForwardMagpie(w http.ResponseWriter, req *Request) error {
+	request := *req
+	request.anthropicSSE = req.TranslateResp
+	model := strings.ToLower(path.Base(req.ModelName))
+	if model == "gpt-6.2" || strings.HasPrefix(model, "gpt-6.2-") {
+		var body map[string]any
+		if err := json.Unmarshal(req.Body, &body); err != nil {
+			return err
+		}
+		if _, explicit := body["reasoning_effort"]; !explicit && body != nil {
+			body["reasoning_effort"] = "low"
+			encoded, err := json.Marshal(body)
+			if err != nil {
+				return err
+			}
+			request.Body = encoded
+		}
+	}
 	return ForwardOpenAI(w, &request)
 }
 

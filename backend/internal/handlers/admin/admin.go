@@ -525,6 +525,12 @@ func (h *AdminHandler) HandleCreateProvider(w http.ResponseWriter, r *http.Reque
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if conn.Provider == "magpie" {
+		if err := validateMagpieConnection(&conn); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 	if conn.Name == nil || strings.TrimSpace(*conn.Name) == "" {
 		name := generatedConnectionName(conn.Provider, conn.Email, conn.Data)
 		conn.Name = &name
@@ -559,6 +565,19 @@ func validateProviderConnectionCredentials(authType, rawData string) error {
 		}
 	}
 	return fmt.Errorf("OAuth connection requires a non-empty accessToken")
+}
+
+func validateMagpieConnection(conn *models.ProviderConnection) error {
+	var data chat.ConnectionData
+	if conn.AuthType != "apikey" || json.Unmarshal([]byte(conn.Data), &data) != nil || strings.TrimSpace(data.APIKey) == "" {
+		return fmt.Errorf("Magpie requires a gateway API key")
+	}
+	address := data.BaseURL
+	if strings.TrimSpace(address) == "" {
+		address, _ = data.ProviderSpecificData["baseUrl"].(string)
+	}
+	_, err := providers.MagpieChatURL(address)
+	return err
 }
 
 func generatedConnectionName(provider string, email *string, rawData string) string {
@@ -676,6 +695,12 @@ func (h *AdminHandler) HandleUpdateProvider(w http.ResponseWriter, r *http.Reque
 		existing.Data = string(nb)
 	}
 
+	if existing.Provider == "magpie" {
+		if err := validateMagpieConnection(existing); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 	if err := h.repo.UpdateProviderConnection(existing); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -729,6 +754,19 @@ func (h *AdminHandler) HandleFetchProviderConnectionModels(w http.ResponseWriter
 	if !providers.IsProviderEnabled(canonical) {
 		handlerutil.WriteJSONError(w, http.StatusForbidden, "provider is disabled by ENABLED_PROVIDERS")
 		return
+	}
+
+	if canonical == "magpie" && conn != nil {
+		if strings.TrimSpace(baseUrl) == "" {
+			specific, _ := connData["providerSpecificData"].(map[string]any)
+			baseUrl, _ = specific["baseUrl"].(string)
+		}
+		url, err := providers.MagpieChatURL(baseUrl)
+		if err != nil {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		baseUrl = strings.TrimSuffix(url, "/chat/completions")
 	}
 
 	// If provider is a custom node, get baseUrl from node if empty
