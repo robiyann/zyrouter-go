@@ -5,7 +5,7 @@ const views = {
   orchestrator: ['FLOWS', 'Combo orchestrator', 'Compose fallback, round-robin, sticky, and fusion strategies.', 'Create combo'],
   keys: ['KEYS', 'API key governance', 'Control gateway access with public aliases and provider restrictions.', 'Create API key'],
   'account-types': ['TIERS', 'Account Types & Users', 'Manage access tiers, model permissions per tier, and verified users.', 'Create Account Type'],
-  topology: ['TOPOLOGY MAP', 'Orbital Route Map', 'Space satellite relay tracking client IP origins and live model routes.', 'Sync map'],
+  topology: ['TOPOLOGY MAP', 'Route Explorer', 'Inspect a request’s model, provider, and outcome. Switch to Geo for approximate locations.', 'Sync requests'],
   usage: ['LEDGER', 'Usage ledger', 'Inspect token volume and cost from the SQLite rollup.', 'Export ledger'],
   logs: ['TRACE', 'Stream inspector', 'Observe translator events and request traces as they happen.', 'Connect stream'],
   authlogs: ['SECURITY', 'Auth log', 'Review dashboard login attempts and rejected admin access.', 'Refresh auth log'],
@@ -8904,7 +8904,7 @@ function renderPools(payload) {
 
 let latestTopologyMapPayload = null;
 let topologyModelFilter = 'all';
-let topologyAutoOrbit = true;
+let topologyAutoOrbit = false;
 let topologyRefreshTimer = null;
 
 function computeTopologyViewData(payload = {}) {
@@ -8922,18 +8922,11 @@ function computeTopologyViewData(payload = {}) {
     ? `<tr><td colspan="4" style="text-align:center; padding:24px; color:var(--muted);">No routed model telemetry recorded yet. Send a request to watch orbital beams ignite.</td></tr>`
     : filteredEvents.slice(0, 25).map((ev) => {
         const eventIdx = events.indexOf(ev);
-        const isErr = String(ev.status) === 'error' || String(ev.status).startsWith('4') || String(ev.status).startsWith('5');
-        const statusCode = (ev.status === 'ok' || ev.status === 'success') ? '200' : String(ev.status || '200');
-        const locLabel = ev.geo?.isPrivate
-          ? `Origin · ${ev.geo?.city || 'Local'}`
-          : `${ev.geo?.city || 'Unknown'}, ${ev.geo?.countryCode || '--'}`;
-        const ipDisplay = ev.clientIp || '127.0.0.1';
-        const lat = Number(ev.geo?.lat ?? -6.2088);
-        const lon = Number(ev.geo?.lon ?? 106.8456);
-        const pLat = Number(ev.providerGeo?.lat ?? 37.4056);
-        const pLon = Number(ev.providerGeo?.lon ?? -122.0775);
+        const status = topologyStatus(ev);
+        const locLabel = topologyGeography(ev).originLabel;
+        const ipDisplay = ev.clientIp || 'Not recorded';
         return `
-          <tr class="topo3d-route-row ${isErr ? 'is-err' : ''}" data-topo-idx="${eventIdx >= 0 ? eventIdx : 0}" data-topo-lat="${lat}" data-topo-lon="${lon}" data-topo-plat="${pLat}" data-topo-plon="${pLon}" style="cursor:pointer;">
+          <tr class="topo3d-route-row ${status.tone === 'error' ? 'is-err' : ''}" data-topo-idx="${eventIdx >= 0 ? eventIdx : 0}" tabindex="0" style="cursor:pointer;">
             <td>
               <div class="topo3d-cell-stack">
                 <code class="model-id-code topo3d-model-chip" title="${escapeHtml(ev.model || '--')}">${escapeHtml(ev.model || '--')}</code>
@@ -8946,8 +8939,8 @@ function computeTopologyViewData(payload = {}) {
                 <span class="topo3d-loc-pill ${ev.geo?.isPrivate ? 'is-local' : ''}" title="${escapeHtml(locLabel)}">${escapeHtml(locLabel)}</span>
               </div>
             </td>
-            <td><span class="topo3d-region-sub">${escapeHtml(ev.providerGeo?.region || ev.provider || '--')}</span></td>
-            <td style="text-align:right;"><span class="table-badge ${isErr ? 'inactive' : 'active'}">${escapeHtml(statusCode)}</span></td>
+            <td><span class="topo3d-region-sub">${escapeHtml(topologyGeography(ev).destinationLabel)}</span></td>
+            <td style="text-align:right;"><span class="table-badge ${status.tone === 'ok' ? 'active' : 'inactive'}">${escapeHtml(status.label)}</span></td>
           </tr>
         `;
       }).join('');
@@ -8955,7 +8948,201 @@ function computeTopologyViewData(payload = {}) {
   return { events, providers, stats, sat, models, filteredEvents, rowsHtml };
 }
 
+
+let topologyExplorerMode = 'route';
+let topologySelectedKey = '';
+let topologyRouteStatusFilter = 'all';
+
+function topologyEventKey(ev) {
+  return ev?.id ? String(ev.id) : [ev?.timestamp, ev?.model, ev?.provider, ev?.clientIp,
+    ev?.status, ev?.promptTokens, ev?.completionTokens, ev?.durationMs].join('|');
+}
+function topologyStatus(ev) {
+  const raw = String(ev?.status ?? '').trim();
+  const code = /^\d{3}$/.test(raw) ? Number(raw) : null;
+  if (code !== null) return { label: raw, tone: code >= 400 ? 'error' : code >= 200 && code < 300 ? 'ok' : 'unknown' };
+  if (/^(ok|success)$/i.test(raw)) return { label: 'Success', tone: 'ok' };
+  if (/^(error|failed|timeout|aborted)$/i.test(raw)) return { label: raw, tone: 'error' };
+  return { label: raw || 'Unknown', tone: 'unknown' };
+}
+function topologyCoordinates(loc) {
+  if (loc?.lat == null || loc?.lon == null || loc.lat === '' || loc.lon === '') return null;
+  const lat = Number(loc.lat), lon = Number(loc.lon);
+  return Number.isFinite(lat) && Math.abs(lat) <= 90 && Number.isFinite(lon) && Math.abs(lon) <= 180 ? { lat, lon } : null;
+}
+function topologyGeography(ev) {
+  const local = Boolean(ev?.geo?.isPrivate);
+  const origin = !local && ev?.geo?.resolved === true ? topologyCoordinates(ev.geo) : null;
+  const region = String(ev?.providerGeo?.region || '').trim();
+  const placeholder = !region || /^(global relay|custom endpoint|local edge|us east \(cloud edge\))$/i.test(region);
+  const destination = placeholder ? null : topologyCoordinates(ev.providerGeo);
+  const place = [ev?.geo?.city, ev?.geo?.countryCode].filter(Boolean).join(', ');
+  return {
+    origin, destination,
+    originLabel: local ? (ev?.clientIp ? 'Local / private' : 'Local / not recorded') : origin ? (place ? place + ' · GeoIP estimate' : 'GeoIP estimate') : 'Location unknown',
+    destinationLabel: destination ? region + ' · Estimate' : 'Region unknown',
+  };
+}
+function topologyFilteredRoutes(payload = latestTopologyMapPayload) {
+  const events = Array.isArray(payload?.events) ? payload.events : [];
+  return events.map((ev) => ({ ev, key: topologyEventKey(ev) })).filter(({ ev }) =>
+    (topologyModelFilter === 'all' || String(ev.model || '').toLowerCase() === topologyModelFilter.toLowerCase()) &&
+    (topologyRouteStatusFilter === 'all' || topologyStatus(ev).tone === topologyRouteStatusFilter));
+}
+function topologySelectedRoute(payload = latestTopologyMapPayload) {
+  const rows = topologyFilteredRoutes(payload);
+  let selected = rows.find(({ key }) => key === topologySelectedKey);
+  if (!selected) selected = rows[0] || null;
+  topologySelectedKey = selected?.key || '';
+  return selected?.ev || null;
+}
+function topologyLatency(ev) {
+  const n = Number(ev?.durationMs);
+  return n > 0 && Number.isFinite(n) ? (n < 1000 ? n.toLocaleString() + ' ms' : (n / 1000).toFixed(2) + ' s') : String(ev?.latency || '').trim() || 'Not recorded';
+}
+function topologyBadge(ev) {
+  const { tone, label } = topologyStatus(ev);
+  return `<span class="route-explorer-badge is-${tone}">${escapeHtml(label)}</span>`;
+}
+function routeExplorerDetail(ev) {
+  if (!ev) return `<div class="route-explorer-empty"><span class="material-symbols-outlined" aria-hidden="true">alt_route</span><h3>No request selected</h3><p>Send a request through Zyrouter, or adjust your filters.</p></div>`;
+  const geo = topologyGeography(ev);
+  const client = ev.clientIdentity || ev.clientIp || 'Client not recorded';
+  const upstream = ev.provider || ev.providerRaw || 'Provider not recorded';
+  const time = ev.timestamp ? formatWIBTime(ev.timestamp) : 'Time not recorded';
+  const count = (n) => n != null && Number.isFinite(Number(n)) ? Number(n).toLocaleString() : '—';
+  return `<div class="route-explorer-detail-head"><div><span class="kicker">REQUEST DETAIL</span><h3>${escapeHtml(ev.model || 'Model not recorded')}</h3><p>${escapeHtml(time)}${ev.id ? ' · ' + escapeHtml(ev.id) : ''}</p></div>${topologyBadge(ev)}</div>
+    <div class="route-explorer-metrics">
+      <div><span>Latency</span><strong>${escapeHtml(topologyLatency(ev))}</strong></div>
+      <div><span>Input tokens</span><strong>${count(ev.promptTokens)}</strong></div>
+      <div><span>Output tokens</span><strong>${count(ev.completionTokens)}</strong></div>
+    </div>
+    <ol class="route-explorer-chain" aria-label="Recorded routing path">
+      <li><span class="material-symbols-outlined" aria-hidden="true">devices</span><div><span>Client</span><strong>${escapeHtml(client)}</strong><small>${escapeHtml(geo.originLabel)}</small></div></li>
+      <li><span class="material-symbols-outlined" aria-hidden="true">hub</span><div><span>Gateway</span><strong>Zyrouter</strong><small>Request handled by this instance</small></div></li>
+      <li><span class="material-symbols-outlined" aria-hidden="true">cloud</span><div><span>Upstream</span><strong>${escapeHtml(upstream)}</strong><small>${escapeHtml(geo.destinationLabel)}</small></div></li>
+    </ol>
+    <p class="route-explorer-note">Recorded request only. This view does not infer fallback attempts or network hops.</p>`;
+}
+function syncRouteExplorer(payload = latestTopologyMapPayload) {
+  const entryList = document.querySelector('#route-explorer-list');
+  const detail = document.querySelector('#route-explorer-detail');
+  const count = document.querySelector('#route-explorer-count');
+  const geoDetail = document.querySelector('#route-explorer-geo-detail');
+  if (!entryList || !detail) return;
+  const chosen = topologySelectedRoute(payload);
+  const rows = topologyFilteredRoutes(payload);
+  const focusKey = entryList.contains(document.activeElement) ? document.activeElement.dataset?.routeKey : null;
+  const models = [...new Set((Array.isArray(payload?.events) ? payload.events : []).map((e) => String(e.model || '')).filter(Boolean))];
+  const select = document.querySelector('#route-explorer-model');
+  if (select) {
+    const markup = '<option value="all">All models</option>' + models.map((m) => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('');
+    if (select.innerHTML !== markup) select.innerHTML = markup;
+    select.value = topologyModelFilter;
+  }
+  if (count) count.textContent = ` ${rows.length} shown`.trim();
+  const rowMarkup = rows.length ? rows.map(({ ev, key }) => `<button type="button" class="route-explorer-request" data-route-key="${escapeHtml(key)}" aria-pressed="${key === topologySelectedKey}">
+      <span><strong>${escapeHtml(ev.model || 'Model not recorded')}</strong><small>${escapeHtml(ev.provider || 'Provider not recorded')} · ${escapeHtml(ev.timestamp ? formatWIBTime(ev.timestamp) : '—')}</small></span>
+      <span class="route-explorer-row-metrics">${topologyBadge(ev)}<small>${escapeHtml(topologyLatency(ev))}</small></span>
+    </button>`).join('') : '<div class="route-explorer-list-empty">No requests match these filters.</div>';
+  if (entryList._routeMarkup !== rowMarkup) {
+    entryList.innerHTML = rowMarkup;
+    entryList._routeMarkup = rowMarkup;
+    if (focusKey) Array.from(entryList.querySelectorAll('[data-route-key]')).find((o) => o.dataset.routeKey === focusKey)?.focus({preventScroll:true});
+  }
+  const detailMarkup = routeExplorerDetail(chosen);
+  if (detail._routeMarkup !== detailMarkup) {
+    detail.innerHTML = detailMarkup;
+    detail._routeMarkup = detailMarkup;
+  }
+  const g = chosen ? topologyGeography(chosen) : null;
+  if (geoDetail) {
+    geoDetail.textContent = g ? `Selected: ${chosen.model || 'Unknown model'} · ${g.originLabel} → ${g.destinationLabel}` : 'Select a request to see its available locations.';
+  }
+  if (topologyExplorerMode === 'geo') window.zyTopologyMap?.setSelectedRoute?.(g, false);
+}
+function mountExplorerGlobe(payload = latestTopologyMapPayload) {
+  const canvas = document.querySelector('#topology-map-canvas');
+  const overlay = document.querySelector('#topology-map-overlay');
+  const statusHudEl = document.querySelector('#topo3d-live-hud');
+  if (!canvas) return;
+  const onManualInput = () => setTopologyOrbit(false);
+  const selected = topologySelectedRoute(payload);
+  const route = selected ? topologyGeography(selected) : null;
+  if (window.zyTopologyMap) {
+    window.__pendingTopologyMount = null;
+    window.zyTopologyMap.mount(canvas, overlay, payload, topologyModelFilter, { statusHudEl, onManualInput });
+    window.zyTopologyMap.setAutoOrbit(topologyAutoOrbit);
+    window.zyTopologyMap.setSelectedRoute(route, true);
+  } else {
+    window.__pendingTopologyMount = { canvas, overlay, payload, filterModel: topologyModelFilter,
+      statusHudEl, onManualInput, autoOrbit: topologyAutoOrbit, route };
+  }
+}
+function setTopologyOrbit(enabled) {
+  topologyAutoOrbit = Boolean(enabled);
+  window.zyTopologyMap?.setAutoOrbit(topologyAutoOrbit);
+  const btn = document.querySelector('#btn-topo3d-orbit');
+  if (!btn) return;
+  btn.classList.toggle('active', topologyAutoOrbit);
+  btn.setAttribute('aria-pressed', String(topologyAutoOrbit));
+  const label = btn.querySelector('span:last-child');
+  if (label) label.textContent = topologyAutoOrbit ? 'Orbit on' : 'Orbit off';
+}
+function setTopologyExplorerMode(mode, payload = latestTopologyMapPayload) {
+  const next = mode === 'geo' ? 'geo' : 'route';
+  const switched = next !== topologyExplorerMode;
+  topologyExplorerMode = next;
+  const page = document.querySelector('#route-explorer');
+  if (!page) return;
+  for (const button of page.querySelectorAll('[data-topology-mode]')) button.setAttribute('aria-pressed', String(button.dataset.topologyMode === next));
+  page.querySelector('#route-explorer-route-panel').hidden = next !== 'route';
+  page.querySelector('#route-explorer-geo-panel').hidden = next !== 'geo';
+  if (next === 'geo' && (switched || !page.dataset.geoMounted)) {
+    page.dataset.geoMounted = 'yes';
+    mountExplorerGlobe(payload);
+  } else if (next === 'route') {
+    delete page.dataset.geoMounted;
+    window.__pendingTopologyMount = null;
+    window.zyTopologyMap?.destroy?.();
+  }
+  syncRouteExplorer(payload);
+}
 function renderTopologyMap(payload = {}) {
+  latestTopologyMapPayload = payload;
+  return `<div class="route-explorer" id="route-explorer">
+    <div class="route-explorer-toolbar">
+      <div class="route-explorer-tabs" aria-label="Explorer view">
+        <button type="button" data-topology-mode="route" aria-pressed="true"><span class="material-symbols-outlined" aria-hidden="true">alt_route</span> Route</button>
+        <button type="button" data-topology-mode="geo" aria-pressed="false"><span class="material-symbols-outlined" aria-hidden="true">public</span> Geo</button>
+      </div>
+      <span class="route-explorer-live"><i></i> Recent gateway requests</span>
+    </div>
+    <div id="route-explorer-route-panel" class="route-explorer-panel">
+      <div class="route-explorer-grid">
+        <section class="card route-explorer-feed" aria-label="Recent requests">
+          <header><div><span class="kicker">FEED</span><h2>Recent requests</h2></div><small id="route-explorer-count"></small></header>
+          <div class="route-explorer-filters">
+            <select id="route-explorer-model" aria-label="Filter by model"></select>
+            <select id="route-explorer-status" aria-label="Filter by status">
+              <option value="all">All statuses</option><option value="ok">Successful</option><option value="error">Errors</option><option value="unknown">Other</option>
+            </select>
+          </div>
+          <div id="route-explorer-list" class="route-explorer-list"></div>
+        </section>
+        <section class="card route-explorer-detail" id="route-explorer-detail" aria-label="Selected request"></section>
+      </div>
+    </div>
+    <div id="route-explorer-geo-panel" class="route-explorer-panel" hidden>
+      <p class="route-explorer-geo-note"><strong>Location is approximate.</strong> Provider regions are estimates. The map skips pins for local or unresolved clients and never depicts measured network hops.</p>
+      <p id="route-explorer-geo-detail" class="route-explorer-geo-selection"></p>
+      ${renderTopologyGeo(payload)}
+    </div>
+  </div>`;
+}
+
+
+function renderTopologyGeo(payload = {}) {
   latestTopologyMapPayload = payload;
   const { events, providers, stats, sat, models, rowsHtml } = computeTopologyViewData(payload);
 
@@ -8964,12 +9151,12 @@ function renderTopologyMap(payload = {}) {
       <article class="card topo3d-stat-card">
         <span class="stat-kicker">Server Relay Orbit</span>
         <strong class="topo3d-stat-val" id="topo3d-stat-sat">${escapeHtml(sat.name || 'Zyrouter Orbital Core')}</strong>
-        <small class="ui-mono-muted" id="topo3d-sub-sat">${Number(sat.altitudeKm || 35786).toLocaleString('en-US')} km GEO Relay</small>
+        <small class="ui-mono-muted" id="topo3d-sub-sat">${Number(sat.altitudeKm || 35786).toLocaleString('en-US')} km · visual motif</small>
       </article>
       <article class="card topo3d-stat-card">
         <span class="stat-kicker">Active Uplinks</span>
         <strong class="topo3d-stat-val" id="topo3d-stat-active">${Number(stats.activeCount || 0)}</strong>
-        <small class="ui-mono-muted" id="topo3d-sub-active">${providers.filter((p) => p.active > 0).length}/${providers.length} cloud regions ready</small>
+        <small class="ui-mono-muted" id="topo3d-sub-active">${providers.filter((p) => p.active > 0).length}/${providers.length} provider entries active</small>
       </article>
       <article class="card topo3d-stat-card">
         <span class="stat-kicker">Tracked Client IPs</span>
@@ -8979,7 +9166,7 @@ function renderTopologyMap(payload = {}) {
       <article class="card topo3d-stat-card">
         <span class="stat-kicker">Tracked Model Paths</span>
         <strong class="topo3d-stat-val" id="topo3d-stat-models">${models.length}</strong>
-        <small class="ui-mono-muted" id="topo3d-sub-models">${events.length} recent orbital traces</small>
+        <small class="ui-mono-muted" id="topo3d-sub-models">${events.length} recent requests</small>
       </article>
     </div>
 
@@ -8987,22 +9174,22 @@ function renderTopologyMap(payload = {}) {
       <section class="card topo3d-stage-card">
         <div class="topo3d-toolbar">
           <div class="topo3d-legend">
-            <span class="topo3d-legend-item"><i class="dot-sat"></i> Satellite Relay</span>
-            <span class="topo3d-legend-item"><i class="dot-up"></i> Uplink (Client IP -> Sat)</span>
-            <span class="topo3d-legend-item"><i class="dot-down"></i> Downlink (Sat -> Provider)</span>
+            <span class="topo3d-legend-item"><i class="dot-sat"></i> Satellite motif</span>
+            <span class="topo3d-legend-item"><i class="dot-up"></i> Approximate client / provider locations</span>
+            <span class="topo3d-legend-item"><i class="dot-down"></i> Selected route estimate</span>
           </div>
           <div class="topo3d-controls">
-            <select id="topo3d-model-filter" class="topo3d-select" aria-label="Filter orbital routes by model">
+            <select id="topo3d-model-filter" class="topo3d-select" aria-label="Filter geographic routes by model">
               <option value="all" ${topologyModelFilter === 'all' ? 'selected' : ''}>All Models (${events.length})</option>
               ${models.map((m) => `<option value="${escapeHtml(m)}" ${topologyModelFilter === m ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('')}
             </select>
-            <button type="button" class="secondary-button ${topologyAutoOrbit ? 'active' : ''}" id="btn-topo3d-orbit">
+            <button type="button" class="secondary-button ${topologyAutoOrbit ? 'active' : ''}" id="btn-topo3d-orbit" aria-pressed="${topologyAutoOrbit}">
               <span class="material-symbols-outlined">360</span>
-              <span>${topologyAutoOrbit ? 'Orbit On' : 'Orbit Paused'}</span>
+              <span>${topologyAutoOrbit ? 'Orbit on' : 'Orbit off'}</span>
             </button>
             <button type="button" class="secondary-button" id="btn-topo3d-replay">
               <span class="material-symbols-outlined">bolt</span>
-              <span>Replay Burst</span>
+              <span>Focus selection</span>
             </button>
             <button type="button" class="secondary-button" id="btn-topo3d-reset">
               <span class="material-symbols-outlined">center_focus_strong</span>
@@ -9048,25 +9235,23 @@ function renderTopologyMap(payload = {}) {
 }
 
 function bindTopologyLedgerRows() {
-  const orbitBtn = document.querySelector('#btn-topo3d-orbit');
   document.querySelectorAll('.topo3d-route-row').forEach((row) => {
-    row.addEventListener('click', () => {
-      const lat = Number(row.dataset.topoLat);
-      const lon = Number(row.dataset.topoLon);
-      const idx = Number(row.dataset.topoIdx);
-      topologyAutoOrbit = false;
-      window.zyTopologyMap?.setAutoOrbit(false);
-      if (orbitBtn) {
-        orbitBtn.classList.remove('active');
-        const span = orbitBtn.querySelector('span:last-child');
-        if (span) span.textContent = 'Orbit Paused';
-      }
-      if (Number.isFinite(lat) && Number.isFinite(lon)) {
-        window.zyTopologyMap?.focus(lat, lon);
-      }
-      const ev = latestTopologyMapPayload?.events?.[idx];
-      if (ev) window.zyTopologyMap?.pulseRequest(ev);
-    });
+    const select = () => {
+      const index = Number(row.dataset.topoIdx);
+      const ev = latestTopologyMapPayload?.events?.[index];
+      if (!ev) return;
+      topologySelectedKey = topologyEventKey(ev);
+      topologyRouteStatusFilter = 'all';
+      const statusFilter = document.querySelector('#route-explorer-status');
+      if (statusFilter) statusFilter.value = 'all';
+      setTopologyOrbit(false);
+      syncRouteExplorer();
+      window.zyTopologyMap?.setSelectedRoute?.(topologyGeography(ev), true);
+    };
+    row.onclick = select;
+    row.onkeydown = (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); }
+    };
   });
 }
 
@@ -9079,13 +9264,13 @@ function syncTopologyMapInPlace(payload = {}) {
     if (el) el.textContent = val;
   };
   setTxt('#topo3d-stat-sat', sat.name || 'Zyrouter Orbital Core');
-  setTxt('#topo3d-sub-sat', `${Number(sat.altitudeKm || 35786).toLocaleString('en-US')} km GEO Relay`);
+  setTxt('#topo3d-sub-sat', `${Number(sat.altitudeKm || 35786).toLocaleString('en-US')} km · visual motif`);
   setTxt('#topo3d-stat-active', String(Number(stats.activeCount || 0)));
-  setTxt('#topo3d-sub-active', `${providers.filter((p) => p.active > 0).length}/${providers.length} cloud regions ready`);
+  setTxt('#topo3d-sub-active', `${providers.filter((p) => p.active > 0).length}/${providers.length} provider entries active`);
   setTxt('#topo3d-stat-ips', String(Number(stats.uniqueIPs || 0)));
   setTxt('#topo3d-sub-ips', `${Number(stats.resolvedIPCount || 0)} public · ${Number(stats.privateIPCount || 0)} local origin`);
   setTxt('#topo3d-stat-models', String(models.length));
-  setTxt('#topo3d-sub-models', `${events.length} recent orbital traces`);
+  setTxt('#topo3d-sub-models', `${events.length} recent requests`);
 
   const filterSelect = document.querySelector('#topo3d-model-filter');
   if (filterSelect) {
@@ -9103,6 +9288,7 @@ function syncTopologyMapInPlace(payload = {}) {
   }
 
   window.zyTopologyMap?.update?.(payload, topologyModelFilter);
+  syncRouteExplorer(payload);
 }
 
 async function refreshTopologyMapInPlace() {
@@ -9114,68 +9300,39 @@ async function refreshTopologyMapInPlace() {
 }
 
 function bindTopologyMap(payload = {}) {
-  const canvas = document.querySelector('#topology-map-canvas');
-  const overlay = document.querySelector('#topology-map-overlay');
-  const statusHudEl = document.querySelector('#topo3d-live-hud');
-  if (canvas && window.zyTopologyMap) {
-    window.__pendingTopologyMount = null;
-    window.zyTopologyMap.mount(canvas, overlay, payload, topologyModelFilter, { statusHudEl });
-    window.zyTopologyMap.setAutoOrbit(topologyAutoOrbit);
-  } else if (canvas) {
-    window.__pendingTopologyMount = {
-      canvas,
-      overlay,
-      payload,
-      filterModel: topologyModelFilter,
-      statusHudEl,
-      autoOrbit: topologyAutoOrbit
-    };
-  }
-
-  const filterSelect = document.querySelector('#topo3d-model-filter');
-  if (filterSelect) {
-    filterSelect.onchange = () => {
-      topologyModelFilter = filterSelect.value || 'all';
+  document.querySelectorAll('#route-explorer [data-topology-mode]').forEach((button) => {
+    button.onclick = () => setTopologyExplorerMode(button.dataset.topologyMode);
+  });
+  const list = document.querySelector('#route-explorer-list');
+  if (list) list.onclick = (e) => {
+    const button = e.target.closest('[data-route-key]');
+    if (!button) return;
+    topologySelectedKey = button.dataset.routeKey;
+    syncRouteExplorer();
+  };
+  for (const filter of document.querySelectorAll('#route-explorer-model, #topo3d-model-filter')) {
+    filter.onchange = () => {
+      topologyModelFilter = filter.value || 'all';
       syncTopologyMapInPlace(latestTopologyMapPayload || payload);
     };
   }
-
-  const orbitBtn = document.querySelector('#btn-topo3d-orbit');
-  if (orbitBtn) {
-    orbitBtn.onclick = () => {
-      topologyAutoOrbit = !topologyAutoOrbit;
-      window.zyTopologyMap?.setAutoOrbit(topologyAutoOrbit);
-      orbitBtn.classList.toggle('active', topologyAutoOrbit);
-      const span = orbitBtn.querySelector('span:last-child');
-      if (span) span.textContent = topologyAutoOrbit ? 'Orbit On' : 'Orbit Paused';
-    };
+  const status = document.querySelector('#route-explorer-status');
+  if (status) {
+    status.value = topologyRouteStatusFilter;
+    status.onchange = () => { topologyRouteStatusFilter = status.value; syncRouteExplorer(); };
   }
-
-  const resetBtn = document.querySelector('#btn-topo3d-reset');
-  if (resetBtn) {
-    resetBtn.onclick = () => {
-      window.zyTopologyMap?.resetCamera();
-    };
-  }
-
-  const replayBtn = document.querySelector('#btn-topo3d-replay');
-  if (replayBtn) {
-    replayBtn.onclick = () => {
-      const evs = Array.isArray(latestTopologyMapPayload?.events) ? latestTopologyMapPayload.events : [];
-      const list = topologyModelFilter === 'all'
-        ? evs
-        : evs.filter((e) => String(e.model || '').toLowerCase() === topologyModelFilter.toLowerCase());
-      if (list.length === 0) {
-        window.zyTopologyMap?.pulseRequest({});
-        return;
-      }
-      list.slice(0, 5).forEach((ev, i) => {
-        setTimeout(() => window.zyTopologyMap?.pulseRequest(ev), i * 240);
-      });
-    };
-  }
-
+  const orbit = document.querySelector('#btn-topo3d-orbit');
+  if (orbit) orbit.onclick = () => setTopologyOrbit(!topologyAutoOrbit);
+  const reset = document.querySelector('#btn-topo3d-reset');
+  if (reset) reset.onclick = () => window.zyTopologyMap?.resetCamera();
+  const focus = document.querySelector('#btn-topo3d-replay');
+  if (focus) focus.onclick = () => {
+    setTopologyOrbit(false);
+    const selected = topologySelectedRoute();
+    if (selected) window.zyTopologyMap?.setSelectedRoute?.(topologyGeography(selected), true);
+  };
   bindTopologyLedgerRows();
+  setTopologyExplorerMode(topologyExplorerMode, payload);
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -13075,6 +13232,7 @@ function setView(name) {
   window.location.hash = name;
   const baseName = name.startsWith('provider/') ? 'providers' : name;
   if (baseName !== 'topology') {
+    window.__pendingTopologyMount = null;
     window.zyTopologyMap?.destroy?.();
   }
   const data = views[baseName] || views.overview;
@@ -14980,24 +15138,9 @@ startStream('/api/usage/stream', (payload) => {
         }
         triggerMeshCompletionPulse(topReq);
         if (window.location.hash.slice(1) === 'topology') {
-          const matchedProv = (latestTopologyMapPayload?.providers || []).find(
-            (p) => String(p.id || '').toLowerCase() === String(topReq.provider || '').toLowerCase()
-          );
-          const fallbackEvent = {
-            model: topReq.model,
-            provider: topReq.provider,
-            status: topReq.status,
-            clientIp: topReq.clientIp,
-            providerGeo: matchedProv ? { region: matchedProv.region, lat: matchedProv.lat, lon: matchedProv.lon } : undefined,
-          };
           clearTimeout(topologyRefreshTimer);
-          topologyRefreshTimer = setTimeout(async () => {
-            if (window.location.hash.slice(1) !== 'topology') return;
-            const fresh = await refreshTopologyMapInPlace();
-            const resolvedEv = (fresh?.events || []).find(
-              (ev) => (topReq.id && ev.id === topReq.id) || (ev.model === topReq.model && ev.provider === topReq.provider)
-            );
-            window.zyTopologyMap?.pulseRequest?.(resolvedEv || fallbackEvent);
+          topologyRefreshTimer = setTimeout(() => {
+            if (window.location.hash.slice(1) === 'topology') refreshTopologyMapInPlace();
           }, 90);
         }
       }

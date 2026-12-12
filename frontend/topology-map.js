@@ -124,7 +124,9 @@ class OrbitalTopologyController {
     this.canvas = canvas;
     this.overlayEl = overlayEl;
     this.statusHudEl = options.statusHudEl || null;
-    this.autoOrbit = true;
+    this.autoOrbit = false;
+    this.orbitVelocity = 0;
+    this.onManualInput = options.onManualInput || null;
     this.destroyed = false;
     this.rafId = null;
 
@@ -138,7 +140,7 @@ class OrbitalTopologyController {
       alpha: true,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
 
     this.worldGroup = new THREE.Group();
     this.scene.add(this.worldGroup);
@@ -197,7 +199,7 @@ class OrbitalTopologyController {
   }
 
   _buildStars() {
-    const starCount = 850;
+    const starCount = 310;
     const positions = new Float32Array(starCount * 3);
     for (let i = 0; i < starCount; i += 1) {
       const r = 10 + Math.random() * 18;
@@ -267,6 +269,15 @@ class OrbitalTopologyController {
     this.landPoints = new THREE.Points(landGeo, landMat);
     this.worldGroup.add(this.landPoints);
 
+    // Bundled Natural Earth land mask. No runtime map requests or API key.
+    this.earthTexture = new THREE.TextureLoader().load(new URL('./assets/earth-land.png', import.meta.url).href, (texture) => {
+      if (this.destroyed) { texture.dispose(); return; }
+      texture.colorSpace = THREE.SRGBColorSpace;
+      this.earthMat.map = texture;
+      this.earthMat.needsUpdate = true;
+      this.landPoints.visible = false;
+      this._applyThemePalette();
+    }, undefined, () => { /* keep the low-resolution local fallback */ });
     this._applyThemePalette();
     if (!this._themeObserver && typeof MutationObserver !== 'undefined') {
       this._themeObserver = new MutationObserver(() => this._applyThemePalette());
@@ -290,7 +301,7 @@ class OrbitalTopologyController {
         varying vec3 vView;
         void main() {
           float rim = pow(1.0 - max(dot(vNormal, vView), 0.0), 2.8);
-          gl_FragColor = vec4(0.24, 0.76, 1.0, rim * 0.68);
+          gl_FragColor = vec4(0.24, 0.76, 1.0, rim * 0.17);
         }
       `,
       transparent: true,
@@ -306,7 +317,7 @@ class OrbitalTopologyController {
     const orbitRingMat = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
-      opacity: 0.30,
+      opacity: 0.13,
     });
     this.orbitRing = new THREE.Mesh(orbitRingGeo, orbitRingMat);
     this.orbitRing.rotation.x = Math.PI / 2 - 0.14;
@@ -328,6 +339,10 @@ class OrbitalTopologyController {
     this._prevY = 0;
 
     this._onPointerDown = (e) => {
+      if (this.autoOrbit) {
+        this.setAutoOrbit(false);
+        this.onManualInput?.();
+      }
       this._dragging = true;
       this._prevX = e.clientX;
       this._prevY = e.clientY;
@@ -355,6 +370,7 @@ class OrbitalTopologyController {
     this.canvas.addEventListener('pointerdown', this._onPointerDown);
     window.addEventListener('pointermove', this._onPointerMove);
     window.addEventListener('pointerup', this._onPointerUp);
+    window.addEventListener('pointercancel', this._onPointerUp);
     this.canvas.addEventListener('wheel', this._onWheel, { passive: false });
   }
 
@@ -374,14 +390,19 @@ class OrbitalTopologyController {
 
   resetCamera() {
     const center = latLonToVector3(10, 95, 1);
-    this.targetRotY = Math.atan2(-center.x, center.z);
+    this.targetRotY = this._shortestYaw(Math.atan2(-center.x, center.z));
     this.targetRotX = this.defaultRotX || 0.28;
     this.targetZoom = this.defaultZoom || 4.25;
   }
 
+  _shortestYaw(target) {
+    const current = this.worldGroup.rotation.y;
+    return current + Math.atan2(Math.sin(target - current), Math.cos(target - current));
+  }
+
   focusCoordinates(lat, lon) {
     const pt = latLonToVector3(lat, lon, 1);
-    this.targetRotY = Math.atan2(-pt.x, pt.z);
+    this.targetRotY = this._shortestYaw(Math.atan2(-pt.x, pt.z));
     this.targetRotX = Math.max(-0.95, Math.min(0.95, (Number(lat || 0) * Math.PI) / 180 * 0.65));
   }
 
@@ -398,19 +419,56 @@ class OrbitalTopologyController {
       this.satRadius = Number(mapData.satellite.altitudeRatio ?? 1.66);
     }
 
-    // Play a clean intro wave of 1-2 latest comets ONLY on initial mount so the globe stays spotless when idle
-    if (!this._introPlayed) {
-      this._introPlayed = true;
-      const events = Array.isArray(mapData?.events) ? mapData.events : [];
-      const filtered = filterModel && filterModel !== 'all'
-        ? events.filter((e) => String(e.model || '').toLowerCase() === filterModel.toLowerCase())
-        : events;
-      filtered.slice(0, 2).forEach((ev, idx) => {
-        const tid = window.setTimeout(() => this.spawnComet(ev), idx * 480);
-        this._scheduledTimers.push(tid);
-      });
+  }
+
+
+  setSelectedRoute(route, focus = false) {
+    const signature = JSON.stringify(route || null);
+    if (signature !== this.routeSignature) {
+      this.routeSignature = signature;
+      if (this.selectionGroup) {
+        this.worldGroup.remove(this.selectionGroup);
+        this.selectionGroup.traverse((mesh) => { mesh.geometry?.dispose(); mesh.material?.dispose(); });
+      }
+      const group = new THREE.Group();
+      const color = 0x85e8c2;
+      const a = route?.origin ? latLonToVector3(route.origin.lat, route.origin.lon, 1) : null;
+      const b = route?.destination ? latLonToVector3(route.destination.lat, route.destination.lon, 1) : null;
+      for (const p of [a, b].filter(Boolean)) {
+        const mark = new THREE.Mesh(new THREE.SphereGeometry(0.022, 14, 10),
+          new THREE.MeshBasicMaterial({ color }));
+        mark.position.copy(p).multiplyScalar(1.025);
+        group.add(mark);
+      }
+      if (a && b && a.angleTo(b) > 0.012) {
+        const angle = a.angleTo(b);
+        const sin = Math.sin(angle);
+        const points = [];
+        if (Math.abs(sin) > 0.0001) {
+          for (let i = 0; i <= 64; i += 1) {
+            const t = i / 64;
+            const vec = a.clone().multiplyScalar(Math.sin((1 - t) * angle) / sin)
+              .addScaledVector(b, Math.sin(t * angle) / sin);
+            points.push(vec.normalize().multiplyScalar(1.028 + Math.sin(Math.PI * t) * .11));
+          }
+        }
+        if (points.length) {
+          const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(points),
+            new THREE.LineDashedMaterial({ color, dashSize: .028, gapSize: .015, transparent: true, opacity: .92 }));
+          line.computeLineDistances();
+          group.add(line);
+        }
+      }
+      this.selectionGroup = group;
+      this.worldGroup.add(group);
     }
-    this._syncLiveHud();
+    const point = route?.origin || route?.destination;
+    if (focus && point) this.focusCoordinates(point.lat, point.lon);
+    if (this.statusHudEl) {
+      this.statusHudEl.textContent = !route ? 'No request selected'
+        : route.origin && route.destination ? 'Selected route · Approximate geography'
+          : 'Selected request · Route line unavailable without both locations';
+    }
   }
 
   spawnComet(ev = {}) {
@@ -423,10 +481,11 @@ class OrbitalTopologyController {
 
     this._cometSeq = (this._cometSeq + 1) % 3600;
     const isErr = String(ev.status) === 'error' || String(ev.status).startsWith('4') || String(ev.status).startsWith('5');
-    const clientLat = Number(ev.geo?.lat ?? -6.2088);
-    const clientLon = Number(ev.geo?.lon ?? 106.8456);
-    const provLat = Number(ev.providerGeo?.lat ?? 37.4056);
-    const provLon = Number(ev.providerGeo?.lon ?? -122.0775);
+    if (!ev.geo?.resolved || ev.geo.isPrivate || ev.geo.lat == null || ev.geo.lon == null ||
+        ev.providerGeo?.lat == null || ev.providerGeo?.lon == null) return;
+    const clientLat = Number(ev.geo.lat), clientLon = Number(ev.geo.lon);
+    const provLat = Number(ev.providerGeo.lat), provLon = Number(ev.providerGeo.lon);
+    if (![clientLat, clientLon, provLat, provLon].every(Number.isFinite)) return;
 
     const clientPos = latLonToVector3(clientLat, clientLon, 1.015);
     const provPos = latLonToVector3(provLat, provLon, 1.015);
@@ -678,13 +737,13 @@ class OrbitalTopologyController {
     const dt = Math.min(0.15, Math.max(0.001, (now - this._lastTime) / 1000));
     this._lastTime = now;
 
-    if (this.autoOrbit && !this._dragging) {
-      this.targetRotY += dt * 0.10;
-    }
-
-    this.worldGroup.rotation.y += (this.targetRotY - this.worldGroup.rotation.y) * Math.min(1, dt * 8);
-    this.worldGroup.rotation.x += (this.targetRotX - this.worldGroup.rotation.x) * Math.min(1, dt * 8);
-    this.camera.position.z += (this.targetZoom - this.camera.position.z) * Math.min(1, dt * 8);
+    const targetSpeed = this.autoOrbit && !this._dragging ? 0.075 : 0;
+    this.orbitVelocity += (targetSpeed - this.orbitVelocity) * (1 - Math.exp(-dt * 4.2));
+    if (!this._dragging) this.targetRotY += dt * this.orbitVelocity;
+    const blend = 1 - Math.exp(-dt * 8);
+    this.worldGroup.rotation.y += (this.targetRotY - this.worldGroup.rotation.y) * blend;
+    this.worldGroup.rotation.x += (this.targetRotX - this.worldGroup.rotation.x) * blend;
+    this.camera.position.z += (this.targetZoom - this.camera.position.z) * blend;
 
     const bob = Math.sin(now * 0.002) * 0.018;
     const hoverVec = latLonToVector3(this.satAnchorLat, this.satAnchorLon, this.satRadius + bob);
@@ -803,21 +862,21 @@ class OrbitalTopologyController {
     const isLight = document.documentElement.dataset.theme === 'light';
     if (this.starsMat) {
       this.starsMat.color.setHex(0xcbe4ff);
-      this.starsMat.opacity = isLight ? 0.55 : 0.72;
+      this.starsMat.opacity = isLight ? 0.33 : 0.44;
     }
     if (this.earthMat) {
-      this.earthMat.color.setHex(isLight ? 0x0c2461 : 0x061022);
-      this.earthMat.emissive.setHex(isLight ? 0x091d4a : 0x040b18);
-      this.earthMat.specular.setHex(isLight ? 0x38bdf8 : 0x1d4ed8);
-      this.earthMat.opacity = 0.96;
+      this.earthMat.color.setHex(this.earthMat.map ? 0xffffff : 0x152a3a);
+      this.earthMat.emissive.setHex(0x040a12);
+      this.earthMat.specular.setHex(0x17272e);
+      this.earthMat.opacity = 1;
     }
     if (this.wireMat) {
       this.wireMat.color.setHex(isLight ? 0x38bdf8 : 0x1e40af);
-      this.wireMat.opacity = isLight ? 0.22 : 0.16;
+      this.wireMat.opacity = 0.035;
     }
     if (this.landMat) {
       this.landMat.color.setHex(isLight ? 0x7dd3fc : 0x60a5fa);
-      this.landMat.opacity = isLight ? 0.94 : 0.88;
+      this.landMat.opacity = 0.48;
     }
   }
 
@@ -833,6 +892,7 @@ class OrbitalTopologyController {
     this.canvas?.removeEventListener('pointerdown', this._onPointerDown);
     window.removeEventListener('pointermove', this._onPointerMove);
     window.removeEventListener('pointerup', this._onPointerUp);
+    window.removeEventListener('pointercancel', this._onPointerUp);
     this.canvas?.removeEventListener('wheel', this._onWheel);
     this.comets.forEach((c) => this._disposeComet(c));
     this.comets = [];
@@ -843,6 +903,7 @@ class OrbitalTopologyController {
         else obj.material.dispose?.();
       }
     });
+    this.earthTexture?.dispose();
     this.renderer?.dispose?.();
   }
 }
@@ -877,6 +938,9 @@ window.zyTopologyMap = {
   },
   setAutoOrbit(enabled) {
     activeController?.setAutoOrbit(enabled);
+  },
+  setSelectedRoute(route, focus = false) {
+    activeController?.setSelectedRoute(route, focus);
   },
   resetCamera() {
     activeController?.resetCamera();
@@ -930,6 +994,7 @@ window.zyTopologyMap = {
 if (window.__pendingTopologyMount && document.contains(window.__pendingTopologyMount.canvas)) {
   const pending = window.__pendingTopologyMount;
   window.__pendingTopologyMount = null;
-  window.zyTopologyMap.mount(pending.canvas, pending.overlay, pending.payload, pending.filterModel, { statusHudEl: pending.statusHudEl });
+  window.zyTopologyMap.mount(pending.canvas, pending.overlay, pending.payload, pending.filterModel, { statusHudEl: pending.statusHudEl, onManualInput: pending.onManualInput });
   window.zyTopologyMap.setAutoOrbit(Boolean(pending.autoOrbit));
+  window.zyTopologyMap.setSelectedRoute(pending.route, true);
 }

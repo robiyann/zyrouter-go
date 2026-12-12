@@ -5976,3 +5976,58 @@ html[data-theme="light"] .ow-ls-context {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+
+
+/* Route Explorer: the request is the primary object; geography is a second lens. */
+.route-explorer { --route-line: var(--accent-border); display: grid; gap: 16px; }
+.route-explorer-toolbar, .route-explorer-feed > header, .route-explorer-detail-head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 14px;
+}
+.route-explorer-toolbar { align-items: center; flex-wrap: wrap; }
+.route-explorer-tabs { display: inline-flex; gap: 4px; padding: 4px; border: 1px solid var(--route-line); border-radius: 13px; background: var(--surface-input); }
+.route-explorer-tabs button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 84px; padding: 7px 12px; border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--muted); font: inherit; cursor: pointer; }
+.route-explorer-tabs .material-symbols-outlined { font-size: 17px; }
+.route-explorer-tabs button[aria-pressed="true"] { background: var(--accent-dim); border-color: var(--accent-border); color: var(--text-bright); }
+.route-explorer-live { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: .78rem; }
+.route-explorer-live i { width: 7px; height: 7px; border-radius: 50%; background: var(--lime); }
+.route-explorer-panel[hidden] { display: none !important; }
+.route-explorer-grid { display: grid; grid-template-columns: minmax(260px, .82fr) minmax(0, 1.45fr); gap: 16px; align-items: stretch; }
+.route-explorer-feed, .route-explorer-detail { min-width: 0; padding: clamp(16px, 2vw, 24px); }
+.route-explorer-feed h2, .route-explorer-detail h3 { margin: 4px 0 0; color: var(--text-bright); }
+.route-explorer-feed header small, .route-explorer-detail-head p { color: var(--muted); font-size: .78rem; overflow-wrap: anywhere; }
+.route-explorer-detail-head { margin-bottom: 16px; }
+.route-explorer-detail h3 { overflow-wrap: anywhere; }
+.route-explorer-detail-head p { margin: 6px 0 0; }
+.route-explorer-filters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-block: 15px 12px; }
+.route-explorer-filters select { width: 100%; min-width: 0; border: 1px solid var(--route-line); border-radius: 9px; padding: 8px 9px; color: var(--text); background: var(--surface-input); font: inherit; font-size: .78rem; }
+.route-explorer-filters select option { background: var(--surface-calm); color: var(--text); }
+.route-explorer-list { display: grid; align-content: start; gap: 6px; max-height: 360px; overflow: auto; padding: 2px; scrollbar-width: thin; }
+.route-explorer-request { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; padding: 10px 12px; border: 1px solid transparent; border-radius: 10px; background: var(--surface-subtle); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.route-explorer-request > span { min-width: 0; display: grid; gap: 4px; }
+.route-explorer-request .route-explorer-row-metrics { flex-shrink: 0; justify-items: end; }
+.route-explorer-request strong { color: var(--text-bright); font-size: .82rem; overflow-wrap: anywhere; }
+.route-explorer-request small { color: var(--muted); font-size: .71rem; overflow-wrap: anywhere; }
+.route-explorer-request[aria-pressed="true"], .route-explorer-request:hover { border-color: var(--accent-border); background: var(--accent-dim); }
+.route-explorer button:focus-visible, .route-explorer select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.route-explorer-badge { display: inline-flex; align-items: center; border: 1px solid var(--route-line); border-radius: 999px; padding: 3px 7px; color: var(--muted); font-size: .7rem; font-weight: 700; white-space: nowrap; }
+.route-explorer-badge.is-ok { color: var(--lime); background: var(--lime-dim); border-color: var(--lime-border); }
+.route-explorer-badge.is-error { color: var(--danger-text); border-color: var(--danger-border); }
+.route-explorer-metrics { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; margin: 0 0 18px; }
+.route-explorer-metrics > div { border-radius: 10px; background: var(--surface-subtle); padding: 12px; display: grid; gap: 4px; }
+.route-explorer-metrics span { color: var(--muted); font-size: .74rem; }
+.route-explorer-metrics strong { color: var(--text-bright); font-size: clamp(.86rem,1.4vw,1.12rem); overflow-wrap: anywhere; }
+.route-explorer-chain { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 17px; list-style: none; padding: 0; margin: 0; }
+.route-explorer-chain li { position: relative; display: grid; align-content: start; gap: 10px; padding: 11px; border: 1px solid var(--route-line); border-radius: 11px; background: var(--surface-calm); }
+.route-explorer-chain li:not(:last-child)::after { content: "›"; position: absolute; left: calc(100% + 4px); top: 50%; transform: translateY(-50%); color: var(--accent-text); font-size: 1.2rem; }
+.route-explorer-chain .material-symbols-outlined { color: var(--accent-text); font-size: 20px; }
+.route-explorer-chain li div { min-width: 0; display: grid; gap: 4px; overflow-wrap: anywhere; }
+.route-explorer-chain li div span, .route-explorer-chain li small { font-size: .72rem; color: var(--muted); }
+.route-explorer-chain li strong { font-size: .83rem; color: var(--text-bright); }
+.route-explorer-note { margin: 16px 0 0; color: var(--muted); font-size: .75rem; line-height: 1.5; }
+.route-explorer-empty, .route-explorer-list-empty { color: var(--muted); padding: 16px 6px; }
+.route-explorer-empty p { margin: 8px 0 0; }
+.route-explorer-geo-note, .route-explorer-geo-selection { color: var(--muted); line-height: 1.5; font-size: .82rem; margin: 0 0 10px; }
+.route-explorer-geo-note strong { color: var(--text-bright); }
+.route-explorer-geo-selection { color: var(--accent-text); margin-bottom: 14px; }
+@media (max-width: 960px) { .route-explorer-grid { grid-template-columns: minmax(0,1fr); } .route-explorer-list { max-height: 235px; } }
+@media (max-width: 560px) { .route-explorer-chain { grid-template-columns: minmax(0,1fr); gap: 11px; } .route-explorer-chain li { grid-template-columns: 22px minmax(0,1fr); } .route-explorer-chain li:not(:last-child)::after { display: none; } }
