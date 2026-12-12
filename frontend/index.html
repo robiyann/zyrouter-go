@@ -24,7 +24,7 @@
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" />
     <link rel="stylesheet" href="https://fonts.googleapis.com/icon?family=Material+Icons" />
-    <link rel="stylesheet" href="./styles.css?v=2.15.39" />
+    <link rel="stylesheet" href="./styles.css?v=2.15.40" />
   </head>
   <body>
     <canvas id="liquid-glass-canvas" aria-hidden="true"></canvas>
@@ -314,14 +314,16 @@
                     <small class="bento-subtile-sub bento-tokens-ratio" id="tokens-in-out-ratio">0 tokens</small>
                   </div>
 
-                  <div class="bento-subtile">
+                  <div class="bento-subtile bento-runtime-tile">
                     <div class="bento-subtile-head">
                       <span class="material-symbols-outlined bento-subtile-icon cyan">schedule</span>
                       <span class="bento-subtile-label">Runtime &amp; Uptime</span>
-                      <button type="button" class="bento-mini-refresh" id="btn-system-overview-refresh" title="Refresh runtime health" aria-label="Refresh runtime health">
-                        <span class="material-symbols-outlined">refresh</span>
-                      </button>
                     </div>
+                    <button type="button" class="bento-mini-refresh" id="btn-system-overview-refresh" title="Refresh runtime metrics" aria-label="Refresh runtime metrics">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M20 11a8 8 0 1 0-2.2 6.5M20 5v6h-6"/>
+                      </svg>
+                    </button>
                     <div class="bento-subtile-main">
                       <strong class="bento-subtile-val bento-mirror-uptime" id="system-uptime-value">--</strong>
                     </div>
@@ -417,6 +419,6 @@
     </div>
     <script type="module" src="./liquid-scene.js?v=2.15.25"></script>
     <script type="module" src="./topology-map.js?v=2.15.27"></script>
-    <script src="./app.js?v=2.15.32"></script>
+    <script src="./app.js?v=2.15.33"></script>
   </body>
 </html>

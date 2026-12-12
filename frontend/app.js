@@ -13365,13 +13365,21 @@ function updateSystemOverview(payload = {}) {
 async function loadSystemOverview() {
   if (!hasDashboardAccess()) return;
   const refreshButton = document.querySelector('#btn-system-overview-refresh');
-  if (refreshButton) refreshButton.disabled = true;
+  if (refreshButton?.disabled) return;
+  if (refreshButton) {
+    refreshButton.disabled = true;
+    refreshButton.setAttribute('aria-busy', 'true');
+  }
   try {
     updateSystemOverview(await request('/api/system/overview'));
   } catch (error) {
     console.debug('[zyrouter] system overview unavailable', error.message);
+    showToast('Could not refresh runtime metrics. Try again.', 'error');
   } finally {
-    if (refreshButton) refreshButton.disabled = false;
+    if (refreshButton) {
+      refreshButton.disabled = false;
+      refreshButton.removeAttribute('aria-busy');
+    }
   }
 }
 
