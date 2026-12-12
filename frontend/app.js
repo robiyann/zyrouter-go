@@ -15457,7 +15457,7 @@ startMeshProviderSync();
         selectEl.dataset.zyOfficialFallback = '1';
         if (selectEl.isConnected) enhanceSelectElement(selectEl);
       };
-      import('./vendor/glass-select.bundle.js?v=1').then(({ mountGlassSelect }) => {
+      import('./vendor/glass-select.bundle.js?v=2').then(({ mountGlassSelect }) => {
         if (selectEl.isConnected) mountGlassSelect(selectEl, officialLabel, fallback);
       }).catch(fallback);
       return;

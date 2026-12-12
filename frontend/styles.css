@@ -6364,6 +6364,10 @@ html[data-theme="light"] #view-overview .bento-provider-slot.is-highlighted:hove
   --control-glass-fill: var(--glass-pill-bg);
   --control-glass-hover: var(--glass-pill-hover);
   --control-glass-selected: var(--accent-dim);
+  --glass-select-fill: var(--surface-modal);
+}
+html[data-theme="light"] {
+  --glass-select-fill: rgb(var(--light-mist));
 }
 .room-shell :is(.bento-hero-actions .secondary-button, .generic-head .secondary-button,
   .ow-ls-controls .secondary-button, .filter-bar .secondary-button) {
@@ -6436,7 +6440,7 @@ html[data-theme="light"] #view-overview .bento-provider-slot.is-highlighted:hove
 .zy-official-glass-field > [data-glass-host] {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   width: 100%; min-height: var(--control-glass-search-height); padding: 0 13px;
-  color: var(--text-bright); background: var(--surface-input);
+  color: var(--text-bright); background: var(--glass-select-fill);
   border: 1px solid var(--card-glass-edge); border-radius: 999px;
   font: 550 .81rem var(--sans);
 }
@@ -6444,6 +6448,10 @@ html[data-theme="light"] #view-overview .bento-provider-slot.is-highlighted:hove
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
 .zy-official-glass-field > [data-glass-host] svg { width: 15px; height: 15px; flex: none; opacity: .66; }
+html[data-theme="light"] .zy-official-glass-field > [data-glass-host]:not([data-glass-ready]):enabled:hover {
+  border-color: var(--accent-border);
+  box-shadow: var(--control-glass-edge);
+}
 .zy-official-glass-field > [data-glass-host]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 [data-glass-popup][data-glass-skip] {
   color: var(--text-bright); background: var(--surface-modal);

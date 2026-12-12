@@ -43,6 +43,8 @@ export function mountGlassSelect(native: HTMLSelectElement, label: string, onFal
       }
     }
     useLayoutEffect(() => {
+      // The official popup renderer supports using the trigger's CSS fill for both lenses.
+      host.querySelector('[data-glass-host]')?.setAttribute('data-glass-fill', '')
       const sync = () => setState(read())
       const observer = new MutationObserver(sync)
       observer.observe(native, { attributes: true, childList: true, subtree: true, characterData: true })
