@@ -46,6 +46,10 @@ and isolated SQLite fixtures—never paid provider calls or production data.
 Add regression coverage for changes to routing, auth restrictions, SSE, or
 API contracts. Run the full tests/verify_plan.ps1 suite before submitting.
 
+## Dashboard Design
+
+Use the [dashboard design reference](docs/DASHBOARD_DESIGN.md) when changing the admin frontend.
+
 ## Commit & Pull Request Guidelines
 
 Use short imperative Conventional Commit-style subjects, matching history:
