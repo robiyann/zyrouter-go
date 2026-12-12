@@ -6065,3 +6065,28 @@ html[data-theme="light"] .ow-ls-context {
   #route-explorer-geo-panel .topo3d-ledger-card h2 { margin: 3px 0; font-size: 15px; }
   #route-explorer-geo-panel .topo3d-table-wrap { max-height: none; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 }
+
+
+/* Calm system typography for the explorer; reserve mono for identifiers. */
+#route-explorer { --explorer-font: -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif; font-family: var(--explorer-font); }
+#route-explorer :is(.kicker,.stat-kicker,.topo3d-legend,.topo3d-space-hud,.topo3d-region-sub,.topo3d-loc-pill,.topo3d-time-sub,.topo3d-live-hud,.topo3d-stat-val,.topo3d-select,.topo3d-table-wrap th,.topo3d-ip-main,.live-chip) {
+  font-family: var(--explorer-font);
+  text-transform: none;
+  letter-spacing: 0;
+}
+#route-explorer :is(.kicker,.stat-kicker) { font-size: .72rem; font-weight: 550; color: var(--muted); }
+#route-explorer .topo3d-stat-val { font-size: .98rem; font-variant-numeric: tabular-nums; font-weight: 650; }
+#route-explorer :is(.route-explorer-feed,.route-explorer-detail,.topo3d-stage-card,.topo3d-ledger-card) { border-color: var(--line); }
+#route-explorer :is(.route-explorer-feed h2,.route-explorer-detail h3,.topo3d-ledger-card h2) { letter-spacing: -.018em; font-weight: 650; }
+#route-explorer :is(.route-explorer-badge,.topo3d-table-wrap .table-badge,.topo3d-time-sub,.route-explorer-metrics strong) { font-family: var(--explorer-font); font-variant-numeric: tabular-nums; }
+#route-explorer .topo3d-legend { font-weight: 500; }
+#route-explorer .topo3d-table-wrap th { font-weight: 600; white-space: normal; line-height: 1.22; }
+#route-explorer .topo3d-table-wrap td { padding-block: 8px; }
+#route-explorer :is(.topo3d-table-wrap th,.topo3d-table-wrap td):last-child { width: 50px; }
+#route-explorer .topo3d-model-chip { white-space: normal; max-width: 100%; overflow-wrap: anywhere; padding: 2px 4px; background: transparent; border-color: transparent; }
+#route-explorer .topo3d-ip-main { white-space: normal; overflow-wrap: anywhere; }
+#route-explorer .topo3d-loc-pill { white-space: normal; overflow-wrap: anywhere; background: transparent; border: 0; border-radius: 0; padding: 0; color: var(--muted); font-weight: 500; }
+#route-explorer .topo3d-region-sub { font-weight: 500; }
+#route-explorer :is(.topo3d-space-hud,.topo3d-live-hud) { font-size: .7rem; }
+#route-explorer .topo3d-ledger-card .live-chip { background: transparent; box-shadow: none; color: var(--muted); }
+#route-explorer .route-explorer-geo-selection { color: var(--muted); }
