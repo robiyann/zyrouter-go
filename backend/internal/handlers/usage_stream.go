@@ -88,6 +88,10 @@ func HandleUsageStats(repo *db.Repo) http.HandlerFunc {
 		if includeRecent {
 			state = tracker.GetActiveState(repo)
 		}
+		if _, err := usageWindowStart(r); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid usage window")
+			return
+		}
 		stats, recentReqs, err := readUsageStats(repo, r, includeRecent)
 		if err != nil {
 			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
@@ -136,11 +140,24 @@ func HandleUsageStats(repo *db.Repo) http.HandlerFunc {
 	}
 }
 
+func usageWindowStart(r *http.Request) (time.Time, error) {
+	since := strings.TrimSpace(r.URL.Query().Get("since"))
+	if since == "" {
+		return time.Time{}, nil
+	}
+	return time.Parse(time.RFC3339Nano, since)
+}
+
 // HandleUsageHistory serves a bounded admin keyset page over the usage ledger.
 func HandleUsageHistory(repo *db.Repo) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-		items, err := repo.GetAdminUsageHistoryCursor(limit, r.URL.Query().Get("cursor"), r.URL.Query().Get("provider"), r.URL.Query().Get("model"))
+		since, err := usageWindowStart(r)
+		if err != nil {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid usage window")
+			return
+		}
+		items, err := repo.GetAdminUsageHistoryCursor(limit, r.URL.Query().Get("cursor"), r.URL.Query().Get("provider"), r.URL.Query().Get("model"), since)
 		if err != nil {
 			handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid usage cursor")
 			return
@@ -246,23 +263,38 @@ func readUsageStats(repo *db.Repo, r *http.Request, includeRecent bool) (usageSt
 		}
 	}
 
+	since, _ := usageWindowStart(r)
+	strict := r.URL.Query().Get("strict") == "1" || !since.IsZero()
 	buildQuery := func(daysLimit int) (usageStats, error) {
 		var stats usageStats
 		where := []string{"1=1"}
 		var args []any
 
-		if daysLimit > 0 {
+		if !since.IsZero() {
+			where = append(where, "julianday(timestamp) >= julianday(?)")
+			args = append(args, since.UTC().Format(time.RFC3339Nano))
+		} else if daysLimit > 0 {
 			cutoff := time.Now().UTC().AddDate(0, 0, -daysLimit).Format("2006-01-02")
 			where = append(where, "substr(timestamp, 1, 10) >= ?")
 			args = append(args, cutoff)
 		}
 		if provider := r.URL.Query().Get("provider"); provider != "" {
-			where = append(where, "provider = ?")
-			args = append(args, provider)
+			if strict {
+				where = append(where, "provider LIKE ?")
+				args = append(args, "%"+provider+"%")
+			} else {
+				where = append(where, "provider = ?")
+				args = append(args, provider)
+			}
 		}
 		if model := r.URL.Query().Get("model"); model != "" {
-			where = append(where, "model = ?")
-			args = append(args, model)
+			if strict {
+				where = append(where, "(model LIKE ? OR COALESCE(json_extract(meta, '$.publicModel'), '') LIKE ?)")
+				args = append(args, "%"+model+"%", "%"+model+"%")
+			} else {
+				where = append(where, "model = ?")
+				args = append(args, model)
+			}
 		}
 		clause := strings.Join(where, " AND ")
 
@@ -303,7 +335,7 @@ func readUsageStats(repo *db.Repo, r *http.Request, includeRecent bool) (usageSt
 	}
 
 	var err error
-	isUnfilteredAllTime := days == 0 && r.URL.Query().Get("provider") == "" && r.URL.Query().Get("model") == ""
+	isUnfilteredAllTime := since.IsZero() && days == 0 && r.URL.Query().Get("provider") == "" && r.URL.Query().Get("model") == ""
 
 	if isUnfilteredAllTime {
 		allTimeStatsCacheMu.RLock()
@@ -327,7 +359,7 @@ func readUsageStats(repo *db.Repo, r *http.Request, includeRecent bool) (usageSt
 			return result, recent, err
 		}
 		// If 7/30-day window returned 0 but historical data exists in table, fallback to all-time query
-		if result.TotalRequests == 0 && days > 0 {
+		if !strict && result.TotalRequests == 0 && days > 0 {
 			allTimeStatsCacheMu.RLock()
 			if time.Since(allTimeStatsCacheTime) < allTimeStatsTTL && allTimeStatsCacheVal.TotalRequests > 0 {
 				result = allTimeStatsCacheVal

@@ -8264,7 +8264,7 @@ function renderUsage(payload) {
   if (totalRequests === 0 && p.byProvider && typeof p.byProvider === 'object') {
     totalRequests = Object.values(p.byProvider).reduce((acc, x) => acc + (Number(x?.requests) || 0), 0);
   }
-  if (totalRequests === 0 && recent.length > 0) {
+  if (p.totalRequests == null && recent.length > 0) {
     totalRequests = recent.length;
   }
 
@@ -8291,7 +8291,7 @@ function renderUsage(payload) {
   const costPoints = daily.map(d => Number(d.cost) || 0).reverse();
 
   // Paginate Recent Request History
-  const recentList = recent.length ? recent : active;
+  const recentList = cursorHistory ? recent : (recent.length ? recent : active);
   const totalRecentPages = cursorHistory ? 1 : (Math.ceil(recentList.length / usageRecentPageSize) || 1);
   if (usageRecentPage > totalRecentPages) usageRecentPage = totalRecentPages;
   if (usageRecentPage < 1) usageRecentPage = 1;
@@ -8308,11 +8308,12 @@ function renderUsage(payload) {
           <option value="90">Last 90 days</option>
           <option value="30">Last 30 days</option>
           <option value="7">Last 7 days</option>
+          <option value="1">Last 24 hours</option>
         </select>
       </label>
       <label>Provider<input name="provider" placeholder="Optional filter (e.g. antigravity)..." /></label>
       <label>Model<input name="model" placeholder="Optional filter (e.g. gemini-3.7)..." /></label>
-      <button class="secondary-button" type="submit">Apply filters</button>
+      <span id="usage-filter-status" class="usage-filter-status" role="status"></span>
     </form>
 
     <div class="usage-summary">
@@ -9407,9 +9408,12 @@ async function renderView(name) {
         },
         topology: () => request('/api/topology/map'),
         usage: async () => {
+          usageRecentPage = 1;
+          usageHistoryCursor = '';
+          usageHistoryStack = [];
           const [stats, history] = await Promise.all([
-            request('/api/usage/stats?period=all&days=all&includeRecent=0'),
-            request(`/api/usage/history?limit=${usageRecentPageSize}&cursor=${encodeURIComponent(usageHistoryCursor)}`).catch(() => ({ items: [], hasMore: false, nextCursor: '' }))
+            request('/api/usage/stats?days=all&includeRecent=0&strict=1'),
+            request(`/api/usage/history?limit=${usageRecentPageSize}`).catch(() => ({ items: [], hasMore: false, nextCursor: '' }))
           ]);
           usageHistoryNextCursor = history.nextCursor || '';
           return { ...stats, recentRequests: history.items || [], usageHistory: history };
@@ -9487,88 +9491,119 @@ async function renderView(name) {
   }
 }
 
-function bindUsageFilters(activeDays = 'all', activeProv = '', activeModel = '') {
+function bindUsageFilters(activeDays = 'all', activeProv = '', activeModel = '', activeSince = '') {
   const form = document.querySelector('#usage-filters');
   if (!form) return;
-  if (activeDays) {
-    const select = form.querySelector('select[name="days"]');
-    if (select) select.value = activeDays;
-  }
-  if (activeProv) {
-    const provIn = form.querySelector('input[name="provider"]');
-    if (provIn) provIn.value = activeProv;
-  }
-  if (activeModel) {
-    const modIn = form.querySelector('input[name="model"]');
-    if (modIn) modIn.value = activeModel;
-  }
-  const usageHistory = cachedUsagePayload?.usageHistory || null;
-  const loadCursorHistory = async (cursor, provider = activeProv, model = activeModel, statsPayload = cachedUsagePayload) => {
-    const params = new URLSearchParams({ limit: usageRecentPageSize, cursor: cursor || '' });
+  const days = form.elements.namedItem('days');
+  const providerInput = form.elements.namedItem('provider');
+  const modelInput = form.elements.namedItem('model');
+  const status = form.querySelector('#usage-filter-status');
+  days.value = activeDays;
+  providerInput.value = activeProv;
+  modelInput.value = activeModel;
+
+  let timer;
+  let sequence = 0;
+  let loading = false;
+  const isCurrent = (id) => form.isConnected && location.hash === '#usage' && id === sequence;
+  const setStatus = (text) => { if (status) status.textContent = text; };
+  const renderResults = (payload, windowDays, provider, model, since) => {
+    const template = document.createElement('template');
+    template.innerHTML = renderUsage(payload);
+    template.content.querySelector('#usage-filters').remove();
+    while (form.nextSibling) form.nextSibling.remove();
+    form.after(template.content);
+    bindUsageFilters(windowDays, provider, model, since);
+  };
+  const filterParams = (provider, model, since) => {
+    const params = new URLSearchParams();
     if (provider) params.set('provider', provider);
     if (model) params.set('model', model);
-    const history = await request(`/api/usage/history?${params.toString()}`);
-    usageHistoryNextCursor = history.nextCursor || '';
-    const payload = { ...(statsPayload || {}), recentRequests: history.items || [], usageHistory: history };
-    content.innerHTML = renderUsage(payload);
-    bindUsageFilters(activeDays, provider, model);
+    if (since) params.set('since', since);
+    return params;
   };
-  const prevRecentBtn = document.querySelector('#btn-usage-recent-prev');
-  if (prevRecentBtn) {
-    prevRecentBtn.onclick = async () => {
-      if (usageHistory) {
-        if (usageHistoryStack.length === 0) return;
-        usageHistoryCursor = usageHistoryStack.pop() || '';
-        await loadCursorHistory(usageHistoryCursor);
-      } else if (usageRecentPage > 1) {
-        usageRecentPage--;
-        content.innerHTML = renderUsage();
-        bindUsageFilters(activeDays, activeProv, activeModel);
-      }
-    };
-  }
-
-  const nextRecentBtn = document.querySelector('#btn-usage-recent-next');
-  if (nextRecentBtn) {
-    nextRecentBtn.onclick = async () => {
-      if (usageHistory) {
-        if (!usageHistoryNextCursor) return;
-        usageHistoryStack.push(usageHistoryCursor);
-        usageHistoryCursor = usageHistoryNextCursor;
-        await loadCursorHistory(usageHistoryCursor);
-        return;
-      }
-      usageRecentPage++;
-      content.innerHTML = renderUsage();
-      bindUsageFilters(activeDays, activeProv, activeModel);
-    };
-  }
-
-  form.onsubmit = async (event) => {
-    event.preventDefault();
-    const values = Object.fromEntries(new FormData(form).entries());
-    const selectedDays = values.days || 'all';
-    const periodVal = selectedDays === 'all' ? 'all' : selectedDays === '90' ? '60d' : selectedDays === '30' ? '30d' : '7d';
-    const params = new URLSearchParams();
-    params.set('period', periodVal);
-    params.set('days', selectedDays);
-    if (values.provider) params.set('provider', values.provider.trim());
-    if (values.model) params.set('model', values.model.trim());
+  const loadHistory = (cursor, provider, model, since) => {
+    const params = filterParams(provider, model, since);
+    params.set('limit', usageRecentPageSize);
+    if (cursor) params.set('cursor', cursor);
+    return request(`/api/usage/history?${params}`);
+  };
+  const loadPage = async (direction) => {
+    if (loading || timer || !cachedUsagePayload?.usageHistory) return;
+    const cursor = direction === 'next' ? usageHistoryNextCursor : usageHistoryStack.at(-1);
+    if (cursor == null || (direction === 'next' && !cursor)) return;
+    const id = ++sequence;
+    loading = true;
+    setStatus('Updating…');
     try {
+      const history = await loadHistory(cursor, activeProv, activeModel, activeSince);
+      if (!isCurrent(id)) return;
+      if (direction === 'next') usageHistoryStack.push(usageHistoryCursor);
+      else usageHistoryStack.pop();
+      usageHistoryCursor = cursor;
+      usageHistoryNextCursor = history.nextCursor || '';
+      renderResults({ ...cachedUsagePayload, recentRequests: history.items || [], usageHistory: history },
+        activeDays, activeProv, activeModel, activeSince);
+      setStatus('');
+    } catch {
+      if (isCurrent(id)) setStatus('Could not load requests. Try again.');
+    } finally {
+      if (isCurrent(id)) loading = false;
+    }
+  };
+  const prev = document.querySelector('#btn-usage-recent-prev');
+  const next = document.querySelector('#btn-usage-recent-next');
+  if (prev) prev.onclick = () => loadPage('prev');
+  if (next) next.onclick = () => loadPage('next');
+
+  const apply = async (id) => {
+    if (!isCurrent(id)) return;
+    const selectedDays = days.value || 'all';
+    const provider = providerInput.value.trim();
+    const model = modelInput.value.trim();
+    const since = selectedDays === 'all' ? '' : new Date(Date.now() - Number(selectedDays) * 86400000).toISOString();
+    const statsParams = filterParams(provider, model, since);
+    statsParams.set('days', 'all');
+    statsParams.set('strict', '1');
+    statsParams.set('includeRecent', '0');
+    loading = true;
+    setStatus('Updating…');
+    try {
+      const [stats, history] = await Promise.all([
+        request(`/api/usage/stats?${statsParams}`),
+        loadHistory('', provider, model, since)
+      ]);
+      if (!isCurrent(id)) return;
       usageRecentPage = 1;
       usageHistoryCursor = '';
-      usageHistoryNextCursor = '';
       usageHistoryStack = [];
-      const [payload, history] = await Promise.all([
-        request(`/api/usage/stats?${params.toString()}`),
-        request(`/api/usage/history?${new URLSearchParams({ limit: usageRecentPageSize, cursor: '', provider: values.provider || '', model: values.model || '' })}`)
-      ]);
       usageHistoryNextCursor = history.nextCursor || '';
-      content.innerHTML = renderUsage({ ...payload, recentRequests: history.items || [], usageHistory: history });
-      bindUsageFilters(values.days, values.provider, values.model);
-    } catch (error) {
-      content.innerHTML = emptySurface(`Usage unavailable: ${error.message}`);
+      renderResults({ ...stats, recentRequests: history.items || [], usageHistory: history },
+        selectedDays, provider, model, since);
+      setStatus('');
+    } catch {
+      if (isCurrent(id)) setStatus('Could not update. Showing previous results.');
+    } finally {
+      if (isCurrent(id)) loading = false;
     }
+  };
+  const schedule = (debounce = false) => {
+    clearTimeout(timer);
+    timer = undefined;
+    const id = ++sequence;
+    loading = false;
+    if (debounce) {
+      timer = setTimeout(() => {
+        timer = undefined;
+        apply(id);
+      }, 300);
+    } else apply(id);
+  };
+  days.onchange = () => schedule();
+  providerInput.oninput = modelInput.oninput = () => schedule(true);
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    schedule();
   };
 }
 
@@ -15272,7 +15307,11 @@ startStream('/api/usage/stream', (payload) => {
     // logs view has its own callback for the console table, so deduplicate by
     // request ID before touching the ledger DOM.
     const usageTbody = document.querySelector('#usage-recent-tbody');
-    if (usageTbody && topReq && topReq.model) {
+    const usageFilterForm = document.querySelector('#usage-filters');
+    const unfilteredUsage = usageFilterForm?.elements.namedItem('days')?.value === 'all' &&
+      !usageFilterForm.elements.namedItem('provider')?.value.trim() &&
+      !usageFilterForm.elements.namedItem('model')?.value.trim() && !usageHistoryCursor;
+    if (usageTbody && unfilteredUsage && topReq && topReq.model) {
       const requestKey = String(topReq.id || `${topReq.timestamp}|${topReq.provider}|${topReq.model}|${topReq.account || ''}`);
       const alreadyRendered = Array.from(usageTbody.querySelectorAll('tr[data-request-key]')).some((row) => row.dataset.requestKey === requestKey);
       if (!alreadyRendered) {

@@ -6322,3 +6322,6 @@ html[data-theme="light"] #view-overview .bento-provider-slot.is-highlighted:hove
     -webkit-backdrop-filter: none;
   }
 }
+
+.usage-filter-status { color: var(--muted); font: 500 .8rem var(--sans); }
+.usage-filter-status:empty { display: none; }

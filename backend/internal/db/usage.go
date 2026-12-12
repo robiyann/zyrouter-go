@@ -35,7 +35,7 @@ func (r *Repo) InsertUsageHistory(provider, model, connectionID, apiKey, endpoin
 
 // GetAdminUsageHistoryCursor returns sanitized admin usage history using a
 // timestamp/id keyset. It deliberately omits raw API secrets and payloads.
-func (r *Repo) GetAdminUsageHistoryCursor(limit int, rawCursor, providerFilter, modelFilter string) (map[string]any, error) {
+func (r *Repo) GetAdminUsageHistoryCursor(limit int, rawCursor, providerFilter, modelFilter string, since ...time.Time) (map[string]any, error) {
 	if limit < 1 || limit > 100 {
 		limit = 50
 	}
@@ -45,7 +45,11 @@ func (r *Repo) GetAdminUsageHistoryCursor(limit int, rawCursor, providerFilter, 
 	}
 	buildBranchWhere := func(modelExpr string) (string, []any) {
 		where := "1=1"
-		args := make([]any, 0, 5)
+		args := make([]any, 0, 6)
+		if len(since) > 0 && !since[0].IsZero() {
+			where += " AND julianday(timestamp) >= julianday(?)"
+			args = append(args, since[0].UTC().Format(time.RFC3339Nano))
+		}
 		if providerFilter != "" {
 			where += " AND provider LIKE ?"
 			args = append(args, "%"+providerFilter+"%")
