@@ -6193,6 +6193,9 @@ html[data-theme="light"] {
   --card-glass-highlight: rgb(var(--light-mist) / .84);
   --card-glass-shadow: 0 5px 20px rgb(var(--light-ink) / .12);
   --card-glass-solid: var(--surface-modal);
+  --card-glass-sheen: linear-gradient(125deg, rgb(var(--light-mist) / .48), transparent 34%, transparent 70%, rgb(var(--light-mist) / .32));
+  --glass-ambient-blue: 103 151 222;
+  --glass-ambient-violet: 151 118 199;
   --console-surface: rgb(var(--light-ink) / .065);
   --console-open: rgb(var(--light-ink) / .11);
   --geo-backdrop: radial-gradient(circle at 50% 45%, rgb(var(--light-geo-center)), rgb(var(--light-geo-edge)) 93%);
@@ -6237,11 +6240,15 @@ html[data-theme] body :is(.bento-trend-card,.bento-providers-card,.bento-stack-c
   --card-glass-edge: rgba(218,225,250,.16);
   --card-glass-highlight: rgba(238,245,255,.21);
   --card-glass-shadow: 0 5px 20px rgba(10,14,26,.23), inset 0 1px 0 rgba(255,255,255,.04);
-  --card-glass-filter: blur(16px) saturate(130%);
+  --card-glass-filter: blur(11px) saturate(125%);
+  --card-glass-sheen: linear-gradient(125deg, rgb(200 219 255 / .15), transparent 34%, transparent 70%, rgb(118 169 230 / .10));
+  --glass-ambient-blue: 66 130 216;
+  --glass-ambient-violet: 127 103 204;
   --card-glass-solid: #282c37;
 }
-html[data-theme] .view .card {
-  background: var(--card-glass-fill);
+html[data-theme] .view :is(.card, .provider-cat-card, .usage-metric-card,
+  .console-view-container, .aliases-toolbar-card, .aliases-pagination-bar, .settings-advanced-details) {
+  background: var(--card-glass-sheen), var(--card-glass-fill);
   border-color: var(--card-glass-edge);
   border-top-color: var(--card-glass-highlight);
   box-shadow: var(--card-glass-shadow);
@@ -6254,35 +6261,34 @@ html[data-theme] .view .data-table-container {
   -webkit-backdrop-filter: none;
   box-shadow: none;
 }
-/* Light workspace surfaces outside the shared .card markup. */
-html[data-theme="light"] .view :is(.provider-cat-card, .usage-metric-card,
-  .console-view-container, .aliases-toolbar-card, .aliases-pagination-bar, .settings-advanced-details) {
-  background: var(--card-glass-fill);
-  border-color: var(--card-glass-edge);
-  border-top-color: var(--card-glass-highlight);
-  box-shadow: var(--card-glass-shadow);
-  backdrop-filter: var(--card-glass-filter);
-  -webkit-backdrop-filter: var(--card-glass-filter);
+/* Nested tiles share the bevel, not a second glass compositor. */
+html[data-theme] .view :is(.bento-subtile, .bento-hero-stat-tile, .topo3d-stat-card,
+  .mlab-bench-card, .mlab-composer-card, .provider-check-card, .prov-flow-card) {
+  background-image: var(--card-glass-sheen);
+  box-shadow: inset 0 1px 0 var(--glass-specular-edge);
 }
+html[data-theme] :is(.prov-modal-card, .alias-modal-card, .cyber-modal-card, .login-gate-card) {
+  background-image: var(--card-glass-sheen);
+}
+@media (prefers-reduced-transparency: reduce) {
+  html[data-theme] .view :is(.bento-subtile, .bento-hero-stat-tile, .topo3d-stat-card,
+    .mlab-bench-card, .mlab-composer-card, .provider-check-card, .prov-flow-card),
+  html[data-theme] :is(.prov-modal-card, .alias-modal-card, .cyber-modal-card, .login-gate-card) {
+    background-image: none;
+  }
+}
+/* Keep nested data surfaces readable without stacking backdrop filters. */
 html[data-theme="light"] .view :is(.mlab-composer-card, .mlab-model-row:not(.selected),
   .mlab-provider-card, .route-explorer-chain li, .ow-ls-plate) {
-  background: var(--surface-subtle);
+  background-color: var(--surface-subtle);
 }
-html[data-theme="light"] .view .provider-cat-card:hover {
-  background: var(--card-glass-fill);
+html[data-theme] .view .provider-cat-card:hover {
+  background: var(--card-glass-sheen), var(--card-glass-fill);
   border-color: var(--accent-border);
   transform: none;
 }
 html[data-theme="light"] .view :is(.mlab-model-row:not(.selected), .mlab-provider-card):hover {
   background: var(--accent-dim);
-}
-@media (prefers-reduced-transparency: reduce) {
-  html[data-theme="light"] .view :is(.provider-cat-card, .usage-metric-card,
-    .console-view-container, .aliases-toolbar-card, .aliases-pagination-bar, .settings-advanced-details) {
-    background: var(--card-glass-solid);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-  }
 }
 /* Light Overview: a quiet static edge, with tint reserved for interactive rows. */
 html[data-theme="light"] #view-overview {
@@ -6311,11 +6317,38 @@ html[data-theme="light"] #view-overview .bento-provider-slot.is-highlighted:hove
   border-color: var(--accent-border);
   transform: none;
 }
-@media (max-width: 640px) {
-  :root { --card-glass-filter: blur(11px) saturate(119%); }
+/* One slow ambient layer feeds the live glass; no per-card repaint loop. */
+.glass-filter-defs { position: absolute; width: 0; height: 0; pointer-events: none; }
+.glass-ambient { display: none; }
+@media (min-width: 850px) and (prefers-reduced-motion: no-preference) and (prefers-reduced-transparency: no-preference) {
+  html[data-liquid-webgl="fallback"] .glass-ambient {
+    display: block;
+    position: fixed;
+    inset: -12%;
+    z-index: 1;
+    pointer-events: none;
+    background:
+      radial-gradient(ellipse at 26% 20%, rgb(var(--glass-ambient-blue) / .24), transparent 55%),
+      radial-gradient(ellipse at 72% 74%, rgb(var(--glass-ambient-violet) / .18), transparent 56%);
+    animation: glass-ambient-drift 42s ease-in-out infinite alternate;
+  }
+}
+@keyframes glass-ambient-drift {
+  from { transform: translate3d(-4%, 2%, 0); }
+  to { transform: translate3d(7%, -5%, 0); }
+}
+@supports (backdrop-filter: url("#zy-glass-rim")) {
+  @media (min-width: 850px) and (prefers-reduced-transparency: no-preference) {
+    :root { --card-glass-filter: blur(8px) saturate(126%) url("#zy-glass-rim"); }
+  }
+}
+@media (max-width: 849px) {
+  :root { --card-glass-filter: blur(10px) saturate(115%); }
 }
 @media (prefers-reduced-transparency: reduce) {
-  html[data-theme] .view .card,
+  html[data-theme] .view :is(.card, .provider-cat-card, .usage-metric-card,
+  .console-view-container, .aliases-toolbar-card, .aliases-pagination-bar, .settings-advanced-details),
+  html[data-theme] .view .provider-cat-card:hover,
   html[data-theme] .view .data-table-container {
     background: var(--card-glass-solid);
     backdrop-filter: none;

@@ -24,10 +24,19 @@
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" />
     <link rel="stylesheet" href="https://fonts.googleapis.com/icon?family=Material+Icons" />
-    <link rel="stylesheet" href="./styles.css?v=2.15.43" />
+    <link rel="stylesheet" href="./styles.css?v=2.15.44" />
   </head>
   <body>
     <canvas id="liquid-glass-canvas" aria-hidden="true"></canvas>
+    <div class="glass-ambient" aria-hidden="true"></div>
+    <svg class="glass-filter-defs" width="0" height="0" aria-hidden="true">
+      <defs>
+        <filter id="zy-glass-rim" x="0%" y="0%" width="100%" height="100%" primitiveUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+          <feImage x="0%" y="0%" width="100%" height="100%" preserveAspectRatio="none" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAIAAADYYG7QAAABQElEQVR42u3SQa0FMQhA0WemOqoCDShg29ywRQEaUIEOzPzJiJjkJ23uksUJ5bcWeyELXdjiLPgwX8QiF7XoxSx+a7M3stGNbc6GD/NNbHJTm97MfkDCFkRQwYQj8GEuhJBCCS2MPCBlK6KoYspR+DBXQkmllFZGH5CxDTHUMOMYfJgbYaRRRhtjD+iwD3LQgx3OgQ/zQxzyUIc+zHlA73nJu0J7x758DgEJBQ3DBV3QBV3QBV3QBV3QBV3QBV3QBV3QBV3QBV3QBf03kLMdcdQx5/g79VXuhJNOOe2MP6BgBxJoYMGJ1/xVHkSQQQUdTDygZCeSaGLJyXeDX+VJJJlU0snkAyp2IYUWVpx6//OrvIgiiyq6mHpAzW6k0caa0+91fZU30WRTTTfTD2jYgww62HDmvfWv8iGGHGroYYY/2g2AxNn6gyAAAAAASUVORK5CYII=" result="rim"/>
+          <feDisplacementMap in="SourceGraphic" in2="rim" scale="14" xChannelSelector="R" yChannelSelector="G"/>
+        </filter>
+      </defs>
+    </svg>
     <div class="room-shell" id="room-shell">
       <script>
         (() => {
