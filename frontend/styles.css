@@ -6031,3 +6031,37 @@ html[data-theme="light"] .ow-ls-context {
 .route-explorer-geo-selection { color: var(--accent-text); margin-bottom: 14px; }
 @media (max-width: 960px) { .route-explorer-grid { grid-template-columns: minmax(0,1fr); } .route-explorer-list { max-height: 235px; } }
 @media (max-width: 560px) { .route-explorer-chain { grid-template-columns: minmax(0,1fr); gap: 11px; } .route-explorer-chain li { grid-template-columns: 22px minmax(0,1fr); } .route-explorer-chain li:not(:last-child)::after { display: none; } }
+
+
+/* Fit the Geo workspace below the chrome. Only the ledger body scrolls. */
+@media (min-width: 900px) and (min-height: 560px) {
+  #view-generic.geo-fit-mode { padding-bottom: 0; }
+  .geo-fit-mode .generic-head { padding: 9px 14px; margin-bottom: 9px; }
+  .geo-fit-mode .generic-head h1 { font-size: 22px; }
+  .geo-fit-mode .generic-head p { margin-top: 3px; }
+  .geo-fit-mode .route-explorer { gap: 8px; }
+  .geo-fit-mode .route-explorer-toolbar { min-height: 32px; }
+  .geo-fit-mode .route-explorer-tabs button { padding-block: 4px; }
+  #route-explorer-geo-panel .route-explorer-geo-note,
+  #route-explorer-geo-panel .route-explorer-geo-selection { margin-bottom: 5px; font-size: .75rem; }
+  #route-explorer-geo-panel .topo3d-stats-strip {
+    grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; margin-bottom: 8px;
+  }
+  #route-explorer-geo-panel .topo3d-stat-card { padding: 6px 10px; gap: 1px; }
+  #route-explorer-geo-panel .topo3d-stat-val { font-size: 14px; }
+  #route-explorer-geo-panel .topo3d-stat-card small { display: none; }
+  #route-explorer-geo-panel .topo3d-grid {
+    grid-template-columns: minmax(0, 1.65fr) minmax(240px, 1fr);
+    gap: 10px; height: var(--topo-available, 400px);
+  }
+  #route-explorer-geo-panel .topo3d-stage-card,
+  #route-explorer-geo-panel .topo3d-ledger-card { min-height: 0; padding: 9px; gap: 6px; }
+  #route-explorer-geo-panel .topo3d-toolbar { flex: 0 0 auto; gap: 5px 9px; }
+  #route-explorer-geo-panel .topo3d-controls { gap: 5px; }
+  #route-explorer-geo-panel .topo3d-controls button,
+  #route-explorer-geo-panel .topo3d-controls select { min-height: 27px; padding-block: 2px; }
+  #route-explorer-geo-panel .topo3d-viewport { flex: 1 1 0; height: auto; min-height: 0; }
+  #route-explorer-geo-panel .topo3d-ledger-card .card-top { flex: 0 0 auto; }
+  #route-explorer-geo-panel .topo3d-ledger-card h2 { margin: 3px 0; font-size: 15px; }
+  #route-explorer-geo-panel .topo3d-table-wrap { max-height: none; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+}
