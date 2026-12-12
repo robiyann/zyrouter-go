@@ -8949,7 +8949,19 @@ function computeTopologyViewData(payload = {}) {
 }
 
 
-let topologyExplorerMode = 'route';
+let topologyExplorerMode = new URLSearchParams(window.location.search).get('view') === 'geo' ? 'geo' : 'route';
+let topologyGeoObserver;
+function fitTopologyGeoViewport() {
+  const panel = document.querySelector('#route-explorer-geo-panel:not([hidden])');
+  if (!panel) return;
+  const grid = panel.querySelector('.topo3d-grid');
+  if (!grid) return;
+  const top = grid.getBoundingClientRect().top + window.scrollY;
+  const space = Math.floor(window.innerHeight - top - 16);
+  const height = Math.max(170, space) + 'px';
+  if (panel.style.getPropertyValue('--topo-available') !== height) panel.style.setProperty('--topo-available', height);
+}
+window.addEventListener('resize', fitTopologyGeoViewport);
 let topologySelectedKey = '';
 let topologyRouteStatusFilter = 'all';
 
@@ -9098,6 +9110,19 @@ function setTopologyExplorerMode(mode, payload = latestTopologyMapPayload) {
   for (const button of page.querySelectorAll('[data-topology-mode]')) button.setAttribute('aria-pressed', String(button.dataset.topologyMode === next));
   page.querySelector('#route-explorer-route-panel').hidden = next !== 'route';
   page.querySelector('#route-explorer-geo-panel').hidden = next !== 'geo';
+  generic.classList.toggle('geo-fit-mode', next === 'geo');
+  topologyGeoObserver?.disconnect();
+  if (next === 'geo') {
+    if (switched) window.scrollTo(0, 0);
+    fitTopologyGeoViewport();
+    if (typeof ResizeObserver !== 'undefined') {
+      topologyGeoObserver ||= new ResizeObserver(fitTopologyGeoViewport);
+      for (const sel of ['.generic-head', '.route-explorer-toolbar', '.route-explorer-geo-note', '.route-explorer-geo-selection', '.topo3d-stats-strip']) {
+        const section = generic.querySelector(sel);
+        if (section) topologyGeoObserver.observe(section);
+      }
+    }
+  }
   if (next === 'geo' && (switched || !page.dataset.geoMounted)) {
     page.dataset.geoMounted = 'yes';
     mountExplorerGlobe(payload);
@@ -13232,6 +13257,8 @@ function setView(name) {
   window.location.hash = name;
   const baseName = name.startsWith('provider/') ? 'providers' : name;
   if (baseName !== 'topology') {
+    topologyGeoObserver?.disconnect();
+    generic.classList.remove('geo-fit-mode');
     window.__pendingTopologyMount = null;
     window.zyTopologyMap?.destroy?.();
   }

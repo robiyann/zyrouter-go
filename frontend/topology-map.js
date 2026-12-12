@@ -132,7 +132,7 @@ class OrbitalTopologyController {
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
-    this.camera.position.set(0, 0.45, 4.25);
+    this.camera.position.set(0, 0.10, 4.25);
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -378,7 +378,7 @@ class OrbitalTopologyController {
     if (this.destroyed || !this.canvas) return;
     const parent = this.canvas.parentElement;
     const width = Math.max((parent ? parent.clientWidth : this.canvas.clientWidth) || 640, 260);
-    const height = Math.max((parent ? parent.clientHeight : this.canvas.clientHeight) || 440, 300);
+    const height = Math.max((parent ? parent.clientHeight : this.canvas.clientHeight) || 440, 1);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height, false);
