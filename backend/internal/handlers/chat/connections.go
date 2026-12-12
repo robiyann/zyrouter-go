@@ -279,19 +279,7 @@ func (h *ChatHandler) getProviderConfig(provider string, connData *ConnectionDat
 	}
 	var baseCfg *providers.ProviderConfig
 
-	if provider == "magpie" {
-		address := providerSpecificBaseURL(connData)
-		if connData != nil && strings.TrimSpace(connData.BaseURL) != "" {
-			address = connData.BaseURL
-		}
-		endpoint, err := providers.MagpieChatURL(address)
-		if err != nil {
-			return nil, err
-		}
-		cfg := providers.KnownProviders[provider]
-		cfg.BaseURL = endpoint
-		baseCfg = &cfg
-	} else if connData != nil && connData.BaseURL != "" {
+	if connData != nil && connData.BaseURL != "" {
 		// A per-connection URL override must not discard the known provider's
 		// required headers. This matters for CodeBuddy, whose gateway rejects
 		// requests missing its x-codebuddy and IDE identity headers.

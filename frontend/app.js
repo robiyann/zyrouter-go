@@ -1083,17 +1083,6 @@ const BUILTIN_PROVIDER_CATALOG = [
     "alias": "zcode-pass"
   },
   {
-    "id": "magpie",
-    "name": "Magpie",
-    "desc": "OpenAI-compatible gateway via Magpie Bridge",
-    "icon": "🐦",
-    "category": "apikey",
-    "authType": "apikey",
-    "keyPlaceholder": "Magpie gateway API key",
-    "defaultModels": [],
-    "alias": "magpie"
-  },
-  {
     "id": "deepseek-web",
     "name": "DeepSeek Web",
     "desc": "DeepSeek-V4 Pro, DeepSeek-V4 Flash, DeepSeek-R1 & DeepSeek-V3.2",
@@ -2245,7 +2234,7 @@ const BUILTIN_PROVIDER_CATALOG = [
   }
 ];
 
-const DEFAULT_PROVIDER_IDS = new Set(['antigravity', 'magpie', 'mistral', 'zcode', 'zcode-pass']);
+const DEFAULT_PROVIDER_IDS = new Set(['antigravity', 'mistral', 'zcode', 'zcode-pass']);
 let KNOWN_PROVIDER_CATALOG = BUILTIN_PROVIDER_CATALOG.filter((provider) => DEFAULT_PROVIDER_IDS.has(provider.id));
 
 function renderProviderIcon(providerId, fallbackEmoji = '🔌') {
@@ -4153,7 +4142,7 @@ function providerConnectionModal(presetProviderId = 'antigravity', customNodeMet
                 <button type="button" class="mode-tab" data-tab="bulk">Bulk Import</button>
               ` : `
                 <button type="button" class="mode-tab active" data-tab="single">Single Key</button>
-                ${meta.id === 'magpie' ? '' : '<button type="button" class="mode-tab" data-tab="bulk">Bulk Import</button>'}
+                <button type="button" class="mode-tab" data-tab="bulk">Bulk Import</button>
               `}
             ` : `
               <button type="button" class="mode-tab active" data-tab="${firstOAuthTab}">${firstOAuthLabel}</button>
@@ -4796,8 +4785,8 @@ function providerConnectionModal(presetProviderId = 'antigravity', customNodeMet
             ${!isCustomNode ? `
               <div class="prov-modal-grid-2">
                 <label>
-                  ${meta.id === 'magpie' ? 'Bridge Base URL' : 'Base URL Override (Optional)'}
-                  <input name="baseUrl" ${meta.id === 'magpie' ? 'type="url" placeholder="http://127.0.0.1:PORT/v1" required' : 'placeholder="Leave empty for official endpoint"'} />
+                  Base URL Override (Optional)
+                  <input name="baseUrl" placeholder="Leave empty for official endpoint" />
                 </label>
                 <label>
                   Priority (1 = Highest)

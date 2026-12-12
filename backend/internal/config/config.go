@@ -126,7 +126,7 @@ func LoadConfig() *Config {
 		}
 	}
 	if len(enabledProviders) == 0 {
-		enabledProviders = []string{"antigravity", "magpie", "mistral", "zcode", "zcode-pass"}
+		enabledProviders = []string{"antigravity", "mistral", "zcode", "zcode-pass"}
 	}
 
 	return &Config{
