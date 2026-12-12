@@ -13997,6 +13997,71 @@ function renderOverviewProviderHealthTable(providersList = []) {
   });
 }
 
+
+function summarizeOverviewRouting(input) {
+  const unique = new Map();
+  for (const row of sortRecentRequests(input)) {
+    if (!row || typeof row !== 'object') continue;
+    const key = String(row.id || [row.timestamp, row.provider, row.model, row.account, row.status].join('|'));
+    if (!unique.has(key)) unique.set(key, row);
+    if (unique.size === 20) break;
+  }
+  const rows = [...unique.values()];
+  const items = rows.map((request) => ({ request, status: topologyStatus(request) }));
+  const errors = items.filter(({ status }) => status.tone === 'error');
+  const successful = items.filter(({ status }) => status.tone === 'ok').length;
+  const known = successful + errors.length;
+  const durations = rows.map((r) => Number(r.durationMs)).filter((n) => Number.isFinite(n) && n > 0);
+  return { rows, errors, successful, unknown: rows.length - known,
+    successRate: known ? (successful * 100) / known : null,
+    averageMs: durations.length ? durations.reduce((a, b) => a + b, 0) / durations.length : null };
+}
+
+function renderOverviewRoutingHealth(source) {
+  const available = Array.isArray(source);
+  const { rows, errors, successful, unknown, successRate, averageMs } = summarizeOverviewRouting(source);
+  const write = (selector, value) => {
+    const el = document.querySelector(selector);
+    if (el && el.textContent !== value) el.textContent = value;
+  };
+  const rate = document.querySelector('#slo-rate-value');
+  if (rate) rate.classList.toggle('is-empty', successRate === null);
+  write('#slo-rate-value', successRate === null ? (available && rows.length === 0 ? 'No data yet' : 'Unavailable') :
+    new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(successRate) + '%');
+  write('#hero-slo-breakdown', !available ? 'Request history unavailable' : !rows.length ? 'Waiting for a completed request' :
+    ` ${successful} successful · ${errors.length} ${errors.length === 1 ? 'error' : 'errors'}${unknown ? ` · ${unknown} unknown` : ''}`.trim());
+  write('#slo-total-reqs', rows.length ? ` ${rows.length} recent`.trim() : '');
+  write('#slo-total-sub', rows.length ? ` Based on ${rows.length} recent requests`.trim() : '');
+  const count = document.querySelector('#slo-total-reqs');
+  if (count) count.hidden = !rows.length;
+  const latency = document.querySelector('#slo-avg-latency');
+  if (latency) {
+    latency.hidden = averageMs === null;
+    if (averageMs !== null) write('#slo-avg-latency', ` ${formatSystemLatency(averageMs)} avg`.trim());
+  }
+  const latest = rows[0];
+  write('#hero-stat-last', latest ? ` ${latest.model || latest.alias || latest.provider || 'Request'} (${topologyStatus(latest).label})`.trim() : 'No recent request');
+
+  const issues = document.querySelector('#overview-routing-issues');
+  if (!issues) return;
+  const summary = !available ? 'Request history unavailable.' : !rows.length ? 'No requests recorded yet.' :
+    errors.length ? ` ${errors.length} of ${rows.length} recent requests failed.`.trim() :
+      unknown ? ` No known errors in ${rows.length - unknown} classified requests. ${unknown} without a recorded outcome.`.trim() :
+      ` No errors in the last ${rows.length} requests.`.trim();
+  write('#overview-issues-summary', summary);
+  const list = document.querySelector('#overview-issues-list');
+  if (!list) return;
+  const markup = errors.slice(0, 3).map(({ request, status }) => `<li class="overview-issue-row">
+      <div><strong>${escapeHtml(request.model || 'Model not recorded')}</strong><small>${escapeHtml(request.provider || 'Provider not recorded')}${request.timestamp ? ' · ' + escapeHtml(formatWIBTime(request.timestamp)) : ''}</small></div>
+      <span class="route-explorer-badge is-error">${escapeHtml(status.label)}</span>
+    </li>`).join('');
+  if (list._overviewMarkup !== markup) {
+    list.innerHTML = markup;
+    list._overviewMarkup = markup;
+  }
+  list.hidden = !errors.length;
+}
+
 async function loadOverview() {
   if (isLoadingOverview) return;
   if (!hasDashboardAccess()) {
@@ -14071,6 +14136,7 @@ async function loadOverview() {
     updateHeaderLiveDate();
     bindOverviewTrendToggle();
     lastOverviewUsagePayload = usagePayload;
+    renderOverviewRoutingHealth(usagePayload.recentRequests);
     renderOverviewTrendChart(usagePayload, overviewTrendMetric);
     renderOverviewBarChart(usagePayload);
     const sortedOverviewProviders = sortOverviewProviders(providerPayload, nodesPayload);
@@ -14101,21 +14167,12 @@ async function loadOverview() {
     const navBadge = document.querySelector('#nav-badge-providers');
     if (navBadge) navBadge.textContent = totalUpstreamProviders.size;
 
-    // 4. Routing Success Rate Card V2
-    const totalReqsNum = Number(usagePayload.totalRequests ?? recentReqs.length ?? 0);
+    // 4. Supplemental gateway metrics
     const totalToksNum = Number(usagePayload.totalTokens ?? ((Number(usagePayload.promptTokens || 0) + Number(usagePayload.completionTokens || 0)) || 0));
-    const sloRateEl = document.querySelector('#slo-rate-value');
-    const sloBreakdownEl = document.querySelector('#hero-slo-breakdown');
-    const sloTotalEl = document.querySelector('#slo-total-reqs');
-    const sloTotalSub = document.querySelector('#slo-total-sub');
-    const sloLatencyEl = document.querySelector('#slo-avg-latency');
     const heroStatProv = document.querySelector('#hero-stat-providers');
     const heroStatTok = document.querySelector('#hero-stat-tokens');
     const heroStatKeys = document.querySelector('#hero-stat-keys');
-    const heroStatLast = document.querySelector('#hero-stat-last');
 
-    if (sloTotalEl) sloTotalEl.textContent = `${totalReqsNum} Reqs`;
-    if (sloTotalSub) sloTotalSub.textContent = `${totalReqsNum} Total`;
     if (heroStatProv) {
       const activeConnsCount = Array.isArray(meshProviders) ? meshProviders.filter((c) => Number(c.isActive) === 1).length : 0;
       heroStatProv.textContent = `${totalUpstreamProviders.size} Prov · ${activeConnsCount} Acct`;
@@ -14130,22 +14187,6 @@ async function loadOverview() {
 
     const overviewStreamBox = document.querySelector('#overview-recent-stream-box');
     if (recentReqs.length > 0) {
-      const errCount = recentReqs.filter((r) => r.status === 'error' || String(r.status).startsWith('4') || String(r.status).startsWith('5')).length;
-      const okCount = recentReqs.length - errCount;
-      const successRate = ((okCount / recentReqs.length) * 100).toFixed(2);
-      if (sloRateEl) sloRateEl.textContent = `${successRate}%`;
-      if (sloBreakdownEl) sloBreakdownEl.textContent = `${okCount} ok • ${errCount} err`;
-      if (heroStatLast) {
-        const latest = recentReqs[0];
-        const latestModel = latest?.model || latest?.alias || latest?.provider || 'routed';
-        const latestStatus = latest?.status || '200';
-        heroStatLast.textContent = `${latestModel} (${latestStatus})`;
-      }
-
-      const validDurations = recentReqs.filter((r) => r.durationMs && r.durationMs > 0);
-      const avgDuration = validDurations.length > 0 ? validDurations.reduce((sum, r) => sum + r.durationMs, 0) / validDurations.length : 0;
-      if (sloLatencyEl) sloLatencyEl.textContent = avgDuration > 0 ? `${(avgDuration / 1000).toFixed(2)}s avg` : '-- avg';
-
       // Populate Overview Event Activity Box (up to 5 clickable traces)
       if (overviewStreamBox) {
         overviewStreamBox.innerHTML = '';
@@ -14154,8 +14195,6 @@ async function loadOverview() {
         });
       }
     } else {
-      if (sloRateEl) sloRateEl.textContent = '--';
-      if (sloLatencyEl) sloLatencyEl.textContent = '-- avg';
       if (overviewStreamBox) {
         overviewStreamBox.innerHTML = `
           <div class="console-log-row overview-event-row overview-event-placeholder">
@@ -14757,6 +14796,7 @@ function getActiveMeshTraffic() {
 }
 
 function triggerMeshCompletionPulse(req) {
+  if (!document.getElementById('cyber-mesh-container')) return;
   if (!req || (!req.provider && !req.model)) return;
   const key = String(req.id || `${req.timestamp || ''}|${req.provider || ''}|${req.model || ''}`);
   const pulseEntry = {
@@ -15136,6 +15176,9 @@ startStream('/api/usage/stream', (payload) => {
   if (tokRateEl) {
     tokRateEl.textContent = computeObservedTokenRate(streamRecent, active);
   }
+  if (Array.isArray(payload.recentRequests) && payload.recentRequests.length) {
+    renderOverviewRoutingHealth([...payload.recentRequests, ...(lastOverviewUsagePayload?.recentRequests || [])]);
+  }
   updateMeshRealtimeState(payload.activeRequests || []);
   if ((active > 0 || (Array.isArray(payload.recentRequests) && payload.recentRequests.length > 0)) && window.zyLiquidScene) {
     window.zyLiquidScene.pulse('info');
@@ -15271,10 +15314,6 @@ startStream('/api/usage/stream', (payload) => {
               totalTokensEl.textContent = formatTokenCount(lastOverviewUsagePayload.totalTokens);
               totalTokensEl.title = `${lastOverviewUsagePayload.totalTokens.toLocaleString('en-US')} tokens`;
             }
-            const sloTotalEl = document.querySelector('#slo-total-reqs');
-            if (sloTotalEl) sloTotalEl.textContent = `${lastOverviewUsagePayload.totalRequests} Reqs`;
-            const sloTotalSub = document.querySelector('#slo-total-sub');
-            if (sloTotalSub) sloTotalSub.textContent = `${lastOverviewUsagePayload.totalRequests} Total`;
             if (!Array.isArray(lastOverviewUsagePayload.daily) || lastOverviewUsagePayload.daily.length < 2) {
               renderOverviewTrendChart(lastOverviewUsagePayload, overviewTrendMetric);
               renderOverviewBarChart(lastOverviewUsagePayload);

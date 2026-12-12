@@ -24,7 +24,7 @@
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" />
     <link rel="stylesheet" href="https://fonts.googleapis.com/icon?family=Material+Icons" />
-    <link rel="stylesheet" href="./styles.css?v=2.15.29" />
+    <link rel="stylesheet" href="./styles.css?v=2.15.30" />
   </head>
   <body>
     <canvas id="liquid-glass-canvas" aria-hidden="true"></canvas>
@@ -205,23 +205,23 @@
                   <span class="pulse-dot emerald"></span>
                   <span id="zyrouter-version-badge" class="zyrouter-version-text">Zyrouter v1.8.4</span>
                 </span>
-                <span class="kicker" id="hero-slo-label">ROUTING SUCCESS RATE</span>
               </div>
 
               <div class="bento-hero-body">
                 <div class="bento-hero-metrics">
-                  <div class="bento-hero-primary" style="display:flex; align-items:baseline; gap:10px; flex-wrap:wrap;">
-                    <span class="bento-hero-slo" id="slo-rate-value">--</span>
-                    <span class="ui-mono-muted" id="hero-slo-breakdown" style="font-size:12px;">0 ok &bull; 0 err</span>
+                  <span class="kicker" id="hero-slo-label">Routing success rate</span>
+                  <div class="bento-hero-primary">
+                    <span class="bento-hero-slo is-empty" id="slo-rate-value">Loading</span>
+                    <span id="hero-slo-breakdown">Reading recent requests…</span>
                   </div>
                   <div class="bento-hero-subline">
                     <span class="bento-metric-chip">
                       <span class="pulse-dot emerald"></span>
                       <b id="realtime-tok-rate">0</b> tok/s
                     </span>
-                    <span class="bento-metric-chip" id="slo-avg-latency">-- avg</span>
-                    <span class="bento-metric-chip" id="slo-total-reqs">0 Reqs</span>
-                    <span class="bento-sr-only" id="slo-total-sub">0 Total</span>
+                    <span class="bento-metric-chip" id="slo-avg-latency" hidden></span>
+                    <span class="bento-metric-chip" id="slo-total-reqs" hidden></span>
+                    <span class="bento-sr-only" id="slo-total-sub"></span>
                   </div>
                 </div>
 
@@ -371,46 +371,16 @@
               </div>
             </div>
 
-            <!-- TALL RIGHT COLUMN: ROUTE TOPOLOGY + PROVIDER HEALTH LIST -->
-            <aside class="card bento-right-tall" aria-label="Route topology and upstream provider health">
-              <div class="route-matrix-card bento-route-embed" id="route-matrix-card">
-                <div class="bento-topo-head">
-                  <div class="bento-topo-title-row">
-                    <h2>Route Topology</h2>
-                    <span class="live-chip" id="mesh-live-status">Standby</span>
-                  </div>
-                  <div class="mesh-zoom-controls">
-                    <button type="button" class="alias-page-btn" id="btn-mesh-zoom-out" title="Zoom Out" aria-label="Zoom out topology">&minus;</button>
-                    <span id="mesh-zoom-level-badge" class="mesh-zoom-badge">100%</span>
-                    <button type="button" class="alias-page-btn" id="btn-mesh-zoom-in" title="Zoom In" aria-label="Zoom in topology">+</button>
-                    <button type="button" class="alias-page-btn" id="btn-mesh-zoom-reset" title="Reset Zoom">1:1</button>
-                    <button type="button" class="alias-page-btn" id="btn-mesh-fullscreen" title="Toggle Focus Mode" aria-label="Toggle focus mode">&#x26F6;</button>
-                  </div>
+            <!-- Overview shows incidents; the geographic map lives under Telemetry. -->
+            <aside class="card bento-right-tall" aria-label="Routing issues and provider health">
+              <section class="overview-issues-section" id="overview-routing-issues" aria-labelledby="overview-issues-title">
+                <div class="bento-card-head">
+                  <h2 id="overview-issues-title">Routing issues</h2>
+                  <button type="button" class="text-link" data-view="usage">Usage Ledger &rarr;</button>
                 </div>
-
-                <div class="mesh-viewport-wrapper" id="mesh-viewport-wrapper">
-                  <div class="cyber-mesh-container" id="cyber-mesh-container">
-                    <svg class="mesh-svg-layer" id="mesh-svg-layer" xmlns="http://www.w3.org/2000/svg"></svg>
-
-                    <div class="mesh-center-hub" id="mesh-center-hub">
-                      <div class="mesh-hub-core">
-                        <div class="mesh-hub-pulse-ring"></div>
-                        <div class="mesh-hub-dashed-orbit"></div>
-                        <span class="material-symbols-outlined mesh-core-icon">hub</span>
-                        <strong class="mesh-core-title">Zyrouter</strong>
-                        <span class="mesh-core-latency" id="mesh-core-latency">Idle</span>
-                      </div>
-                    </div>
-
-                    <div class="mesh-providers-col" id="mesh-providers-col"></div>
-                  </div>
-                </div>
-
-                <div class="topo-footer">
-                  <span class="card-note">Live routes</span>
-                  <button type="button" class="text-link" data-view="providers">Manage &rarr;</button>
-                </div>
-              </div>
+                <p class="overview-issues-summary" id="overview-issues-summary" aria-live="polite">Loading recent requests…</p>
+                <ul class="overview-issues-list" id="overview-issues-list" hidden></ul>
+              </section>
 
               <div class="bento-right-divider" role="separator"></div>
 
@@ -447,6 +417,6 @@
     </div>
     <script type="module" src="./liquid-scene.js?v=2.15.24"></script>
     <script type="module" src="./topology-map.js?v=2.15.27"></script>
-    <script src="./app.js?v=2.15.29"></script>
+    <script src="./app.js?v=2.15.30"></script>
   </body>
 </html>
