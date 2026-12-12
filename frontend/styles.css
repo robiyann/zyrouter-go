@@ -4970,7 +4970,6 @@ html[data-theme="light"] body .bento-trend-card,
 html[data-theme="light"] body .bento-providers-card,
 html[data-theme="light"] body .bento-stack-card,
 html[data-theme="light"] body .bento-bars-card,
-html[data-theme="light"] body .bento-bottom-row .activity-matrix-card,
 html[data-theme="light"] body .bento-right-tall,
 html[data-theme="light"] body .data-table-container {
   background: var(--surface-calm);
