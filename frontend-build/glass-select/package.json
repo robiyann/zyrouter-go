@@ -1,0 +1,19 @@
+{
+  "name": "zyrouter-glass-select",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild bridge.tsx --bundle --minify --jsx=automatic --format=esm --target=es2022 --legal-comments=linked --outfile=../../frontend/vendor/glass-select.bundle.js"
+  },
+  "dependencies": {
+    "@ui-sdk/core": "0.1.0-beta.13",
+    "@ui-sdk/react": "0.1.0-beta.13",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "@types/react": "19.2.17"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

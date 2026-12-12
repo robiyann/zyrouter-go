@@ -8302,15 +8302,16 @@ function renderUsage(payload) {
 
   return `
     <form class="filter-bar" id="usage-filters">
-      <label>Window
-        <select name="days">
+      <div class="usage-window-field">
+        <label for="usage-window-select">Window</label>
+        <select id="usage-window-select" name="days">
           <option value="all" selected>All time</option>
           <option value="90">Last 90 days</option>
           <option value="30">Last 30 days</option>
           <option value="7">Last 7 days</option>
           <option value="1">Last 24 hours</option>
         </select>
-      </label>
+      </div>
       <label>Provider<input name="provider" placeholder="Optional filter (e.g. antigravity)..." /></label>
       <label>Model<input name="model" placeholder="Optional filter (e.g. gemini-3.7)..." /></label>
       <span id="usage-filter-status" class="usage-filter-status" role="status"></span>
@@ -15446,6 +15447,21 @@ startMeshProviderSync();
     if (selectEl.multiple || selectEl.dataset.nativeSelect === 'true') return;
     if (selectEl.dataset.zySelectEnhanced === '1') return;
     if (selectEl.closest('.zy-select-wrap')) return;
+
+    const officialLabel = selectEl.matches('#usage-filters select[name="days"]') ? 'Window' :
+      selectEl.matches('#console-provider-filter') ? 'Provider' : '';
+    if (officialLabel && selectEl.dataset.zyOfficialFallback !== '1') {
+      if (selectEl.dataset.zyOfficialPending === '1') return;
+      selectEl.dataset.zyOfficialPending = '1';
+      const fallback = () => {
+        selectEl.dataset.zyOfficialFallback = '1';
+        if (selectEl.isConnected) enhanceSelectElement(selectEl);
+      };
+      import('./vendor/glass-select.bundle.js?v=1').then(({ mountGlassSelect }) => {
+        if (selectEl.isConnected) mountGlassSelect(selectEl, officialLabel, fallback);
+      }).catch(fallback);
+      return;
+    }
 
     selectEl.dataset.zySelectEnhanced = '1';
 
