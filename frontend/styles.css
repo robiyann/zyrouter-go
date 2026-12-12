@@ -6117,3 +6117,87 @@ html[data-theme="light"] .ow-ls-context {
   .bento-hero-body { grid-template-columns: minmax(0, 1fr); gap: 13px; }
   .bento-hero-stat-grid { width: 100%; min-width: 0; }
 }
+
+
+/* Neutral workspace palette. Glass is reserved for the surrounding chrome. */
+:root {
+  --bg: #1b1c1f;
+  --app-wallpaper: linear-gradient(150deg, #222326 0%, #1b1c1f 58%, #18191b 100%);
+  --surface: #26272b;
+  --surface-sidebar: rgba(38, 39, 43, .88);
+  --surface-header: rgba(43, 44, 48, .88);
+  --surface-card: #282a2d;
+  --surface-calm: #282a2d;
+  --surface-card-hover: #303237;
+  --surface-subtle: rgba(255,255,255,.055);
+  --surface-input: #202124;
+  --surface-modal: #292a2e;
+  --surface-modal-head: rgba(255,255,255,.04);
+  --surface-backdrop: rgba(12,12,13,.50);
+  --line: rgba(255,255,255,.12);
+  --line-strong: rgba(255,255,255,.20);
+  --line-subtle: rgba(255,255,255,.07);
+  --glass-specular-top: rgba(255,255,255,.12);
+  --glass-specular-edge: rgba(255,255,255,.08);
+  --glass-pill-bg: rgba(255,255,255,.075);
+  --glass-pill-hover: rgba(255,255,255,.12);
+  --glass-blur: blur(17px) saturate(115%);
+  --glass-blur-sm: blur(11px) saturate(115%);
+  --text-bright: #f4f4f6;
+  --text: #e4e4e8;
+  --muted: #b6b7bf;
+  --dim: #a0a1aa;
+  --accent: #3478e5;
+  --accent-hover: #266acf;
+  --accent-dim: rgba(97,155,249,.16);
+  --accent-border: rgba(97,155,249,.34);
+  --accent-text: #a8ceff;
+  --shadow-card: 0 3px 12px rgba(0,0,0,.20), inset 0 1px 0 var(--glass-specular-top);
+  --sans: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', system-ui, sans-serif;
+}
+html[data-theme="light"] {
+  --bg: #efeff1;
+  --app-wallpaper: linear-gradient(150deg, #f6f6f8 0%, #eeeef0 60%, #ebebef 100%);
+  --surface: #fcfcfd;
+  --surface-sidebar: rgba(247,247,249,.84);
+  --surface-header: rgba(253,253,254,.84);
+  --surface-card: #fcfcfd;
+  --surface-calm: #fcfcfd;
+  --surface-card-hover: #f3f3f6;
+  --surface-subtle: rgba(26,27,32,.035);
+  --surface-input: #f4f4f6;
+  --surface-modal: #fcfcfd;
+  --surface-modal-head: #f7f7f9;
+  --surface-backdrop: rgba(35,35,42,.24);
+  --line: rgba(24,24,30,.11);
+  --line-strong: rgba(24,24,30,.18);
+  --line-subtle: rgba(24,24,30,.06);
+  --glass-specular-top: rgba(255,255,255,.74);
+  --glass-specular-edge: rgba(255,255,255,.48);
+  --glass-pill-bg: rgba(30,30,38,.045);
+  --glass-pill-hover: rgba(30,30,38,.075);
+  --text-bright: #1d1e22;
+  --text: #303137;
+  --muted: #575960;
+  --dim: #61636b;
+  --accent: #2367cc;
+  --accent-hover: #1957b2;
+  --accent-dim: rgba(35,103,204,.10);
+  --accent-border: rgba(35,103,204,.26);
+  --accent-text: #174e9e;
+  --shadow-card: 0 2px 10px rgba(18,18,24,.075), inset 0 1px 0 var(--glass-specular-top);
+}
+html[data-liquid-webgl="fallback"] body,
+html[data-liquid-webgl="fallback"][data-theme="light"] body {
+  background: var(--app-wallpaper);
+  background-attachment: fixed;
+}
+html[data-theme] body :is(.bento-trend-card,.bento-providers-card,.bento-stack-card,.bento-bars-card,
+  .bento-bottom-row .activity-matrix-card,.bento-right-tall,.data-table-container) {
+  box-shadow: var(--shadow-card);
+}
+.card { backdrop-filter: none; -webkit-backdrop-filter: none; }
+.dock, .room-header { backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); }
+.bento-provider-slot.is-highlighted { background: var(--accent-dim); box-shadow: none; }
+.bento-provider-slot.is-highlighted .bento-provider-slot-name,
+.bento-provider-slot.is-highlighted .bento-provider-slot-count { color: var(--accent-text); text-shadow: none; }

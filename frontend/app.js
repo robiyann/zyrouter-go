@@ -6954,18 +6954,18 @@ function renderSettings(payload) {
         </div>
         <div class="ponytail-level-panel" style="margin-top:0; margin-bottom:14px;">
           <div class="ponytail-level-meta">
-            <strong>3D Liquid Backdrop Quality</strong>
-            <span>Scale Three.js frame pacing &amp; shaders for GPU headroom, or switch to static CSS fallback.</span>
+            <strong>Workspace background</strong>
+            <span>Static is the default. Enable the animated backdrop if you prefer it. This does not affect the Geo globe.</span>
           </div>
-          <div class="ponytail-level-pills" role="group" aria-label="3D liquid backdrop quality">
+          <div class="ponytail-level-pills" role="group" aria-label="Workspace background">
             ${(() => {
-              const currentSceneQ = window.zyLiquidScene?.getQuality?.() || localStorage.getItem('zyrouter.sceneQuality') || 'auto';
+              const currentSceneQ = window.zyLiquidScene?.getQuality?.() || localStorage.getItem('zyrouter.sceneQuality') || 'off';
               return [
-                ['auto', 'Auto'],
+                ['off', 'Static'],
+                ['auto', 'Animated · Auto'],
                 ['high', 'High'],
                 ['balanced', 'Balanced'],
-                ['eco', 'Eco'],
-                ['off', 'Off']
+                ['eco', 'Eco']
               ].map(([id, label]) => `<button type="button" class="ponytail-level-btn ${currentSceneQ === id ? 'active' : ''}" data-scene-quality="${id}">${label}</button>`).join('');
             })()}
           </div>
@@ -12766,7 +12766,7 @@ function bindSettings() {
 
   sceneQualityButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
-      const quality = btn.dataset.sceneQuality || 'auto';
+      const quality = btn.dataset.sceneQuality || 'off';
       try {
         localStorage.setItem('zyrouter.sceneQuality', quality);
       } catch {}
@@ -12774,7 +12774,7 @@ function bindSettings() {
       sceneQualityButtons.forEach((item) => item.classList.toggle('active', item.dataset.sceneQuality === quality));
       showToast(
         quality === 'off'
-          ? '3D backdrop disabled (static gradient active)'
+          ? 'Static workspace background on'
           : `3D backdrop quality: ${quality}${quality === 'auto' ? ` (${effective})` : ''}`,
         'info'
       );
