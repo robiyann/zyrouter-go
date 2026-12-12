@@ -6200,3 +6200,48 @@ html[data-theme] body :is(.bento-trend-card,.bento-providers-card,.bento-stack-c
 .bento-provider-slot.is-highlighted { background: var(--accent-dim); box-shadow: none; }
 .bento-provider-slot.is-highlighted .bento-provider-slot-name,
 .bento-provider-slot.is-highlighted .bento-provider-slot-count { color: var(--accent-text); text-shadow: none; }
+
+
+/* Frosted data surfaces with a brighter edge and independently readable rows. */
+:root {
+  --card-glass-fill: linear-gradient(150deg, rgba(50,56,72,.73), rgba(26,30,43,.76));
+  --card-glass-row: rgba(30,34,46,.63);
+  --card-glass-edge: rgba(218,225,250,.16);
+  --card-glass-highlight: rgba(238,245,255,.21);
+  --card-glass-shadow: 0 5px 20px rgba(10,14,26,.23), inset 0 1px 0 rgba(255,255,255,.04);
+  --card-glass-filter: blur(16px) saturate(130%);
+  --card-glass-solid: #282c37;
+}
+html[data-theme="light"] {
+  --card-glass-fill: linear-gradient(150deg, rgba(255,255,255,.76), rgba(247,247,255,.58));
+  --card-glass-row: rgba(251,251,255,.65);
+  --card-glass-edge: rgba(85,89,134,.14);
+  --card-glass-highlight: rgba(255,255,255,.84);
+  --card-glass-shadow: 0 5px 20px rgba(65,67,121,.12), inset 0 1px 0 rgba(255,255,255,.45);
+  --card-glass-solid: #f7f7fb;
+}
+html[data-theme] .view .card {
+  background: var(--card-glass-fill);
+  border-color: var(--card-glass-edge);
+  border-top-color: var(--card-glass-highlight);
+  box-shadow: var(--card-glass-shadow);
+  backdrop-filter: var(--card-glass-filter);
+  -webkit-backdrop-filter: var(--card-glass-filter);
+}
+html[data-theme] .view .data-table-container {
+  background: var(--card-glass-row);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+@media (max-width: 640px) {
+  :root { --card-glass-filter: blur(11px) saturate(119%); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  html[data-theme] .view .card,
+  html[data-theme] .view .data-table-container {
+    background: var(--card-glass-solid);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
