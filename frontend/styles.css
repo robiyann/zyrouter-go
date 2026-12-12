@@ -4172,10 +4172,6 @@ html[data-theme="light"] .bento-hero-slo {
   gap: 10px;
   flex-wrap: wrap;
 }
-.bento-trend-summary {
-  font: 600 11.5px var(--mono);
-  color: var(--accent-text);
-}
 .bento-segment-pill {
   display: inline-flex;
   align-items: center;
@@ -4201,81 +4197,54 @@ html[data-theme="light"] .bento-hero-slo {
   box-shadow: 0 2px 8px rgba(0, 102, 219, 0.30);
 }
 
+.bento-trend-stats {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap;
+}
+.bento-trend-total { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; }
+.bento-trend-total strong {
+  font: 650 clamp(1.65rem, 3.5vw, 2.25rem)/1.05 var(--sans); font-variant-numeric: tabular-nums;
+  letter-spacing: -.035em; color: var(--text-bright); overflow-wrap: anywhere;
+}
+.bento-trend-total span, .bento-trend-stats small { font: 500 .76rem var(--sans); color: var(--muted); }
 .bento-trend-chart {
-  position: relative;
-  flex: 1;
-  min-height: 174px;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  min-width: 0;
+  --trend-tone: var(--accent-text);
+  --trend-fill: var(--accent-dim);
+  flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; gap: 6px;
 }
-.bento-trend-svg-wrap {
-  position: relative;
-  width: 100%;
-  flex: 1;
-  min-height: 142px;
+.bento-trend-chart[data-trend-metric="tokens"] {
+  --trend-tone: var(--purple-text);
+  --trend-fill: var(--purple-dim);
 }
-.bento-trend-svg {
-  width: 100%;
-  height: 148px;
-  display: block;
+.bento-trend-plot {
+  padding: 8px 9px 0; border: 1px solid var(--line-subtle); border-radius: 12px;
+  background: repeating-linear-gradient(to top, var(--line-subtle) 0 1px, transparent 1px 33.333%);
 }
-.bento-trend-gridline {
-  stroke: var(--line);
-  stroke-opacity: 0.45;
-  stroke-width: 1;
-  stroke-dasharray: 3 4;
+.bento-trend-columns {
+  display: grid; grid-template-columns: repeat(var(--trend-columns), minmax(0, 1fr)); align-items: stretch;
+  gap: clamp(3px, 1.4vw, 10px); height: clamp(72px, 11vw, 105px);
 }
-.bento-trend-hairline {
-  stroke: var(--accent-border);
-  stroke-width: 1.25;
-  stroke-dasharray: 3 3;
+.bento-trend-point {
+  display: flex; align-items: flex-end; justify-content: center; min-width: 0;
+  padding: 0; border: 0; border-radius: 7px 7px 0 0; background: transparent;
 }
-.bento-trend-line {
-  fill: none;
-  stroke: var(--accent-text);
-  stroke-width: 2.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+.bento-trend-point > span {
+  width: min(85%, 42px); height: var(--trend-height); min-height: 2px;
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--trend-tone) 54%, transparent), var(--trend-fill));
+  border-radius: 6px 6px 0 0;
 }
-html[data-theme="light"] .bento-trend-line { stroke: var(--accent); }
-.bento-trend-dot {
-  fill: var(--accent-text);
-  stroke: var(--bg);
-  stroke-width: 2;
+.bento-trend-point:is(.is-latest, :hover, :focus-visible) > span {
+  background: linear-gradient(to bottom, var(--trend-tone), var(--trend-fill));
 }
-html[data-theme="light"] .bento-trend-dot {
-  fill: var(--accent);
-  stroke: #ffffff;
+.bento-trend-point:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.bento-trend-foot {
+  display: flex; justify-content: space-between; flex-wrap: wrap; gap: 3px 9px;
+  font: 500 .7rem/1.3 var(--sans); color: var(--muted);
 }
-.bento-trend-peak-pill {
-  fill: var(--accent);
+.bento-trend-reading { color: var(--text); font-variant-numeric: tabular-nums; }
+.bento-trend-empty {
+  display: grid; place-items: center; min-height: 76px; margin: 0; padding: 12px;
+  border: 1px dashed var(--line); border-radius: 12px; color: var(--muted); font: 500 .8rem var(--sans);
 }
-.bento-trend-peak-text {
-  fill: var(--on-accent);
-  font: 700 10.5px var(--mono);
-}
-.bento-trend-empty-label {
-  fill: var(--muted);
-  font: 500 11.5px var(--sans);
-}
-.bento-trend-ticks {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 6px 0;
-  font: 500 10px var(--mono);
-  color: var(--muted);
-  overflow: hidden;
-}
-.bento-trend-ticks span {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 /* Lower Asymmetric Grid: Left 2x2 Stack + Tall Right Column */
 .bento-lower-grid {
   display: grid;

@@ -24,7 +24,7 @@
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" />
     <link rel="stylesheet" href="https://fonts.googleapis.com/icon?family=Material+Icons" />
-    <link rel="stylesheet" href="./styles.css?v=2.15.48" />
+    <link rel="stylesheet" href="./styles.css?v=2.15.49" />
   </head>
   <body>
     <canvas id="liquid-glass-canvas" aria-hidden="true"></canvas>
@@ -276,12 +276,18 @@
                   <h2>Traffic &amp; Token Trend</h2>
                 </div>
                 <div class="bento-trend-controls">
-                  <span class="bento-trend-summary" id="overview-trend-summary">0 tokens</span>
                   <div class="bento-segment-pill" id="overview-trend-toggle" role="tablist" aria-label="Trend chart metric">
                     <button type="button" class="bento-segment-btn active" data-trend-metric="tokens" role="tab" aria-selected="true">Tokens</button>
                     <button type="button" class="bento-segment-btn" data-trend-metric="requests" role="tab" aria-selected="false">Requests</button>
                   </div>
                 </div>
+              </div>
+              <div class="bento-trend-stats">
+                <div class="bento-trend-total">
+                  <strong id="overview-trend-summary">—</strong>
+                  <span id="overview-trend-unit">tokens</span>
+                </div>
+                <small id="overview-trend-range">No data yet</small>
               </div>
               <div id="overview-trend-chart" class="bento-trend-chart" aria-label="Traffic and token trend chart">
                 <div class="bento-empty-hint">No traffic yet</div>
@@ -428,6 +434,6 @@
     </div>
     <script type="module" src="./liquid-scene.js?v=2.15.25"></script>
     <script type="module" src="./topology-map.js?v=2.15.28"></script>
-    <script src="./app.js?v=2.15.37"></script>
+    <script src="./app.js?v=2.15.38"></script>
   </body>
 </html>
