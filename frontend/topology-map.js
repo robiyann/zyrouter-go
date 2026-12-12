@@ -964,7 +964,7 @@ window.zyTopologyMap = {
     canvas.width = w;
     canvas.height = h;
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = '#061022';
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--geo-fallback-fill').trim() || '#061022';
     ctx.fillRect(0, 0, w, h);
     ctx.fillStyle = 'rgba(96, 165, 250, 0.55)';
     for (let lat = -58; lat <= 76; lat += 4) {
