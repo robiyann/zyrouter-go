@@ -1,16 +1,13 @@
-# Zyrouter Core — High-Throughput AI Gateway & Multi-Model Orchestrator
+# Zyrouter Go
 
 <div align="center">
 
 [![Go Report Card](https://goreportcard.com/badge/github.com/robiyann/zyrouter-go)](https://goreportcard.com/report/github.com/robiyann/zyrouter-go)
-[![Go Version](https://img.shields.io/badge/Go-1.22+-00ADD8?style=flat&logo=go)](https://golang.org)
-[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Routing SLO](https://img.shields.io/badge/Routing%20SLO-99.9%25-00FF66?style=flat)](#)
-[![Architecture](https://img.shields.io/badge/Architecture-Single%20Binary%20Go-00ADD8?style=flat)](#)
-[![Memory Footprint](https://img.shields.io/badge/Memory%20Footprint-~14MB%20RSS-brightgreen?style=flat)](#)
+[![Go 1.27+](https://img.shields.io/badge/Go-1.27+-00ADD8?style=flat&logo=go)](https://go.dev/)
 
-**A high-performance, single-binary AI API gateway and resilient model orchestrator written in Pure Go.**  
-*Unified OpenAI/Anthropic API compatibility, dynamic mesh routing, zero-refusal tool cloaking, rotating proxy pools, and enterprise tier-based access governance.*
+**A self-hosted AI gateway for OpenAI and Anthropic clients.**
+
+Run the Go gateway and its admin dashboard from one process. Publish stable model aliases, route requests across providers, and manage gateway keys, quotas, and usage from the dashboard.
 
 [Key Features](#-key-features) • [Architecture](#-architecture) • [Dashboard Tour](#-dashboard--ui-walkthrough) • [Quick Start](#-quick-start) • [API Usage](#-api-usage--examples) • [Configuration](#-configuration)
 
@@ -20,124 +17,71 @@
 
 ## ⚡ Key Features
 
-* **🚀 Pure Go Single Binary Daemon**:
-  * Unified runtime encompassing HTTP API Gateway, PM2 single-process lifecycle, SQLite database engine, and integrated Telegram Quota Bot. Zero external Node.js child daemons or port collisions.
-* **🌐 Dynamic Mesh Topology & Realtime Signal Room**:
-  * Live interactive network topology visualizer showing incoming clients (Cursor, Claude Code, Cline, OpenCode CLI, Copilot) routed across active upstream account pools.
-* **🛡️ Zero-Refusal Quartet Cloaking (PR #4188)**:
-  * Native implementation of the OpenCode Free Tier "File-Search Quartet" (`bash`, `glob`, `grep`, `read`) fingerprint injection.
-  * Always-stream upstream forwarding paired with high-concurrency in-memory SSE aggregation for non-streaming clients.
-  * Native support for outbound rotating proxy relays (Vercel Edge, SOCKS5, HTTP) for IP rate-limit bypass.
-* **🔀 Resilient Combo Orchestrator**:
-  * Pipeline composability: Compose multi-tier fallback chains, round-robin load distribution, sticky sessions, and model fusion hidden behind single public aliases.
-* **👥 Tier-Based User Governance & Quotas**:
-  * Granular access tiers (*Administrator*, *Paid User*, *User*) with model allowlists, daily/monthly token caps, and RPM rate limits.
-  * Token optimization flags: **RTK** (Real-Time Token Compression for large tool payloads), **Caveman Mode** (concise output token compression), and **Ponytail** context optimization.
-* **📊 High-Efficiency Observability Ledger**:
-  * Optimized SQLite WAL ledger handling large transaction volumes with sub-millisecond indexed rollup queries and a full payload inspection drawer with raw error classification.
-* **⚡ Gzip HTTP Compression & Lazy Chunking**:
-  * Automatic `Accept-Encoding: gzip` compression middleware (90%+ bandwidth reduction) and chunked pagination for high-volume provider connection clusters.
+- **One gateway for multiple clients.** Serve OpenAI-compatible Chat Completions and Anthropic-compatible Messages, including streaming.
+- **Provider connections and model aliases.** Manage supported built-in providers and custom OpenAI- or Anthropic-compatible nodes. Give clients a stable alias instead of an upstream model ID.
+- **Combos and flows.** Group routes behind one alias and choose a fallback, round-robin, sticky, or fusion strategy.
+- **Access and quotas.** Manage scoped gateway keys, account types, model permissions, token caps, and request limits.
+- **Operational visibility.** Follow live routing activity and inspect request counts, token usage, and estimated costs in the dashboard.
 
 ---
 
 ## 🏗️ Architecture
 
 ```text
-                                  ┌─────────────────────────────────────────┐
-                                  │      Client Layer (OpenAI Format)       │
-                                  │ Cursor · Claude Code · Cline · OpenCode │
-                                  └────────────────────┬────────────────────┘
-                                                       │
-                                        HTTPS / API Key (Bearer zy_...)
-                                                       │
-                                                       ▼
-                                  ┌─────────────────────────────────────────┐
-                                  │       Cloudflare Edge WAF / Worker      │
-                                  │ Rate Limiting & Verification Gateway    │
-                                  └────────────────────┬────────────────────┘
-                                                       │
-                                                       ▼
-┌───────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ Zyrouter Core Engine (Go Single Daemon — Port 20128)                                                      │
-│                                                                                                           │
-│  ┌───────────────────────┐   ┌───────────────────────────┐   ┌─────────────────────────────────────────┐  │
-│  │   Auth & Middleware   │   │     TokenSaver Pipeline   │   │           Combo Orchestrator            │  │
-│  │  - Hashed API Keys    │──►│  - RTK Tool Compression   │──►│  - Round-Robin Load Balancer            │  │
-│  │  - Tier Policy Check  │   │  - Caveman Conciseness    │   │  - Fallback / Auto Failover             │  │
-│  │  - RPM Rate Limiter   │   │  - Ponytail Simplification│   │  - Sticky Session State                 │  │
-│  └───────────────────────┘   └───────────────────────────┘   └────────────────────┬────────────────────┘  │
-│                                                                                   │                       │
-│  ┌────────────────────────────────────────────────────────────────────────────────▼────────────────────┐  │
-│  │ Execution Engines & Translators                                                                     │  │
-│  │  - OAuth & Account Connection Pools (Google Cloud, OpenAI Codex, Anthropic, etc.)                   │  │
-│  │  - Pure-Go OpenCode Engine (PR #4188 Quartet Cloaking + Upstream Stream Aggregator)                │  │
-│  │  - Custom OpenAI / Anthropic Compatible Driver (vLLM, Ollama, LM Studio, Private Endpoints)         │  │
-│  └────────────────────────────────────────────────┬────────────────────────────────────────────────────┘  │
-│                                                   │                                                       │
-│  ┌────────────────────────────────────────────────▼────────────────────────────────────────────────────┐  │
-│  │ SQLite Database Layer (WAL Mode)                                                                    │  │
-│  │  - Transaction Traces · Indexed Token Rollup · Connection Pools · Auth & Security Event Log         │  │
-│  └─────────────────────────────────────────────────────────────────────────────────────────────────────┘  │
-└───────────────────────────────────────────────────┬───────────────────────────────────────────────────────┘
-                                                    │
-                                     Rotating Outbound Proxy Relays
-                                                    │
-                   ┌────────────────────────────────┼────────────────────────────────┐
-                   ▼                                ▼                                ▼
-       ┌──────────────────────┐         ┌──────────────────────┐         ┌──────────────────────┐
-       │   Google Cloud API   │         │   OpenCode Cloud     │         │   Custom AI / vLLM   │
-       │ (Gemini 2.0 / 3.x)   │         │ (Free Tier Models)   │         │ (OpenAI Compatible)  │
-       └──────────────────────┘         └──────────────────────┘         └──────────────────────┘
+OpenAI / Anthropic client
+        ↓
+Zyrouter Gateway → API key and policy checks
+        ↓
+Model alias or combo → selected provider connection
+        ↓
+Upstream model
+        ↓
+Response stream + SQLite usage records
 ```
+
+The Go process serves both the API and the static admin dashboard. Provider connections, policies, and usage data are stored in SQLite. A reverse proxy is optional; bind the gateway to localhost when the proxy is the public entry point.
 
 ---
 
 ## 🖥️ Dashboard & UI Walkthrough
 
-### 1. Signal Room & Dynamic Mesh Topology
-Live real-time monitoring surface visualizing token throughput, active account topology, and streaming trace activity.
+These screenshots show the current dashboard with synthetic demo data.
 
-![Overview Topology](docs/screenshots/overview_topology.jpg)
+### 1. Overview & Live Topology
 
----
+See gateway health, request activity, token usage, and the live routing graph. Open **Topology Map** for a dedicated view of client origins and routes.
 
-### 2. Provider Catalog & Routing Fabric Nodes
-Centralized management for OAuth providers, device-flow connections, and custom API clusters.
+![Zyrouter overview showing gateway health, usage, and routing topology](docs/screenshots/overview_topology.jpg)
 
-![Provider Nodes](docs/screenshots/provider_nodes.jpg)
+### 2. Provider Nodes
 
-> 📌 **Supported Provider Ecosystem:**
-> * **OAuth & Device Flow**: Google Cloud (Gemini), OpenAI Codex, Claude, Cline, CodeBuddy, Trae, Qoder, and Kiro.
-> * **Free & Community Tiers**: OpenCode Zen (Pure Go native with PR #4188 tool quartet cloaking and rotating proxy support).
-> * **Custom Endpoints**: OpenAI-compatible clusters, Anthropic-compatible servers, vLLM, Ollama, LM Studio, and high-concurrency connection pools.
+Browse the provider catalog and manage the connections used by your routes. The built-in catalog follows `ENABLED_PROVIDERS`; custom compatible nodes are configured separately.
 
----
+![Provider nodes dashboard with built-in integrations and demo connections](docs/screenshots/provider_nodes.jpg)
 
-### 3. Combo Orchestrator & Multi-Model Pipelines
-Create dynamic fallback pipelines, round-robin load distribution, and multi-model failovers exposed under clean public aliases.
+### 3. Combos & Flows
 
-![Combo Orchestrator](docs/screenshots/combo_orchestrator.jpg)
+Compose groups of models, select a routing strategy, and expose the result through one alias.
 
----
+![Combo orchestrator showing the routing strategy and models for a demo combo](docs/screenshots/combo_orchestrator.jpg)
 
-### 4. Tier-Based User Governance
-Configure account tiers (*Administrator*, *Paid User*, *User*), define daily/monthly token caps, and toggle real-time token optimization flags (*RTK*, *Caveman*, *Ponytail*).
+### 4. Account Types & Users
 
-![Account Tiers](docs/screenshots/account_tiers.jpg)
+Review account types and verified users, then manage the model permissions and quotas applied to each tier.
 
----
+![Account Types and Users dashboard with tier permissions and quota controls](docs/screenshots/account_tiers.jpg)
 
 ### 5. API Key Governance
-Create, inspect, and rotate scoped gateway API keys with account type inheritance and model restrictions.
 
-![API Key Governance](docs/screenshots/api_key_governance.jpg)
+Create and manage scoped Zyrouter API keys separately from upstream provider credentials. Use restrictions to control which models or providers a key can access.
 
----
+![API key governance dashboard with a masked demo key](docs/screenshots/api_key_governance.jpg)
 
-### 6. Usage Ledger & Cost Rollup
-Inspect real-time token volume, request traces, estimated provider cost arbitrage, and drill into individual request payload traces.
+### 6. Usage Ledger
 
-![Usage Ledger](docs/screenshots/usage_ledger.jpg)
+Filter requests and review status, model, token usage, and estimated cost over time.
+
+![Usage ledger showing demo request totals and token usage](docs/screenshots/usage_ledger.jpg)
 
 ---
 
@@ -145,10 +89,9 @@ Inspect real-time token volume, request traces, estimated provider cost arbitrag
 
 ### Prerequisites
 
-* Linux / macOS (tested on Ubuntu 22.04+ / Debian 12+)
-* **Go 1.22+**
-* **SQLite 3**
-* **Make** & **PM2** (optional, for background service management)
+* Linux or macOS
+* **Go 1.27+**, as declared in [backend/go.mod](backend/go.mod)
+* **Make** for the commands below; **PM2** is optional
 
 ### 1. Clone & Build
 
@@ -168,24 +111,22 @@ The compiled binary will be placed at `backend/zyrouter`.
 make test
 ```
 
-### 3. Run with PM2 (Single-Process Daemon)
+### 3. Start the gateway
+
+Copy the example environment file, then set a strong unique `INITIAL_PASSWORD` and `JWT_SECRET` before starting. Set `DATA_DIR` to a location your user can write to, or remove that line to use the default.
 
 ```bash
-pm2 start ecosystem.config.cjs
-pm2 save
-```
-
-Or run directly:
-
-```bash
+cp backend/.env.example .env
 ./backend/zyrouter
 ```
+
+Open **http://127.0.0.1:20128** and sign in with `INITIAL_PASSWORD`. To run under PM2, copy `ecosystem.config.cjs.example` to `ecosystem.config.cjs`, review its environment and paths, and run `pm2 start ecosystem.config.cjs`.
 
 ---
 
 ## 📡 API Usage & Examples
 
-Zyrouter provides a 100% standard OpenAI-compatible endpoint at `/v1/chat/completions`.
+Zyrouter serves OpenAI-compatible Chat Completions at `/v1/chat/completions` and Anthropic-compatible Messages at `/v1/messages`. Use the alias you published in the dashboard.
 
 ### Example cURL (Non-Streaming)
 
@@ -241,12 +182,13 @@ Environment variables can be supplied via `.env` or systemd / PM2:
 
 | Variable | Description | Default |
 | :--- | :--- | :--- |
-| `HOST` | Bind host address | `127.0.0.1` |
+| `HOST` | Bind address; the example configuration binds to localhost | `0.0.0.0` |
 | `PORT` | HTTP Server port | `20128` |
-| `DB_PATH` | Path to SQLite database | `./data/zyrouter.sqlite` |
-| `FRONTEND_DIR` | Directory holding static dashboard assets | `./frontend` |
+| `DATA_DIR` | Base directory for database and runtime data on Linux/macOS | `~/.9router` |
+| `DB_PATH` | Override the SQLite database file | `$DATA_DIR/db/data.sqlite` |
+| `FRONTEND_DIR` | Override discovery of the dashboard assets | Auto-detected |
+| `INITIAL_PASSWORD` | Set the dashboard password on first startup | No default |
 | `ENABLED_PROVIDERS` | Comma-separated allowlist for built-in provider routing and the dashboard catalog | `antigravity,mistral,zcode,zcode-pass` |
-| `CF_EDGE_SHARED_SECRET` | Shared secret header for Cloudflare Edge Worker | `""` |
 
 Custom OpenAI-compatible and Anthropic-compatible nodes have their own settings. Changing the built-in allowlist takes effect when the server restarts and preserves existing connection and alias records.
 
@@ -256,6 +198,4 @@ For Anthropic Messages, use the published alias as the model and send a Zyrouter
 
 ---
 
-## 📄 License
-
-Distributed under the [MIT License](LICENSE). Built with ❤️ by [@robiyann](https://github.com/robiyann).
+Maintained by [@robiyann](https://github.com/robiyann).
