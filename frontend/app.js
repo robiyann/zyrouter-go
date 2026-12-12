@@ -13343,12 +13343,21 @@ function updateSystemOverview(payload = {}) {
   const memoryDisplay = heapAlloc > 0 ? `${heapAlloc.toFixed(1)} MB` : '--';
   const latencyP95Display = latency.count > 0 ? formatSystemLatency(latency.p95Ms) : '--';
 
-  setText('#system-uptime-value', uptimeDisplay);
   setText('#system-uptime-cpu', `${Number(runtimeInfo.cpuCores || 0).toLocaleString()} cores`);
   setText('#system-uptime-goroutines', Number(runtimeInfo.goroutines || 0).toLocaleString());
   setText('#system-uptime-detail', runtimeInfo.goVersion ? `${runtimeInfo.goVersion} · ${runtimeInfo.os || '--'}/${runtimeInfo.arch || '--'}` : 'Runtime details unavailable');
 
-  document.querySelectorAll('.bento-mirror-uptime').forEach((el) => { el.textContent = uptimeDisplay; });
+  document.querySelectorAll('.bento-mirror-uptime').forEach((el) => {
+    if (el.textContent === uptimeDisplay && el.querySelector('.uptime-unit')) return;
+    const parts = uptimeDisplay.split(/([dhms])/);
+    el.replaceChildren(...parts.filter(Boolean).map((part) => {
+      if (!/^[dhms]$/.test(part)) return document.createTextNode(part);
+      const unit = document.createElement('span');
+      unit.className = 'uptime-unit';
+      unit.textContent = part;
+      return unit;
+    }));
+  });
   document.querySelectorAll('.bento-mirror-memory').forEach((el) => { el.textContent = `${memoryDisplay} RAM`; });
   document.querySelectorAll('.bento-mirror-latency').forEach((el) => { el.textContent = `${latencyP95Display} p95`; });
 }
