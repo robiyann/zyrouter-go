@@ -6438,3 +6438,14 @@ html[data-theme="light"] .zy-official-glass-field > [data-glass-host]:not([data-
   .zy-official-glass-field > [data-glass-host] { background: var(--surface-modal); }
   .zy-official-select canvas, [data-glass-popup][data-glass-skip] canvas { visibility: hidden !important; }
 }
+
+
+.topo3d-request-effect {
+  position: absolute; z-index: 2; inset: 10px 10px auto auto; max-width: calc(100% - 20px);
+  padding: 5px 9px; border: 1px solid var(--accent-border); border-radius: 999px;
+  background: var(--surface-modal); color: var(--text-bright); pointer-events: none;
+  font: 600 .71rem/1.3 var(--sans);
+}
+.topo3d-request-effect[data-tone="error"] { border-color: var(--danger-border); color: var(--danger-text); }
+.topo3d-request-effect[data-tone="ok"] { border-color: var(--lime-border); color: var(--emerald); }
+@media (max-width: 640px) { .topo3d-request-effect { inset: auto 8px 8px 8px; width: fit-content; } }

@@ -57,6 +57,22 @@ function latLonToVector3(lat, lon, radius = 1) {
   return new THREE.Vector3(x, y, z);
 }
 
+// Interpolate between observed or explicitly estimated endpoints only.
+function estimatedRoutePoints(origin, destination) {
+  if (!origin || !destination) return [];
+  const a = latLonToVector3(origin.lat, origin.lon);
+  const b = latLonToVector3(destination.lat, destination.lon);
+  const angle = a.angleTo(b);
+  const sin = Math.sin(angle);
+  if (angle <= .012 || Math.abs(sin) <= .0001) return [];
+  return Array.from({ length: 65 }, (_, i) => {
+    const t = i / 64;
+    return a.clone().multiplyScalar(Math.sin((1 - t) * angle) / sin)
+      .addScaledVector(b, Math.sin(t * angle) / sin)
+      .normalize().multiplyScalar(1.028 + Math.sin(Math.PI * t) * .11);
+  });
+}
+
 function escapeSafe(str) {
   return String(str ?? '').replace(/[&<>'"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[ch]));
 }
@@ -440,24 +456,12 @@ class OrbitalTopologyController {
         mark.position.copy(p).multiplyScalar(1.025);
         group.add(mark);
       }
-      if (a && b && a.angleTo(b) > 0.012) {
-        const angle = a.angleTo(b);
-        const sin = Math.sin(angle);
-        const points = [];
-        if (Math.abs(sin) > 0.0001) {
-          for (let i = 0; i <= 64; i += 1) {
-            const t = i / 64;
-            const vec = a.clone().multiplyScalar(Math.sin((1 - t) * angle) / sin)
-              .addScaledVector(b, Math.sin(t * angle) / sin);
-            points.push(vec.normalize().multiplyScalar(1.028 + Math.sin(Math.PI * t) * .11));
-          }
-        }
-        if (points.length) {
-          const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(points),
-            new THREE.LineDashedMaterial({ color, dashSize: .028, gapSize: .015, transparent: true, opacity: .92 }));
-          line.computeLineDistances();
-          group.add(line);
-        }
+      const points = estimatedRoutePoints(route?.origin, route?.destination);
+      if (points.length) {
+        const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(points),
+          new THREE.LineDashedMaterial({ color, dashSize: .028, gapSize: .015, transparent: true, opacity: .92 }));
+        line.computeLineDistances();
+        group.add(line);
       }
       this.selectionGroup = group;
       this.worldGroup.add(group);
@@ -469,6 +473,33 @@ class OrbitalTopologyController {
         : route.origin && route.destination ? 'Selected route · Approximate geography'
           : 'Both locations are needed to draw a route';
     }
+  }
+
+  showEstimatedRequestPulse(route, tone) {
+    this.clearEstimatedRequestPulse();
+    const points = estimatedRoutePoints(route?.origin, route?.destination);
+    if (!points.length || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return false;
+    const color = tone === 'error' ? 0xfda4af : tone === 'ok' ? 0x74efc9 : 0xa5cfff;
+    const trail = new THREE.Line(new THREE.BufferGeometry().setFromPoints(points),
+      new THREE.LineDashedMaterial({ color, dashSize: .035, gapSize: .012, transparent: true, opacity: .78 }));
+    trail.computeLineDistances();
+    const mark = new THREE.Mesh(new THREE.SphereGeometry(.033, 12, 8),
+      new THREE.MeshBasicMaterial({ color, transparent: true }));
+    mark.position.copy(points[0]);
+    this.worldGroup.add(trail, mark);
+    this.estimatedPulse = { trail, mark, points, elapsed: 0 };
+    return true;
+  }
+
+  clearEstimatedRequestPulse() {
+    if (!this.estimatedPulse) return;
+    const { trail, mark } = this.estimatedPulse;
+    this.worldGroup.remove(trail, mark);
+    for (const item of [trail, mark]) {
+      item.geometry.dispose();
+      item.material.dispose();
+    }
+    this.estimatedPulse = null;
   }
 
   spawnComet(ev = {}) {
@@ -844,6 +875,19 @@ class OrbitalTopologyController {
       this.stars.rotation.y += dt * 0.012;
     }
 
+    if (this.estimatedPulse) {
+      const { mark, points, trail } = this.estimatedPulse;
+      this.estimatedPulse.elapsed += dt;
+      const t = this.estimatedPulse.elapsed / 2.25;
+      if (t >= 1) this.clearEstimatedRequestPulse();
+      else {
+        const step = Math.min(points.length - 1, (t / .82) * (points.length - 1));
+        mark.position.copy(points[Math.floor(step)]).lerp(points[Math.ceil(step)], step % 1);
+        const fade = Math.min(1, (1 - t) / .18);
+        mark.material.opacity = fade;
+        trail.material.opacity = .78 * fade;
+      }
+    }
     this.renderer.render(this.scene, this.camera);
     this._updateOverlayLabels();
     this.rafId = window.requestAnimationFrame(this._animate);
@@ -887,6 +931,7 @@ class OrbitalTopologyController {
     this.canvas?.removeEventListener('wheel', this._onWheel);
     this.comets.forEach((c) => this._disposeComet(c));
     this.comets = [];
+    this.clearEstimatedRequestPulse();
     this.scene?.traverse((obj) => {
       if (obj.geometry) obj.geometry.dispose?.();
       if (obj.material) {
@@ -935,6 +980,9 @@ window.zyTopologyMap = {
   },
   resetCamera() {
     activeController?.resetCamera();
+  },
+  showEstimatedRequestPulse(route, tone) {
+    return activeController?.showEstimatedRequestPulse(route, tone) ?? false;
   },
   pulseRequest(ev) {
     activeController?.pulseLiveRequest(ev);
