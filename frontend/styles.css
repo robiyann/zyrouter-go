@@ -6248,25 +6248,23 @@ html[data-theme="light"] #view-overview {
 html[data-theme="light"] #view-overview .card::before {
   content: none;
 }
-@media (hover: hover) and (pointer: fine) {
-  html[data-theme="light"] #view-overview .card:hover {
-    border-color: rgba(85,89,134,.26);
-    border-top-color: var(--card-glass-highlight);
-  }
-  html[data-theme="light"] #view-overview :is(.bento-provider-slot:not(.is-highlighted), .bento-health-row, .overview-event-row[data-req]:not(.is-error)):hover {
-    background: var(--overview-hover-fill);
-    border-color: var(--overview-hover-border);
-    transform: none;
-  }
-  html[data-theme="light"] #view-overview .overview-event-row[data-req].is-error:hover {
-    background: var(--overview-error-hover-fill);
-    border-color: var(--danger-border);
-    transform: none;
-  }
-  html[data-theme="light"] #view-overview .bento-provider-slot.is-highlighted:hover {
-    border-color: var(--accent-border);
-    transform: none;
-  }
+html[data-theme="light"] #view-overview .card:hover {
+  border-color: rgba(85,89,134,.26);
+  border-top-color: var(--card-glass-highlight);
+}
+html[data-theme="light"] #view-overview :is(.bento-provider-slot:not(.is-highlighted), .bento-health-row, .overview-event-row[data-req]:not(.is-error)):hover {
+  background: var(--overview-hover-fill);
+  border-color: var(--overview-hover-border);
+  transform: none;
+}
+html[data-theme="light"] #view-overview .overview-event-row[data-req].is-error:hover {
+  background: var(--overview-error-hover-fill);
+  border-color: var(--danger-border);
+  transform: none;
+}
+html[data-theme="light"] #view-overview .bento-provider-slot.is-highlighted:hover {
+  border-color: var(--accent-border);
+  transform: none;
 }
 @media (max-width: 640px) {
   :root { --card-glass-filter: blur(11px) saturate(119%); }
