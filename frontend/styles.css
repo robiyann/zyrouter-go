@@ -6090,3 +6090,30 @@ html[data-theme="light"] .ow-ls-context {
 #route-explorer :is(.topo3d-space-hud,.topo3d-live-hud) { font-size: .7rem; }
 #route-explorer .topo3d-ledger-card .live-chip { background: transparent; box-shadow: none; color: var(--muted); }
 #route-explorer .route-explorer-geo-selection { color: var(--muted); }
+
+
+/* Overview: one sample drives the routing metric and the issue summary. */
+.bento-hero-body { display: grid; grid-template-columns: minmax(9.2rem, .85fr) minmax(0, 1.15fr); align-items: center; }
+.bento-hero-stat-grid { width: 100%; min-width: 0; margin-top: 0; }
+.bento-hero-subline .bento-metric-chip { white-space: nowrap; }
+.bento-hero-metrics #hero-slo-label { display: block; margin-bottom: 4px; text-transform: none; font: 550 .78rem var(--sans); color: var(--muted); }
+.bento-hero-primary { display: flex; align-items: baseline; gap: 7px 12px; flex-wrap: wrap; }
+.bento-hero-primary .bento-hero-slo { font-family: var(--sans); font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.035em; }
+.bento-hero-primary .bento-hero-slo.is-empty { color: var(--muted); -webkit-text-fill-color: currentColor; font-size: 1.28rem; letter-spacing: -.015em; }
+#hero-slo-breakdown { color: var(--muted); font: 500 .78rem var(--sans); }
+.bento-hero-subline [hidden], .overview-issues-list[hidden] { display: none !important; }
+.overview-issues-section { padding: 12px 15px; min-width: 0; }
+.overview-issues-section .bento-card-head { align-items: center; gap: 8px; }
+.overview-issues-section h2 { margin: 0; color: var(--text-bright); font: 650 .96rem var(--sans); letter-spacing: -.012em; }
+.overview-issues-summary { color: var(--muted); font: 500 .8rem/1.35 var(--sans); margin: 7px 0 0; }
+.overview-issues-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+.overview-issue-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 9px; background: var(--surface-subtle); }
+.overview-issue-row strong, .overview-issue-row small { display: block; overflow-wrap: anywhere; font: 600 .78rem/1.3 var(--sans); }
+.overview-issue-row small { color: var(--muted); font-weight: 500; margin-top: 3px; }
+@media (max-width: 780px) {
+  .bento-hero-metrics { width: 100%; min-width: 0; }
+  .bento-hero-primary { gap: 4px 9px; }
+  .bento-hero-primary .bento-hero-slo:not(.is-empty) { font-size: clamp(2rem, 8.3vw, 2.75rem); line-height: 1.04; }
+  .bento-hero-body { grid-template-columns: minmax(0, 1fr); gap: 13px; }
+  .bento-hero-stat-grid { width: 100%; min-width: 0; }
+}
