@@ -6259,6 +6259,36 @@ html[data-theme] .view .data-table-container {
   -webkit-backdrop-filter: none;
   box-shadow: none;
 }
+/* Light workspace surfaces outside the shared .card markup. */
+html[data-theme="light"] .view :is(.provider-cat-card, .usage-metric-card,
+  .console-view-container, .aliases-toolbar-card, .settings-advanced-details) {
+  background: var(--card-glass-fill);
+  border-color: var(--card-glass-edge);
+  border-top-color: var(--card-glass-highlight);
+  box-shadow: var(--card-glass-shadow);
+  backdrop-filter: var(--card-glass-filter);
+  -webkit-backdrop-filter: var(--card-glass-filter);
+}
+html[data-theme="light"] .view :is(.mlab-composer-card, .mlab-model-row:not(.selected),
+  .mlab-provider-card, .route-explorer-chain li, .ow-ls-plate) {
+  background: var(--surface-subtle);
+}
+html[data-theme="light"] .view .provider-cat-card:hover {
+  background: var(--card-glass-fill);
+  border-color: var(--accent-border);
+  transform: none;
+}
+html[data-theme="light"] .view :is(.mlab-model-row:not(.selected), .mlab-provider-card):hover {
+  background: var(--accent-dim);
+}
+@media (prefers-reduced-transparency: reduce) {
+  html[data-theme="light"] .view :is(.provider-cat-card, .usage-metric-card,
+    .console-view-container, .aliases-toolbar-card, .settings-advanced-details) {
+    background: var(--card-glass-solid);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
 /* Light Overview: a quiet static edge, with tint reserved for interactive rows. */
 html[data-theme="light"] #view-overview {
   --overview-hover-fill: rgba(52,91,164,.09);
