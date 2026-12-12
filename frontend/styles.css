@@ -6240,6 +6240,11 @@ html[data-theme] .view .data-table-container {
   box-shadow: none;
 }
 /* Light Overview: a quiet static edge, with tint reserved for interactive rows. */
+html[data-theme="light"] #view-overview {
+  --overview-hover-fill: rgba(52,91,164,.09);
+  --overview-hover-border: rgba(52,91,164,.21);
+  --overview-error-hover-fill: rgba(190,56,75,.115);
+}
 html[data-theme="light"] #view-overview .card::before {
   content: none;
 }
@@ -6248,9 +6253,14 @@ html[data-theme="light"] #view-overview .card::before {
     border-color: rgba(85,89,134,.26);
     border-top-color: var(--card-glass-highlight);
   }
-  html[data-theme="light"] #view-overview :is(.bento-provider-slot:not(.is-highlighted), .bento-health-row):hover {
-    background: rgba(52,91,164,.09);
-    border-color: rgba(52,91,164,.21);
+  html[data-theme="light"] #view-overview :is(.bento-provider-slot:not(.is-highlighted), .bento-health-row, .overview-event-row[data-req]:not(.is-error)):hover {
+    background: var(--overview-hover-fill);
+    border-color: var(--overview-hover-border);
+    transform: none;
+  }
+  html[data-theme="light"] #view-overview .overview-event-row[data-req].is-error:hover {
+    background: var(--overview-error-hover-fill);
+    border-color: var(--danger-border);
     transform: none;
   }
   html[data-theme="light"] #view-overview .bento-provider-slot.is-highlighted:hover {
