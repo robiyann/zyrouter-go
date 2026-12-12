@@ -6356,5 +6356,73 @@ html[data-theme="light"] #view-overview .bento-provider-slot.is-highlighted:hove
   }
 }
 
+/* Native equivalents of the Liquid Glass control family. */
+:root {
+  --control-glass-height: 40px;
+  --control-glass-search-height: 44px;
+  --control-glass-edge: inset 0 1px 0 var(--glass-specular-edge);
+  --control-glass-fill: var(--glass-pill-bg);
+  --control-glass-hover: var(--glass-pill-hover);
+  --control-glass-selected: var(--accent-dim);
+}
+.room-shell :is(.bento-hero-actions .secondary-button, .generic-head .secondary-button,
+  .ow-ls-controls .secondary-button, .filter-bar .secondary-button) {
+  min-height: var(--control-glass-height);
+  background-color: var(--control-glass-fill);
+  background-image: var(--card-glass-sheen);
+  box-shadow: var(--control-glass-edge);
+}
+.room-shell :is(.bento-hero-actions .secondary-button, .generic-head .secondary-button,
+  .ow-ls-controls .secondary-button, .filter-bar .secondary-button):enabled:hover {
+  background-color: var(--control-glass-hover);
+  transform: none;
+}
+.room-shell :is(.bento-hero-actions .solid-button, .generic-head .solid-button) {
+  min-height: var(--control-glass-height);
+}
+.room-shell :is(.route-explorer-tabs, .bento-segment-pill, .console-tab-group) {
+  background: var(--control-glass-fill);
+  border-color: var(--card-glass-edge);
+  box-shadow: var(--control-glass-edge);
+}
+.room-shell :is(.route-explorer-tabs button[aria-pressed="true"], .bento-segment-btn[aria-selected="true"]) {
+  background: var(--control-glass-selected);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+  box-shadow: var(--control-glass-edge);
+}
+.room-shell :is(.filter-bar input, .filter-bar select, .filter-bar .zy-select-trigger,
+  .ow-ls-search-box, .ow-ls-controls .zy-select-trigger, .ow-ls-controls > button) {
+  min-height: var(--control-glass-search-height);
+}
+.room-shell :is(.filter-bar input, .filter-bar select, .filter-bar .zy-select-trigger,
+  .ow-ls-search-box, .ow-ls-controls .zy-select-trigger) {
+  background: var(--surface-input);
+  border-color: var(--card-glass-edge);
+  border-radius: 12px;
+  box-shadow: var(--control-glass-edge);
+}
+.room-shell :is(.filter-bar input, .filter-bar select, .filter-bar .zy-select-trigger,
+  .ow-ls-controls .zy-select-trigger, .route-explorer-tabs button):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.zy-select-portal-menu, .cyber-toast {
+  border-radius: 14px;
+  background-image: var(--card-glass-sheen);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .room-shell :is(.bento-hero-actions .secondary-button, .generic-head .secondary-button,
+    .ow-ls-controls .secondary-button, .filter-bar .secondary-button,
+    .filter-bar input, .filter-bar select, .filter-bar .zy-select-trigger,
+    .ow-ls-search-box, .ow-ls-controls .zy-select-trigger),
+  .zy-select-portal-menu, .cyber-toast {
+    background-color: var(--surface-modal);
+    background-image: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
 .usage-filter-status { color: var(--muted); font: 500 .8rem var(--sans); }
 .usage-filter-status:empty { display: none; }
