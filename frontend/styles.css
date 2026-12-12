@@ -4490,9 +4490,7 @@ html[data-theme="light"] .bento-trend-dot {
 .bento-subtile-icon.emerald { color: var(--emerald); }
 .bento-subtile-icon.cyan { color: var(--cyan); }
 .bento-subtile-label {
-  font: 600 9.5px var(--mono);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font: 600 11px/1.25 var(--sans);
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -4521,16 +4519,24 @@ html[data-theme="light"] .bento-trend-dot {
   min-width: 0;
 }
 .bento-subtile-val {
-  font: 700 18.5px var(--sans);
+  font: 650 18px var(--sans);
   color: var(--text-bright);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
   line-height: 1.1;
   white-space: nowrap;
 }
+.bento-mirror-uptime .uptime-unit {
+  font-size: .75em;
+  font-weight: 500;
+  letter-spacing: normal;
+  margin-inline-start: .12em;
+  color: var(--muted);
+}
 .bento-subtile-sub {
   grid-area: sub;
-  font: 500 10.5px var(--mono);
+  font: 500 11px/1.35 var(--sans);
+  font-variant-numeric: tabular-nums;
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
