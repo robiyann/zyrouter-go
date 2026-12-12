@@ -8997,6 +8997,38 @@ function topologyGeography(ev) {
     destinationLabel: destination ? region + ' · Estimate' : 'Region unknown',
   };
 }
+let topologyActivityTimer;
+let topologyRefreshGeneration = 0;
+function showTopologyRequestEffect(ev, replay = false) {
+  if (!ev || topologyExplorerMode !== 'geo') return false;
+  if (!replay && (topologyModelFilter !== 'all' && String(ev.model || '').toLowerCase() !== topologyModelFilter.toLowerCase())) return false;
+  const panel = document.querySelector('#route-explorer-geo-panel:not([hidden])');
+  const activity = panel?.querySelector('#topo3d-request-effect');
+  if (!activity) return false;
+  const geography = topologyGeography(ev);
+  const status = topologyStatus(ev);
+  const animated = window.zyTopologyMap?.showEstimatedRequestPulse?.(geography, status.tone) ?? false;
+  const label = replay ? 'Selected request' : 'New request';
+  const hasRoute = Boolean(geography.origin && geography.destination);
+  activity.textContent = `${label} · ${status.label} · ${animated ? 'Estimated route' : hasRoute ? 'No route animation' : 'Location incomplete'}`;
+  activity.dataset.tone = status.tone;
+  activity.hidden = false;
+  clearTimeout(topologyActivityTimer);
+  topologyActivityTimer = setTimeout(() => { activity.hidden = true; activity.textContent = ''; }, 5200);
+  return animated;
+}
+
+function lookupTopologyStreamEvent(payload, requestEvent) {
+  const events = Array.isArray(payload?.events) ? payload.events : [];
+  if (requestEvent.id) {
+    const exact = events.find((x) => x.id != null && String(x.id) === String(requestEvent.id));
+    if (exact) return exact;
+  }
+  const timestamp = Date.parse(requestEvent.timestamp);
+  return Number.isFinite(timestamp) ? events.find((x) => x.provider === requestEvent.provider &&
+    x.model === requestEvent.model && Date.parse(x.timestamp) === timestamp) : null;
+}
+
 function topologyFilteredRoutes(payload = latestTopologyMapPayload) {
   const events = Array.isArray(payload?.events) ? payload.events : [];
   return events.map((ev) => ({ ev, key: topologyEventKey(ev) })).filter(({ ev }) =>
@@ -9214,7 +9246,7 @@ function renderTopologyGeo(payload = {}) {
             </button>
             <button type="button" class="secondary-button" id="btn-topo3d-replay">
               <span class="material-symbols-outlined">bolt</span>
-              <span>Focus request</span>
+              <span>Replay request</span>
             </button>
             <button type="button" class="secondary-button" id="btn-topo3d-reset">
               <span class="material-symbols-outlined">center_focus_strong</span>
@@ -9227,6 +9259,7 @@ function renderTopologyGeo(payload = {}) {
           <canvas id="topology-map-canvas" aria-label="Approximate locations of routed requests"></canvas>
           <div id="topology-map-overlay" class="topo3d-overlay" aria-hidden="true"></div>
           <div id="topo3d-live-hud" class="topo3d-live-hud"></div>
+          <div id="topo3d-request-effect" class="topo3d-request-effect" role="status" hidden></div>
           <div class="topo3d-space-hud" aria-hidden="true">Drag to turn · Scroll to zoom</div>
         </div>
       </section>
@@ -9353,7 +9386,10 @@ function bindTopologyMap(payload = {}) {
   if (focus) focus.onclick = () => {
     setTopologyOrbit(false);
     const selected = topologySelectedRoute();
-    if (selected) window.zyTopologyMap?.setSelectedRoute?.(topologyGeography(selected), true);
+    if (selected) {
+      window.zyTopologyMap?.setSelectedRoute?.(topologyGeography(selected), true);
+      showTopologyRequestEffect(selected, true);
+    }
   };
   bindTopologyLedgerRows();
   setTopologyExplorerMode(topologyExplorerMode, payload);
@@ -15237,8 +15273,12 @@ startStream('/api/usage/stream', (payload) => {
         triggerMeshCompletionPulse(topReq);
         if (window.location.hash.slice(1) === 'topology') {
           clearTimeout(topologyRefreshTimer);
-          topologyRefreshTimer = setTimeout(() => {
-            if (window.location.hash.slice(1) === 'topology') refreshTopologyMapInPlace();
+          const generation = ++topologyRefreshGeneration;
+          topologyRefreshTimer = setTimeout(async () => {
+            if (window.location.hash !== '#topology') return;
+            const payload = await refreshTopologyMapInPlace();
+            if (window.location.hash !== '#topology' || generation !== topologyRefreshGeneration) return;
+            showTopologyRequestEffect(lookupTopologyStreamEvent(payload, topReq) || topReq);
           }, 90);
         }
       }
