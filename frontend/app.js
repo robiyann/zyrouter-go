@@ -13516,7 +13516,7 @@ function buildOverviewTrendSeries(usagePayload = {}, metric = 'tokens') {
       };
     });
     const total = items.reduce((sum, item) => sum + item.value, 0);
-    return { items, metric: normalizedMetric, total };
+    return { items, metric: normalizedMetric, total, bucket: "days" };
   }
 
   if (recentRequests.length > 0) {
@@ -13553,9 +13553,9 @@ function buildOverviewTrendSeries(usagePayload = {}, metric = 'tokens') {
     const items = Array.from(buckets.values())
       .sort((a, b) => a.sortKey.localeCompare(b.sortKey))
       .slice(-12)
-      .map(({ label, value }) => ({ label, value }));
+      .map(({ label, value, sortKey }) => ({ label, value, detail: sortKey.startsWith("0000-") ? "Time unavailable" : `${formatDayLabel(sortKey)} · ${label} WIB` }));
     const total = items.reduce((sum, item) => sum + item.value, 0);
-    return { items, metric: normalizedMetric, total };
+    return { items, metric: normalizedMetric, total, bucket: "hours" };
   }
 
   return { items: [], metric: normalizedMetric, total: 0 };
@@ -13847,84 +13847,62 @@ function buildOverviewEventRow(req = {}) {
 function renderOverviewTrendChart(usagePayload = {}, metric = overviewTrendMetric) {
   const container = document.querySelector('#overview-trend-chart');
   if (!container) return;
-  const summaryEl = document.querySelector('#overview-trend-summary');
   const series = buildOverviewTrendSeries(usagePayload, metric);
-
+  const signature = JSON.stringify(series);
+  if (container.dataset.trendSignature === signature) return;
+  container.dataset.trendSignature = signature;
+  const focusedBucket = container.contains(document.activeElement) ? document.activeElement.dataset.trendBucket : null;
+  const noun = series.metric === 'requests' ? 'requests' : 'tokens';
+  const exact = (value) => new Intl.NumberFormat('en-US').format(value);
+  const range = series.bucket === 'days' ? 'Daily · UTC' : 'Hourly · WIB';
+  const summaryEl = document.querySelector('#overview-trend-summary');
+  const unitEl = document.querySelector('#overview-trend-unit');
+  const rangeEl = document.querySelector('#overview-trend-range');
   if (summaryEl) {
-    summaryEl.textContent = series.metric === 'requests'
-      ? `${series.total.toLocaleString('en-US')} reqs`
-      : `${formatTokenCount(series.total)} tokens`;
+    summaryEl.textContent = series.items.length ? exact(series.total) : '—';
+    summaryEl.title = series.items.length ? `${exact(series.total)} ${noun}` : '';
   }
-
-  const width = 520;
-  const height = 148;
-  const padX = 18;
-  const padY = 26;
-  const values = series.items.map((item) => item.value);
-  const { linePath, areaPath, coords, peakIndex } = buildSmoothCurvePath(values, width, height, padX, padY);
-  const baselineY = height - padY;
-  const midY = Math.round((padY + baselineY) / 2);
-
-  let peakMarkup = '';
-  let dotsMarkup = '';
-  let emptyMarkup = '';
-
-  if (coords.length === 0) {
-    emptyMarkup = `<text x="${width / 2}" y="${Math.round(height / 2) - 4}" text-anchor="middle" class="bento-trend-empty-label">Awaiting traffic data</text>`;
-  } else {
-    const peak = coords[Math.max(peakIndex, 0)];
-    const peakLabel = series.metric === 'requests'
-      ? `${peak.value.toLocaleString('en-US')} reqs`
-      : `${formatTokenCount(peak.value)} tok`;
-    const pillW = Math.max(66, peakLabel.length * 7 + 16);
-    const pillH = 20;
-    const pillX = Math.min(Math.max(peak.x - pillW / 2, 8), width - pillW - 8);
-    const pillY = Math.max(4, peak.y - pillH - 9);
-    peakMarkup = `
-      <line x1="${peak.x}" y1="${peak.y}" x2="${peak.x}" y2="${baselineY}" class="bento-trend-hairline" />
-      <rect x="${pillX.toFixed(1)}" y="${pillY.toFixed(1)}" width="${pillW}" height="${pillH}" rx="10" class="bento-trend-peak-pill" />
-      <text x="${(pillX + pillW / 2).toFixed(1)}" y="${(pillY + 13.5).toFixed(1)}" text-anchor="middle" class="bento-trend-peak-text">${escapeHtml(peakLabel)}</text>
-    `;
-    dotsMarkup = coords.map((pt, idx) => {
-      const r = idx === peakIndex ? 4.5 : (coords.length <= 8 ? 3 : 0);
-      if (r === 0) return '';
-      return `<circle cx="${pt.x}" cy="${pt.y}" r="${r}" class="bento-trend-dot"><title>${escapeHtml(series.items[idx]?.label || '')}: ${escapeHtml(String(pt.value))}</title></circle>`;
-    }).join('');
+  if (unitEl) unitEl.textContent = noun;
+  if (rangeEl) rangeEl.textContent = !series.items.length ? 'No data yet'
+    : series.items.length === 1 ? 'One recorded interval' : range;
+  container.dataset.trendMetric = series.metric;
+  if (!series.items.length) {
+    container.innerHTML = '<p class="bento-trend-empty">Traffic will appear here after the first request.</p>';
+    return;
   }
-
-  let ticks = [];
-  if (series.items.length <= 6) {
-    ticks = series.items.map((item) => item.label);
-  } else {
-    const step = (series.items.length - 1) / 5;
-    for (let i = 0; i < 6; i += 1) {
-      ticks.push(series.items[Math.round(i * step)].label);
-    }
-  }
-
+  const peak = Math.max(1, ...series.items.map((item) => item.value));
+  const pointLabel = (item) => `${item.detail || item.label}: ${exact(item.value)} ${noun}`;
+  const first = series.items[0];
+  const last = series.items.at(-1);
   container.innerHTML = `
-    <div class="bento-trend-svg-wrap">
-      <svg class="bento-trend-svg" viewBox="0 0 ${width} ${height}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${escapeHtml(series.metric === 'requests' ? 'Request volume trend' : 'Token volume trend')}">
-        <defs>
-          <linearGradient id="bentoTrendAreaGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.34" />
-            <stop offset="100%" stop-color="var(--accent)" stop-opacity="0.02" />
-          </linearGradient>
-        </defs>
-        <line x1="${padX}" y1="${padY}" x2="${width - padX}" y2="${padY}" class="bento-trend-gridline" />
-        <line x1="${padX}" y1="${midY}" x2="${width - padX}" y2="${midY}" class="bento-trend-gridline" />
-        <line x1="${padX}" y1="${baselineY}" x2="${width - padX}" y2="${baselineY}" class="bento-trend-gridline" />
-        <path d="${areaPath}" fill="url(#bentoTrendAreaGrad)" />
-        <path d="${linePath}" class="bento-trend-line" />
-        ${peakMarkup}
-        ${dotsMarkup}
-        ${emptyMarkup}
-      </svg>
+    <div class="bento-trend-plot">
+      <div class="bento-trend-columns" style="--trend-columns:${series.items.length}" role="group" aria-label="${range}">
+        ${series.items.map((item, i) => `
+          <button type="button" class="bento-trend-point${i === series.items.length - 1 ? ' is-latest' : ''}"
+            data-trend-index="${i}" data-trend-bucket="${escapeHtml(item.detail || item.label)}" aria-label="${escapeHtml(pointLabel(item))}">
+            <span aria-hidden="true" style="--trend-height:${Math.max(0, item.value / peak * 100).toFixed(2)}%"></span>
+          </button>`).join('')}
+      </div>
     </div>
-    <div class="bento-trend-ticks">
-      ${ticks.length > 0 ? ticks.map((t) => `<span>${escapeHtml(t)}</span>`).join('') : '<span>No routed traffic recorded yet</span>'}
+    <div class="bento-trend-foot">
+      <span>${escapeHtml(first.detail || first.label)}</span>
+      <span class="bento-trend-reading" aria-hidden="true">${escapeHtml(`Latest · ${exact(last.value)} ${noun}`)}</span>
+      ${first !== last ? `<span>${escapeHtml(last.detail || last.label)}</span>` : ''}
     </div>
   `;
+  const reading = container.querySelector('.bento-trend-reading');
+  const latestText = reading.textContent;
+  for (const point of container.querySelectorAll('[data-trend-index]')) {
+    const show = () => { reading.textContent = pointLabel(series.items[Number(point.dataset.trendIndex)]); };
+    point.addEventListener('focus', show);
+    point.addEventListener('click', show);
+    point.addEventListener('pointerenter', show);
+    point.addEventListener('blur', () => { reading.textContent = latestText; });
+    point.addEventListener('pointerleave', () => {
+      if (document.activeElement !== point) reading.textContent = latestText;
+    });
+    if (focusedBucket && focusedBucket === point.dataset.trendBucket) point.focus({ preventScroll: true });
+  }
 }
 
 function bindOverviewTrendToggle() {
