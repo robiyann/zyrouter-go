@@ -223,14 +223,14 @@ const QUALITY_PRESETS = {
 
 function normalizeSceneQuality(raw) {
   const val = String(raw || '').toLowerCase();
-  return VALID_SCENE_QUALITIES.includes(val) ? val : 'auto';
+  return VALID_SCENE_QUALITIES.includes(val) ? val : 'off';
 }
 
 function readStoredSceneQuality() {
   try {
     return normalizeSceneQuality(window.localStorage.getItem(SCENE_QUALITY_KEY));
   } catch {
-    return 'auto';
+    return 'off';
   }
 }
 
