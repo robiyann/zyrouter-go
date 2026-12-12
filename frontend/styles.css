@@ -6122,12 +6122,12 @@ html[data-theme="light"] .ow-ls-context {
 /* Neutral workspace palette. Glass is reserved for the surrounding chrome. */
 :root {
   --bg: #1b1c1f;
-  --app-wallpaper: linear-gradient(150deg, #222326 0%, #1b1c1f 58%, #18191b 100%);
+  --app-wallpaper: url('./assets/quiet-folds-dark.svg');
   --surface: #26272b;
-  --surface-sidebar: rgba(38, 39, 43, .88);
-  --surface-header: rgba(43, 44, 48, .88);
-  --surface-card: #282a2d;
-  --surface-calm: #282a2d;
+  --surface-sidebar: rgba(35, 37, 46, .72);
+  --surface-header: rgba(44, 46, 55, .74);
+  --surface-card: rgba(40,42,45,.96);
+  --surface-calm: rgba(40,42,45,.96);
   --surface-card-hover: #303237;
   --surface-subtle: rgba(255,255,255,.055);
   --surface-input: #202124;
@@ -6157,12 +6157,12 @@ html[data-theme="light"] .ow-ls-context {
 }
 html[data-theme="light"] {
   --bg: #efeff1;
-  --app-wallpaper: linear-gradient(150deg, #f6f6f8 0%, #eeeef0 60%, #ebebef 100%);
+  --app-wallpaper: url('./assets/quiet-folds-light.svg');
   --surface: #fcfcfd;
-  --surface-sidebar: rgba(247,247,249,.84);
-  --surface-header: rgba(253,253,254,.84);
-  --surface-card: #fcfcfd;
-  --surface-calm: #fcfcfd;
+  --surface-sidebar: rgba(248,249,253,.71);
+  --surface-header: rgba(253,253,255,.73);
+  --surface-card: rgba(252,252,253,.93);
+  --surface-calm: rgba(252,252,253,.93);
   --surface-card-hover: #f3f3f6;
   --surface-subtle: rgba(26,27,32,.035);
   --surface-input: #f4f4f6;
@@ -6189,8 +6189,7 @@ html[data-theme="light"] {
 }
 html[data-liquid-webgl="fallback"] body,
 html[data-liquid-webgl="fallback"][data-theme="light"] body {
-  background: var(--app-wallpaper);
-  background-attachment: fixed;
+  background: var(--bg) var(--app-wallpaper) center / cover no-repeat fixed;
 }
 html[data-theme] body :is(.bento-trend-card,.bento-providers-card,.bento-stack-card,.bento-bars-card,
   .bento-bottom-row .activity-matrix-card,.bento-right-tall,.data-table-container) {
