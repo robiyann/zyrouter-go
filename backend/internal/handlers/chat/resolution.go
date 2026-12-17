@@ -312,8 +312,19 @@ func (h *ChatHandler) resolveModel(modelStr string) (*ModelInfo, error) {
 		if record.IsActive != 1 {
 			return nil, auth.ErrModelAliasRequired
 		}
+		attachPrompt := func(info *ModelInfo) *ModelInfo {
+			if info != nil && strings.TrimSpace(record.SystemPrompt) != "" {
+				info.SystemPrompt = strings.TrimSpace(record.SystemPrompt)
+				info.SystemPromptMode = normalizeSystemPromptMode(record.SystemPromptMode)
+			}
+			return info
+		}
 		if record.Provider == "__combo__" {
-			return h.resolveComboName(record.UpstreamModel)
+			comboInfo, cErr := h.resolveComboName(record.UpstreamModel)
+			if cErr != nil {
+				return nil, cErr
+			}
+			return attachPrompt(comboInfo), nil
 		}
 		provider := h.resolveAliasProvider(record.Provider)
 		if provider == "" {
@@ -328,7 +339,7 @@ func (h *ChatHandler) resolveModel(modelStr string) (*ModelInfo, error) {
 				info = prefixed
 			}
 		}
-		return info, nil
+		return attachPrompt(info), nil
 	}
 
 	// 0. Check exact model alias first (even if string contains "/")

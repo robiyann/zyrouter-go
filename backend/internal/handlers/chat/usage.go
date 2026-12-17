@@ -106,7 +106,7 @@ func (h *ChatHandler) logUsage(info *UsageLogInfo, usage *translator.OpenAIUsage
 	metaBytes, _ := json.Marshal(map[string]any{
 		"provider": info.Provider, "model": info.Model, "connectionId": info.ConnectionID,
 		"publicModel": publicModel, "requestId": clientRequestID, "latencyMs": latencyMs,
-		"clientIdentity": info.ClientIdentity, "clientIp": info.ClientIP, "clientSource": info.ClientSource, "apiKeyId": info.APIKeyID,
+		"clientIdentity": info.ClientIdentity, "clientUser": info.ClientUser, "clientIp": info.ClientIP, "clientSource": info.ClientSource, "apiKeyId": info.APIKeyID,
 		"proxy": proxyLabel, "strategy": stratLabel, "account": accountLabel,
 	})
 	metaJSON := string(metaBytes)
@@ -135,6 +135,7 @@ func (h *ChatHandler) logUsage(info *UsageLogInfo, usage *translator.OpenAIUsage
 		"timestamp": now.Format("2006-01-02T15:04:05.000Z"),
 		"client": map[string]string{
 			"identity": info.ClientIdentity,
+			"user":     info.ClientUser,
 			"ip":       info.ClientIP,
 			"source":   info.ClientSource,
 			"apiKeyId": info.APIKeyID,
@@ -158,6 +159,10 @@ func (h *ChatHandler) logUsage(info *UsageLogInfo, usage *translator.OpenAIUsage
 
 	h.upsertDailyUsage(info.Provider, info.Model, info.Endpoint, info.ConnectionID, info.APIKey, usage.PromptTokens, usage.CompletionTokens, cachedTokens, cost)
 
+	if usage.CompletionTokens > 0 && (metrics == nil || metrics.ResponseBuf.LiveTokensEmitted() == 0) {
+		usagetracker.GetTracker().RecordLiveTokens(usage.CompletionTokens)
+	}
+
 	usagetracker.GetTracker().PushRecent(usagetracker.RecentRequest{
 		ID:               clientRequestID,
 		Timestamp:        now.Format(time.RFC3339),
@@ -175,6 +180,7 @@ func (h *ChatHandler) logUsage(info *UsageLogInfo, usage *translator.OpenAIUsage
 		Status:           "200",
 		PublicModel:      publicModel,
 		ClientIdentity:   info.ClientIdentity,
+		ClientUser:       info.ClientUser,
 		ClientIP:         info.ClientIP,
 		ClientSource:     info.ClientSource,
 		APIKeyID:         info.APIKeyID,

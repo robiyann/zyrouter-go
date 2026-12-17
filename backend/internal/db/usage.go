@@ -87,7 +87,7 @@ func (r *Repo) GetAdminUsageHistoryCursor(limit int, rawCursor, providerFilter, 
 	rows, err := r.db.Query(`
 		SELECT id, timestamp, provider, model, publicModel,
 		       promptTokens, completionTokens, status, latencyMs,
-		       clientIdentity, clientIp, clientSource, apiKeyId, connectionId, proxy, strategy, errorMessage
+		       clientIdentity, clientUser, clientIp, clientSource, apiKeyId, connectionId, proxy, strategy, errorMessage
 		FROM (
 			SELECT * FROM (
 				SELECT (id * 2) AS id, timestamp, COALESCE(provider, '') AS provider, COALESCE(model, '') AS model,
@@ -95,6 +95,7 @@ func (r *Repo) GetAdminUsageHistoryCursor(limit int, rawCursor, providerFilter, 
 				       promptTokens, completionTokens, COALESCE(status, '') AS status,
 				       CAST(COALESCE(json_extract(meta, '$.latencyMs'), 0) AS INTEGER) AS latencyMs,
 				       COALESCE(json_extract(meta, '$.clientIdentity'), '') AS clientIdentity,
+				       COALESCE(json_extract(meta, '$.clientUser'), '') AS clientUser,
 				       COALESCE(json_extract(meta, '$.clientIp'), '') AS clientIp,
 				       COALESCE(json_extract(meta, '$.clientSource'), '') AS clientSource,
 				       COALESCE(json_extract(meta, '$.apiKeyId'), '') AS apiKeyId,
@@ -115,6 +116,7 @@ func (r *Repo) GetAdminUsageHistoryCursor(limit int, rawCursor, providerFilter, 
 				       COALESCE(NULLIF(CAST(json_extract(data, '$.statusCode') AS TEXT), ''), status, 'error') AS status,
 				       CAST(COALESCE(json_extract(data, '$.latency.total'), 0) AS INTEGER) AS latencyMs,
 				       COALESCE(json_extract(data, '$.client.identity'), '') AS clientIdentity,
+				       COALESCE(json_extract(data, '$.client.user'), '') AS clientUser,
 				       COALESCE(json_extract(data, '$.client.ip'), '') AS clientIp,
 				       COALESCE(json_extract(data, '$.client.source'), '') AS clientSource,
 				       COALESCE(json_extract(data, '$.client.apiKeyId'), '') AS apiKeyId,
@@ -133,13 +135,13 @@ func (r *Repo) GetAdminUsageHistoryCursor(limit int, rawCursor, providerFilter, 
 	}
 	defer rows.Close()
 	type adminUsageRow struct {
-		dbID, prompt, completion, latency                                                                                            int
-		timestamp, provider, model, publicModel, status, identity, ip, source, apiKeyID, connectionID, proxy, strategy, errorMessage string
+		dbID, prompt, completion, latency                                                                                                  int
+		timestamp, provider, model, publicModel, status, identity, clientUser, ip, source, apiKeyID, connectionID, proxy, strategy, errorMessage string
 	}
 	result := make([]adminUsageRow, 0, limit+1)
 	for rows.Next() {
 		var item adminUsageRow
-		if err := rows.Scan(&item.dbID, &item.timestamp, &item.provider, &item.model, &item.publicModel, &item.prompt, &item.completion, &item.status, &item.latency, &item.identity, &item.ip, &item.source, &item.apiKeyID, &item.connectionID, &item.proxy, &item.strategy, &item.errorMessage); err != nil {
+		if err := rows.Scan(&item.dbID, &item.timestamp, &item.provider, &item.model, &item.publicModel, &item.prompt, &item.completion, &item.status, &item.latency, &item.identity, &item.clientUser, &item.ip, &item.source, &item.apiKeyID, &item.connectionID, &item.proxy, &item.strategy, &item.errorMessage); err != nil {
 			return nil, err
 		}
 		result = append(result, item)
@@ -152,13 +154,23 @@ func (r *Repo) GetAdminUsageHistoryCursor(limit int, rawCursor, providerFilter, 
 		result = result[:limit]
 	}
 
-	keyNames := make(map[string]string)
-	if keyRows, kErr := r.db.Query(`SELECT id, COALESCE(name, '') FROM apiKeys WHERE name IS NOT NULL AND name != ''`); kErr == nil {
+	type keyOwnerInfo struct{ name, user string }
+	keyInfo := make(map[string]keyOwnerInfo)
+	if keyRows, kErr := r.db.Query(`
+		SELECT k.id, COALESCE(k.name, ''), COALESCE(u.displayName, ''), COALESCE(u.telegramUsername, '')
+		FROM apiKeys k LEFT JOIN users u ON k.userId = u.id`); kErr == nil {
 		defer keyRows.Close()
 		for keyRows.Next() {
-			var kid, kname string
-			if keyRows.Scan(&kid, &kname) == nil && strings.TrimSpace(kname) != "" {
-				keyNames[kid] = strings.TrimSpace(kname)
+			var kid, kname, disp, uname string
+			if keyRows.Scan(&kid, &kname, &disp, &uname) == nil {
+				uLabel := strings.TrimSpace(disp)
+				un := strings.TrimSpace(strings.TrimPrefix(uname, "@"))
+				if uLabel != "" && un != "" {
+					uLabel = uLabel + " (@" + un + ")"
+				} else if un != "" {
+					uLabel = "@" + un
+				}
+				keyInfo[kid] = keyOwnerInfo{name: strings.TrimSpace(kname), user: uLabel}
 			}
 		}
 	}
@@ -171,9 +183,15 @@ func (r *Repo) GetAdminUsageHistoryCursor(limit int, rawCursor, providerFilter, 
 			displayModel = item.publicModel
 		}
 		clientIdent := handlerutil.SanitizeClientIdentity(item.identity, item.apiKeyID)
+		clientUser := strings.TrimSpace(item.clientUser)
 		if item.apiKeyID != "" {
-			if name := keyNames[item.apiKeyID]; name != "" {
-				clientIdent = name
+			if info, ok := keyInfo[item.apiKeyID]; ok {
+				if info.name != "" {
+					clientIdent = info.name
+				}
+				if clientUser == "" && info.user != "" {
+					clientUser = info.user
+				}
 			}
 		}
 		entry := map[string]any{
@@ -183,7 +201,7 @@ func (r *Repo) GetAdminUsageHistoryCursor(limit int, rawCursor, providerFilter, 
 			"account": item.connectionID, "proxy": item.proxy, "strategy": item.strategy,
 			"promptTokens": item.prompt, "completionTokens": item.completion, "totalTokens": item.prompt + item.completion,
 			"status": item.status, "durationMs": item.latency,
-			"clientIdentity": clientIdent, "clientIp": item.ip, "clientSource": item.source, "apiKeyId": item.apiKeyID,
+			"clientIdentity": clientIdent, "clientUser": clientUser, "clientIp": item.ip, "clientSource": item.source, "apiKeyId": item.apiKeyID,
 		}
 		if item.errorMessage != "" {
 			entry["errorMessage"] = item.errorMessage

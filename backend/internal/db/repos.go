@@ -671,7 +671,7 @@ func (r *Repo) GetModelAliases() (map[mapKey]string, error) {
 // disabled aliases. Legacy KV aliases are represented as active records until
 // the startup compatibility migration has copied them into modelAliases.
 func (r *Repo) GetModelAliasRecords() ([]*models.ModelAlias, error) {
-	rows, err := r.db.Query(`SELECT id, alias, provider, upstreamModel, connectionId, isActive, capabilities, createdAt, updatedAt FROM modelAliases ORDER BY alias`)
+	rows, err := r.db.Query(`SELECT id, alias, provider, upstreamModel, connectionId, isActive, capabilities, COALESCE(systemPrompt, ''), COALESCE(NULLIF(systemPromptMode, ''), 'append'), createdAt, updatedAt FROM modelAliases ORDER BY alias`)
 	if err != nil {
 		return nil, err
 	}
@@ -681,7 +681,7 @@ func (r *Repo) GetModelAliasRecords() ([]*models.ModelAlias, error) {
 		var item models.ModelAlias
 		var connectionID sql.NullString
 		var capabilities string
-		if err := rows.Scan(&item.ID, &item.Alias, &item.Provider, &item.UpstreamModel, &connectionID, &item.IsActive, &capabilities, &item.CreatedAt, &item.UpdatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.Alias, &item.Provider, &item.UpstreamModel, &connectionID, &item.IsActive, &capabilities, &item.SystemPrompt, &item.SystemPromptMode, &item.CreatedAt, &item.UpdatedAt); err != nil {
 			return nil, err
 		}
 		if connectionID.Valid && connectionID.String != "" {
@@ -723,7 +723,7 @@ func (r *Repo) GetModelAliasRecordsPage(page, pageSize int, search, provider str
 		return nil, 0, err
 	}
 	queryArgs := append(append([]any{}, args...), pageSize, (page-1)*pageSize)
-	rows, err := r.db.Query(`SELECT id, alias, provider, upstreamModel, connectionId, isActive, capabilities, createdAt, updatedAt FROM modelAliases WHERE `+clause+` ORDER BY alias LIMIT ? OFFSET ?`, queryArgs...)
+	rows, err := r.db.Query(`SELECT id, alias, provider, upstreamModel, connectionId, isActive, capabilities, COALESCE(systemPrompt, ''), COALESCE(NULLIF(systemPromptMode, ''), 'append'), createdAt, updatedAt FROM modelAliases WHERE `+clause+` ORDER BY alias LIMIT ? OFFSET ?`, queryArgs...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -733,7 +733,7 @@ func (r *Repo) GetModelAliasRecordsPage(page, pageSize int, search, provider str
 		var item models.ModelAlias
 		var connectionID sql.NullString
 		var capabilities string
-		if err := rows.Scan(&item.ID, &item.Alias, &item.Provider, &item.UpstreamModel, &connectionID, &item.IsActive, &capabilities, &item.CreatedAt, &item.UpdatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.Alias, &item.Provider, &item.UpstreamModel, &connectionID, &item.IsActive, &capabilities, &item.SystemPrompt, &item.SystemPromptMode, &item.CreatedAt, &item.UpdatedAt); err != nil {
 			return nil, 0, err
 		}
 		if connectionID.Valid && connectionID.String != "" {
@@ -751,8 +751,8 @@ func (r *Repo) GetModelAliasRecord(alias string) (*models.ModelAlias, error) {
 	var item models.ModelAlias
 	var connectionID sql.NullString
 	var capabilities string
-	err := r.db.QueryRow(`SELECT id, alias, provider, upstreamModel, connectionId, isActive, capabilities, createdAt, updatedAt FROM modelAliases WHERE alias = ? LIMIT 1`, alias).
-		Scan(&item.ID, &item.Alias, &item.Provider, &item.UpstreamModel, &connectionID, &item.IsActive, &capabilities, &item.CreatedAt, &item.UpdatedAt)
+	err := r.db.QueryRow(`SELECT id, alias, provider, upstreamModel, connectionId, isActive, capabilities, COALESCE(systemPrompt, ''), COALESCE(NULLIF(systemPromptMode, ''), 'append'), createdAt, updatedAt FROM modelAliases WHERE alias = ? LIMIT 1`, alias).
+		Scan(&item.ID, &item.Alias, &item.Provider, &item.UpstreamModel, &connectionID, &item.IsActive, &capabilities, &item.SystemPrompt, &item.SystemPromptMode, &item.CreatedAt, &item.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -824,6 +824,25 @@ func (r *Repo) SetModelAliasRecord(alias, provider, upstreamModel string, connec
 	valBytes, _ := json.Marshal(legacyTarget)
 	_, err = r.db.Exec(`INSERT INTO kv (scope, key, value) VALUES ('modelAliases', ?, ?)
 		ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value`, alias, string(valBytes))
+	return err
+}
+
+// UpdateModelAliasSystemPrompt updates only the opt-in system prompt and
+// injection mode for an existing public alias without altering its target.
+func (r *Repo) UpdateModelAliasSystemPrompt(alias, systemPrompt, mode string) error {
+	alias = strings.TrimSpace(alias)
+	if alias == "" {
+		return fmt.Errorf("alias is required")
+	}
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if mode != "prepend" && mode != "override" {
+		mode = "append"
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	_, err := r.db.Exec(
+		`UPDATE modelAliases SET systemPrompt = ?, systemPromptMode = ?, updatedAt = ? WHERE alias = ?`,
+		strings.TrimSpace(systemPrompt), mode, now, alias,
+	)
 	return err
 }
 

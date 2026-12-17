@@ -129,6 +129,7 @@ func HandleUsageStats(repo *db.Repo) http.HandlerFunc {
 			"recentRequests":   recent,
 			"errorProvider":    state.ErrorProvider,
 			"pending":          state.Pending,
+			"liveTokPerSec":    state.LiveTokPerSec,
 			"totalRequests":    stats.TotalRequests,
 			"promptTokens":     stats.PromptTokens,
 			"completionTokens": stats.CompletionTokens,

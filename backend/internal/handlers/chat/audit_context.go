@@ -15,6 +15,7 @@ type auditRequestMetadata struct {
 	ClientAPIKey   string
 	APIKeyID       string
 	ClientIdentity string
+	ClientUser     string
 	ClientIP       string
 	ClientSource   string
 }
@@ -27,23 +28,31 @@ func auditMetadataFromContext(ctx context.Context) auditRequestMetadata {
 		return auditRequestMetadata{
 			ClientIP:     middleware.GetClientIPFromContext(ctx),
 			ClientSource: middleware.GetClientSourceFromContext(ctx),
+			ClientUser:   middleware.GetClientUserFromContext(ctx),
 		}
 	}
 
 	metadata := auditRequestMetadata{
 		ClientAPIKey: strings.TrimSpace(key.Key),
 		APIKeyID:     strings.TrimSpace(key.ID),
+		ClientUser:   middleware.GetClientUserFromContext(ctx),
 		ClientIP:     middleware.GetClientIPFromContext(ctx),
 		ClientSource: middleware.GetClientSourceFromContext(ctx),
 	}
 	if key.ID == "session-admin" {
 		metadata.ClientIdentity = "Dashboard Admin"
+		if metadata.ClientUser == "" {
+			metadata.ClientUser = "Admin"
+		}
 	} else if key.ID == "local-loopback" {
 		metadata.ClientIdentity = "Local Loopback Client"
+		if metadata.ClientUser == "" {
+			metadata.ClientUser = "Localhost"
+		}
 	} else if key.Name != nil && strings.TrimSpace(*key.Name) != "" {
 		metadata.ClientIdentity = strings.TrimSpace(*key.Name)
 	} else {
-		metadata.ClientIdentity = handlerutil.SanitizeClientIdentity(metadata.ClientAPIKey, metadata.APIKeyID)
+		metadata.ClientIdentity = handlerutil.MaskCredential(metadata.ClientAPIKey)
 	}
 	return metadata
 }

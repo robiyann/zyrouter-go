@@ -67,6 +67,9 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	ctx := context.WithValue(r.Context(), publicModelContextKey{}, reqBody.Model)
+	if modelInfo.SystemPrompt != "" {
+		body = applyAliasSystemPrompt(body, modelInfo.SystemPrompt, modelInfo.SystemPromptMode)
+	}
 
 	if len(modelInfo.ComboModels) > 0 {
 		if modelInfo.Strategy == "fusion" {
@@ -180,6 +183,9 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	workingBody["stream"] = reqBody.Stream
+	if modelInfo.SystemPrompt != "" {
+		applyAliasSystemPromptMap(workingBody, !translateResponse, modelInfo.SystemPrompt, modelInfo.SystemPromptMode)
+	}
 	ctx := context.WithValue(r.Context(), publicModelContextKey{}, reqBody.Model)
 
 	if len(modelInfo.ComboModels) > 0 {

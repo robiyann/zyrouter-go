@@ -187,3 +187,21 @@ func TestRecentRequest_MarshalJSON_MasksRawApiKey(t *testing.T) {
 		t.Fatalf("expected zy_fe00...2c06, got %s", ident)
 	}
 }
+
+func TestTracker_LiveTokPerSec_WindowAndDecay(t *testing.T) {
+	tr := NewTracker()
+	if got := tr.LiveTokPerSec(); got != 0 {
+		t.Fatalf("expected initial live TPS 0, got %d", got)
+	}
+	tr.RecordLiveTokens(80)
+	if got := tr.LiveTokPerSec(); got != 80 {
+		t.Fatalf("expected immediate live TPS 80, got %d", got)
+	}
+	// Simulate 6 seconds elapsed -> bucket expired -> 0
+	tr.mu.RLock()
+	decayed := tr.computeLiveTPSLocked(time.Now().Unix() + liveTPSWindowSec + 1)
+	tr.mu.RUnlock()
+	if decayed != 0 {
+		t.Fatalf("expected expired window live TPS 0, got %d", decayed)
+	}
+}

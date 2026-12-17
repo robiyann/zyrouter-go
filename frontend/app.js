@@ -319,12 +319,38 @@ function resolveThemeMode(mode) {
   return prefersDark ? 'dark' : 'light';
 }
 
+const DARK_PRESET_META = {
+  sapphire: { name: 'Midnight Sapphire', desc: 'Deep navy glass · ice blue', bg: '#050814', accent: '#5ea8ff' },
+  nebula: { name: 'Cosmic Nebula', desc: 'Void plum · electric violet', bg: '#070511', accent: '#9b7bff' },
+  abyss: { name: 'Abyssal Teal', desc: 'Stealth teal · radar mint', bg: '#040c0e', accent: '#2dd4bf' },
+};
+
+function getDarkPreset() {
+  try {
+    const preset = window.localStorage.getItem('zyrouter.darkPreset') || 'sapphire';
+    return DARK_PRESET_META[preset] ? preset : 'sapphire';
+  } catch {
+    return 'sapphire';
+  }
+}
+
+function setDarkPreset(preset) {
+  const normalized = DARK_PRESET_META[preset] ? preset : 'sapphire';
+  try {
+    window.localStorage.setItem('zyrouter.darkPreset', normalized);
+  } catch {}
+  document.documentElement.dataset.darkPreset = normalized;
+  syncThemeUi(getThemeMode());
+}
+
 function syncThemeUi(mode = getThemeMode()) {
   const resolved = resolveThemeMode(mode);
+  const preset = getDarkPreset();
   document.documentElement.dataset.themeMode = mode;
   document.documentElement.dataset.theme = resolved;
+  document.documentElement.dataset.darkPreset = preset;
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', resolved === 'light' ? '#ecf2fa' : '#060a12');
+  if (meta) meta.setAttribute('content', resolved === 'light' ? '#f1f3f7' : (DARK_PRESET_META[preset]?.bg || '#050814'));
   const iconEl = document.querySelector('#theme-toggle-icon');
   const labelEl = document.querySelector('#theme-toggle-label');
   if (iconEl) {
@@ -2587,7 +2613,6 @@ async function renderProviderDetail(provId) {
       <div class="provider-detail-container">
         <div class="provider-detail-header card">
           <div class="detail-head-left">
-            <button class="back-btn" id="btn-back-to-providers">&larr; Back to Catalog</button>
             ${renderProviderIcon(meta.id, meta.icon)}
             <div>
               <span class="kicker">PROVIDER / ${escapeHtml(meta.category?.toUpperCase() || 'NODE')}</span>
@@ -3188,14 +3213,6 @@ function openBatchAliasModal(provId, preselectedModels = null) {
 }
 
 function bindProviderDetailActions(provId, conns, meta, activePrefix = '', accountOffset = 0) {
-  // Back button
-  const backBtn = document.querySelector('#btn-back-to-providers');
-  if (backBtn) {
-    backBtn.onclick = () => {
-      window.location.hash = 'providers';
-      setView('providers');
-    };
-  }
   document.querySelectorAll('.provider-page-btn').forEach((btn) => {
     btn.onclick = () => {
       const nextPage = Number(btn.dataset.providerPage);
@@ -6324,7 +6341,7 @@ function parseComboModels(raw) {
 function renderCombos(payload) {
   const rows = payload.combos || [];
   const comboAliases = Object.fromEntries(Object.entries(payload.modelAliases || {}).filter(([, target]) => String(target).startsWith('combo:')));
-  if (!rows.length) return emptySurface('No route combos configured. Click "+ Add connection" or "+ Create combo" to compose a fallback or round-robin route.');
+  if (!rows.length) return emptySurface('No route combos configured. Click "+ Create combo" to compose a fallback or round-robin route.');
   return `
     <div class="data-table-container">
       <table class="data-table api-keys-table">
@@ -6395,7 +6412,7 @@ function renderKeys(payload) {
   return `
     <div class="card" style="padding:14px; margin-bottom:10px;">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
-        <div><span class="kicker">ACCESS GOVERNANCE / ADMIN CONTROL PLANE</span><h2 style="font-size:15px; margin:2px 0 0;">API Keys</h2><p style="font-size:11px; color:var(--muted); margin:3px 0 0;">Encrypted at rest (AES-256-GCM) and restricted strictly to your authenticated session. Rotate legacy hash-only keys to copy them. Provider credentials remain on the Providers page.</p></div>
+        <p style="font-size:12px; color:var(--muted); margin:0;">Encrypted at rest (AES-256-GCM) and restricted to your authenticated session. Rotate legacy hash-only keys to copy them.</p>
         <span class="table-badge purple">${rows.length} / ${allRows.length} SHOWN</span>
       </div>
       <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:10px;">
@@ -6475,21 +6492,12 @@ function renderAccountTypes(payload) {
   const modelAliases = (payload && payload.modelAliases) || [];
 
   return `
-    <div class="card" style="padding:16px; margin-bottom:12px;">
+    <div class="card" style="padding:12px 16px; margin-bottom:12px;">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
-        <div>
-          <span class="kicker">ACCESS CONTROL / TIER-BASED GOVERNANCE</span>
-          <h2 style="font-size:16px; margin:2px 0 0;">Account Types</h2>
-          <p style="font-size:11.5px; color:var(--muted); margin:3px 0 0;">
-            Model restrictions, rate limits, and token-saver policies are enforced at the Account Type tier level for assigned gateway API keys.
-          </p>
-        </div>
-        <div style="display:flex; gap:8px; align-items:center;">
-          <span class="table-badge purple">${accountTypes.length} TIERS</span>
-          <button class="solid-button" id="btn-open-create-tier" type="button" style="font-size:11px; padding:6px 12px;">
-            <span>+</span> Create Account Type
-          </button>
-        </div>
+        <p style="font-size:12px; color:var(--muted); margin:0;">
+          Model restrictions, rate limits, and token-saver policies are enforced at the tier level for assigned gateway API keys.
+        </p>
+        <span class="table-badge purple">${accountTypes.length} TIERS</span>
       </div>
     </div>
 
@@ -6847,11 +6855,6 @@ async function openManageTierModelsModal(tierId, tierName, allAliases = []) {
 }
 
 function bindAccountTypeActions(payload) {
-  const createBtn = document.querySelector('#btn-open-create-tier');
-  if (createBtn) {
-    createBtn.onclick = () => openTierModal(null);
-  }
-
   document.querySelectorAll('[data-edit-tier]').forEach((btn) => {
     btn.onclick = () => {
       const tierId = btn.dataset.editTier;
@@ -6951,6 +6954,23 @@ function renderSettings(payload) {
             <button type="button" class="ponytail-level-btn ${currentThemeMode === 'auto' ? 'active' : ''}" data-theme-choice="auto">Auto</button>
             <button type="button" class="ponytail-level-btn ${currentThemeMode === 'dark' ? 'active' : ''}" data-theme-choice="dark">Dark</button>
             <button type="button" class="ponytail-level-btn ${currentThemeMode === 'light' ? 'active' : ''}" data-theme-choice="light">Light</button>
+          </div>
+        </div>
+        <div style="margin-bottom:14px;">
+          <div style="margin-bottom:8px;">
+            <strong style="display:block; font-size:12.5px; color:var(--text-bright);">Dark Theme Atmosphere</strong>
+            <span style="font-size:11px; color:var(--muted);">Choose the tinted obsidian glass &amp; accent glow used in Dark mode.</span>
+          </div>
+          <div class="dark-preset-grid" role="group" aria-label="Dark theme atmosphere presets">
+            ${Object.entries(DARK_PRESET_META).map(([id, item]) => `
+              <button type="button" class="dark-preset-card ${getDarkPreset() === id ? 'active' : ''}" data-dark-preset-choice="${id}">
+                <span class="dark-preset-swatch" style="background:${item.bg}; --swatch-accent:${item.accent};" aria-hidden="true"></span>
+                <span class="dark-preset-copy">
+                  <strong>${escapeHtml(item.name)}</strong>
+                  <small>${escapeHtml(item.desc)}</small>
+                </span>
+              </button>
+            `).join('')}
           </div>
         </div>
         <section class="appearance-panel">
@@ -7216,9 +7236,6 @@ function renderAliases(payload) {
                 <span class="material-symbols-outlined" style="font-size:13px;">delete_sweep</span> Delete All (${totalAll})
               </button>
             ` : ''}
-            <button class="solid-button" id="btn-open-create-alias" type="button" style="font-size:11px; padding:6px 12px;">
-              <span>+</span> Create New Alias
-            </button>
           </div>
         </div>
 
@@ -7443,13 +7460,14 @@ function renderModelLabs(payload = {}) {
 
   const modelRows = models.map((model) => {
     const record = aliasMap.get(model.id) || {};
+    const hasCustomPrompt = Boolean(String(record.systemPrompt || '').trim());
     const target = record.provider && record.upstreamModel ? `${record.provider} / ${record.upstreamModel}` : 'Published gateway alias';
     const prov = String(record.provider || (model.id.includes('/') ? model.id.split('/')[0] : 'gateway')).toLowerCase();
     return `
       <button type="button" class="mlab-model-row${model.id === labsSelectedModel ? ' selected' : ''}" data-labs-model="${escapeHtml(model.id)}" data-labs-provider="${escapeHtml(prov)}" data-labs-search="${escapeHtml(`${model.id} ${target} ${prov}`.toLowerCase())}">
-        <span class="material-symbols-outlined">neurology</span>
+        <span class="material-symbols-outlined">${hasCustomPrompt ? 'auto_awesome' : 'neurology'}</span>
         <span>
-          <strong>${escapeHtml(model.id)}</strong>
+          <strong>${escapeHtml(model.id)}${hasCustomPrompt ? ' <span class="table-badge active" style="font-size:9px; padding:1px 6px; margin-left:4px;">SYS</span>' : ''}</strong>
           <small>${escapeHtml(target)}</small>
         </span>
         <span class="material-symbols-outlined mlab-model-check">${model.id === labsSelectedModel ? 'check_circle' : 'radio_button_unchecked'}</span>
@@ -7458,12 +7476,48 @@ function renderModelLabs(payload = {}) {
   }).join('');
 
   const compareModelOptions = models.map((model) => `<option value="${escapeHtml(model.id)}"${model.id === labsSelectedModel ? ' selected' : ''}>${escapeHtml(model.id)}</option>`).join('');
+  const customModels = aliases.filter((rec) => rec && rec.alias && String(rec.systemPrompt || '').trim().length > 0);
+  const benchBaseOptions = models
+    .filter((model) => !String(aliasMap.get(model.id)?.systemPrompt || '').trim())
+    .map((model) => `<option value="${escapeHtml(model.id)}"${model.id === labsSelectedModel ? ' selected' : ''}>${escapeHtml(model.id)}</option>`)
+    .join('');
+  const benchPublishedOptions = customModels
+    .map((rec) => `<option value="${escapeHtml(rec.alias)}">${escapeHtml(rec.alias)}</option>`)
+    .join('');
+  const customModelItems = customModels.length
+    ? customModels.map((rec) => {
+        const promptText = String(rec.systemPrompt || '').trim();
+        const estToks = Math.max(1, Math.ceil(promptText.length / 4));
+        const mode = String(rec.systemPromptMode || 'append').toLowerCase();
+        const targetLabel = rec.provider === '__combo__' ? `combo: ${rec.upstreamModel}` : `${rec.provider}/${rec.upstreamModel}`;
+        return `
+          <div class="mlab-studio-item" data-studio-alias="${escapeHtml(rec.alias)}">
+            <div class="mlab-studio-item-head">
+              <div style="min-width:0; flex:1;">
+                <code class="model-id-code">${escapeHtml(rec.alias)}</code>
+                <small class="mlab-studio-item-target">${escapeHtml(targetLabel)}</small>
+              </div>
+              <div class="ui-row" style="gap:6px;">
+                <span class="table-badge ${mode === 'override' ? 'inactive' : 'active'}">${escapeHtml(mode.toUpperCase())}</span>
+                <span class="ui-mono-muted">~${estToks} tok</span>
+              </div>
+            </div>
+            <p class="mlab-studio-item-preview">${escapeHtml(promptText.slice(0, 220))}${promptText.length > 220 ? '…' : ''}</p>
+            <div class="mlab-studio-item-actions">
+              <button type="button" class="secondary-button" data-studio-chat="${escapeHtml(rec.alias)}">Test in Chat</button>
+              <button type="button" class="secondary-button" data-studio-edit="${escapeHtml(rec.alias)}">Edit</button>
+              <button type="button" class="danger-button" data-studio-delete="${escapeHtml(rec.alias)}">Delete</button>
+            </div>
+          </div>
+        `;
+      }).join('')
+    : '<div class="generic-empty" style="padding:26px 14px;"><p>Belum ada Custom Model dengan system prompt. Buat satu di form sebelah kiri atau klik <strong>Publish as Model</strong> dari drawer System Prompt.</p></div>';
 
   return `
     <div class="mlab-page">
       <section class="mlab-surface card">
         <!-- Topbar: Model Selector + Mode Switcher + Session Controls -->
-        <header class="mlab-topbar">
+        <header class="mlab-topbar" id="labs-topbar" data-active-mode="chat">
           <div class="mlab-topbar-left">
             <button type="button" class="mlab-model-badge" id="labs-open-picker" title="Switch active model">
               <span class="material-symbols-outlined mlab-model-badge-icon">psychology</span>
@@ -7483,7 +7537,11 @@ function renderModelLabs(payload = {}) {
               </button>
               <button type="button" class="mlab-mode-tab" id="labs-tab-compare" data-mode="compare">
                 <span class="material-symbols-outlined">compare_arrows</span>
-                <span>Prompt Bench</span>
+                <span>Injection Bench</span>
+              </button>
+              <button type="button" class="mlab-mode-tab" id="labs-tab-studio" data-mode="studio">
+                <span class="material-symbols-outlined">auto_awesome</span>
+                <span>Custom Models</span>
               </button>
             </div>
           </div>
@@ -7510,6 +7568,9 @@ function renderModelLabs(payload = {}) {
                 <small>Injected before the conversation with <code>role: system</code>.</small>
               </div>
               <div class="mlab-tune-actions">
+                <button type="button" class="mlab-paste-button" id="labs-publish-from-tune" title="Save as a reusable custom model alias">
+                  <span class="material-symbols-outlined" style="font-size:12px;">publish</span> Publish as Model
+                </button>
                 <button type="button" class="mlab-paste-button" data-labs-paste="#labs-system-prompt">
                   <span class="material-symbols-outlined" style="font-size:12px;">content_paste</span> Paste
                 </button>
@@ -7534,88 +7595,181 @@ function renderModelLabs(payload = {}) {
             <div class="mlab-transcript" id="labs-transcript">${modelLabsWelcomeMarkup()}</div>
           </div>
 
-          <!-- 2. Integrated Prompt Bench View (Side-by-Side Dual View) -->
+          <!-- 2. Injection Bench: same prompt, same model, before vs after system prompt injection -->
           <div class="mlab-view-compare" id="labs-view-compare" hidden>
-            <div class="mlab-bench-container">
-              <div class="mlab-bench-head">
-                <div>
-                  <span class="kicker">PROMPT BENCH</span>
-                  <h3>Dual Output Comparison</h3>
-                  <p>Evaluate how system instructions or prompt variations alter output side-by-side.</p>
+            <div class="ib-shell">
+              <header class="ib-head">
+                <div class="ib-head-copy">
+                  <h3>Injection Bench</h3>
+                  <p>One question, one model. See what changes once the system prompt is injected.</p>
                 </div>
-                <div class="mlab-bench-controls">
-                  <label class="mlab-bench-model-select">
-                    <span>Model:</span>
+                <div class="ib-source" role="tablist" aria-label="What to compare">
+                  <button type="button" class="ib-source-btn is-active" data-ib-source="draft" role="tab" aria-selected="true">Draft prompt</button>
+                  <button type="button" class="ib-source-btn" data-ib-source="published" role="tab" aria-selected="false"${customModels.length ? '' : ' disabled title="Publish a custom model first"'}>Published model</button>
+                </div>
+              </header>
+
+              <section class="ib-setup">
+                <div class="ib-pane" data-ib-pane="draft">
+                  <label class="ib-field">
+                    <span class="ib-label">Base model</span>
                     <select id="labs-compare-model">
-                      ${compareModelOptions || '<option value="">No published models</option>'}
+                      ${benchBaseOptions || '<option value="">No base models published</option>'}
                     </select>
                   </label>
+                  <label class="ib-field ib-field-grow">
+                    <span class="ib-label">System prompt to inject <span class="ib-hint" id="ib-draft-tokens">~0 tokens</span></span>
+                    <textarea id="labs-compare-b" rows="4" placeholder="e.g. Reply in concise Indonesian. Prefer Go idioms and explain trade-offs briefly."></textarea>
+                  </label>
+                  <div class="ib-field">
+                    <span class="ib-label">Injection mode</span>
+                    <div class="ib-seg" role="radiogroup" aria-label="Injection mode">
+                      <button type="button" class="ib-seg-btn is-active" data-ib-mode="append" role="radio" aria-checked="true">Append</button>
+                      <button type="button" class="ib-seg-btn" data-ib-mode="prepend" role="radio" aria-checked="false">Prepend</button>
+                      <button type="button" class="ib-seg-btn" data-ib-mode="override" role="radio" aria-checked="false">Override</button>
+                    </div>
+                  </div>
                 </div>
-              </div>
 
-              <div class="mlab-bench-prompt-strip">
-                <div class="mlab-bench-prompt-head">
-                  <strong>Shared User Prompt</strong>
-                  <button type="button" class="mlab-paste-button" data-labs-paste="#labs-compare-input">
-                    <span class="material-symbols-outlined" style="font-size:12px;">content_paste</span> Paste
+                <div class="ib-pane" data-ib-pane="published" hidden>
+                  <label class="ib-field">
+                    <span class="ib-label">Custom model</span>
+                    <select id="ib-published-model">
+                      ${benchPublishedOptions || '<option value="">No custom models yet</option>'}
+                    </select>
+                  </label>
+                  <div class="ib-field ib-field-grow">
+                    <span class="ib-label">Stored system prompt <span class="ib-hint" id="ib-published-meta"></span></span>
+                    <pre class="ib-stored-prompt" id="ib-published-prompt"></pre>
+                  </div>
+                </div>
+
+                <details class="ib-client-sim">
+                  <summary>Simulate a client system prompt <span class="ib-hint">optional · paste Hermes, Cursor, or Claude Code instructions</span></summary>
+                  <textarea id="labs-compare-a" rows="3" placeholder="Sent on both sides, as a real agent client would. Shows how Append / Prepend / Override interact with it."></textarea>
+                </details>
+              </section>
+
+              <section class="ib-ask">
+                <textarea id="labs-compare-input" rows="2" placeholder="Ask something to run through both sides…"></textarea>
+                <div class="ib-ask-actions">
+                  <span class="ib-hint"><kbd>Ctrl</kbd> <kbd>↵</kbd> to run</span>
+                  <button type="button" class="solid-button ib-run" id="labs-run-compare">
+                    <span class="material-symbols-outlined" aria-hidden="true">play_arrow</span>
+                    <span class="ib-run-label">Run both</span>
                   </button>
                 </div>
-                <textarea id="labs-compare-input" class="mlab-compare-prompt" rows="2" placeholder="Enter prompt to evaluate across both variants…"></textarea>
-              </div>
+              </section>
 
-              <div class="mlab-bench-grid">
-                <!-- Column A -->
-                <div class="mlab-bench-card" id="labs-card-variant-a">
-                  <div class="mlab-bench-card-header">
-                    <div class="mlab-bench-card-title">
-                      <span class="mlab-variant-badge a">Variant A</span>
-                      <strong>Baseline</strong>
+              <section class="ib-results">
+                <article class="ib-col is-before">
+                  <header class="ib-col-head">
+                    <div class="ib-col-title">
+                      <span class="ib-tag">Before</span>
+                      <code class="ib-col-model" id="ib-before-label">Baseline · no injection</code>
                     </div>
-                    <button type="button" class="mlab-paste-button" data-labs-paste="#labs-compare-a">Paste</button>
-                  </div>
-                  <textarea id="labs-compare-a" rows="3" placeholder="System prompt A (or leave empty for baseline)…"></textarea>
-                  <div class="mlab-bench-output-wrap">
-                    <div class="mlab-bench-output-head">
-                      <span class="mlab-bench-output-label">Response A</span>
-                      <button type="button" class="mlab-copy-btn" id="labs-copy-a" title="Copy response" hidden>
-                        <span class="material-symbols-outlined">content_copy</span>
-                      </button>
+                    <button type="button" class="mlab-copy-btn" id="labs-copy-a" title="Copy response" hidden>
+                      <span class="material-symbols-outlined">content_copy</span>
+                    </button>
+                  </header>
+                  <div class="ib-metrics" id="ib-metrics-a"></div>
+                  <div class="ib-body" id="labs-compare-body-a"><div class="mlab-bench-empty">Baseline response appears here</div></div>
+                </article>
+                <article class="ib-col is-after">
+                  <header class="ib-col-head">
+                    <div class="ib-col-title">
+                      <span class="ib-tag is-after">After</span>
+                      <code class="ib-col-model" id="ib-after-label">With injected system prompt</code>
                     </div>
-                    <div class="mlab-compare-body" id="labs-compare-body-a">
-                      <div class="mlab-bench-empty">Output will appear here</div>
-                    </div>
+                    <button type="button" class="mlab-copy-btn" id="labs-copy-b" title="Copy response" hidden>
+                      <span class="material-symbols-outlined">content_copy</span>
+                    </button>
+                  </header>
+                  <div class="ib-metrics" id="ib-metrics-b"></div>
+                  <div class="ib-body" id="labs-compare-body-b"><div class="mlab-bench-empty">Injected response appears here</div></div>
+                </article>
+              </section>
+
+              <footer class="ib-foot">
+                <div class="ib-foot-status">
+                  <span class="ib-status" id="labs-bench-status">Ready</span>
+                  <span class="ib-delta" id="ib-delta"></span>
+                </div>
+                <div class="ib-foot-actions">
+                  <button type="button" class="secondary-button" id="ib-use-chat">Open in Chat</button>
+                  <button type="button" class="secondary-button" id="ib-publish">Publish as custom model</button>
+                </div>
+              </footer>
+            </div>
+          </div>
+
+          <!-- 3. Custom Models Studio (System Prompt-Injected Public Aliases) -->
+          <div class="mlab-view-studio" id="labs-view-studio" hidden>
+            <div class="mlab-studio-grid">
+              <form class="mlab-studio-card" id="labs-studio-form">
+                <div class="mlab-studio-head">
+                  <div>
+                    <span class="kicker">CUSTOM MODEL STUDIO</span>
+                    <h3 id="labs-studio-form-title">Create Custom Model</h3>
+                    <p>Bungkus base model atau combo dengan System Prompt permanen sebagai alias baru di <code>/v1/models</code>. Tidak mengubah alias lain.</p>
                   </div>
                 </div>
 
-                <!-- Column B -->
-                <div class="mlab-bench-card" id="labs-card-variant-b">
-                  <div class="mlab-bench-card-header">
-                    <div class="mlab-bench-card-title">
-                      <span class="mlab-variant-badge b">Variant B</span>
-                      <strong>Experiment</strong>
-                    </div>
-                    <button type="button" class="mlab-paste-button" data-labs-paste="#labs-compare-b">Paste</button>
+                <div class="mlab-studio-fields">
+                  <label class="setting-field">
+                    Public Model Alias ID
+                    <input id="labs-studio-alias" type="text" placeholder="mis. hermes-golang atau cs-indo-v1" autocomplete="off" required />
+                  </label>
+                  <label class="setting-field">
+                    Base Model / Combo Alias
+                    <select id="labs-studio-base" required>
+                      ${compareModelOptions || '<option value="">No published models yet</option>'}
+                    </select>
+                  </label>
+                  <label class="setting-field">
+                    Injection Mode
+                    <select id="labs-studio-mode">
+                      <option value="append" selected>Append — Recommended for Hermes / Cursor / Claude Code</option>
+                      <option value="prepend">Prepend — Global framing before client system prompt</option>
+                      <option value="override">Override — Non-agent chat only (replaces client prompt)</option>
+                    </select>
+                  </label>
+                  <div class="mlab-studio-warn" id="labs-studio-override-warn" hidden>
+                    <strong>Peringatan Agent:</strong> Mode <code>Override</code> menghapus system prompt bawaan client (Hermes, Cursor, Claude Code) dan dapat merusak tool-calling. Gunakan <code>Append</code> untuk client agentic.
                   </div>
-                  <textarea id="labs-compare-b" rows="3" placeholder="System prompt B (e.g. You are a senior engineer who speaks in bullet points)…"></textarea>
-                  <div class="mlab-bench-output-wrap">
-                    <div class="mlab-bench-output-head">
-                      <span class="mlab-bench-output-label">Response B</span>
-                      <button type="button" class="mlab-copy-btn" id="labs-copy-b" title="Copy response" hidden>
-                        <span class="material-symbols-outlined">content_copy</span>
-                      </button>
-                    </div>
-                    <div class="mlab-compare-body" id="labs-compare-body-b">
-                      <div class="mlab-bench-empty">Output will appear here</div>
-                    </div>
+                  <label class="setting-field">
+                    <span style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                      <span>System Prompt</span>
+                      <span id="labs-studio-token-est" class="ui-mono-muted">0 chars · ~0 tokens</span>
+                    </span>
+                    <textarea id="labs-studio-prompt" rows="7" placeholder="Tulis instruksi permanen, persona, bahasa, atau coding standard untuk model ini…" required></textarea>
+                  </label>
+                  <div class="mlab-studio-warn" id="labs-studio-length-warn" hidden>
+                    System prompt cukup panjang (&gt; 2.000 token). Untuk client agentic seperti Hermes, usahakan &lt; 1.500 token agar tidak mengganggu auto-compaction.
                   </div>
                 </div>
-              </div>
 
-              <div class="mlab-bench-footer">
-                <div class="mlab-bench-status" id="labs-bench-status">Ready to compare</div>
-                <button type="button" class="mlab-compare-run" id="labs-run-compare">
-                  <span class="material-symbols-outlined">play_arrow</span> Run Dual Evaluation
-                </button>
+                <div class="mlab-studio-footer">
+                  <span id="labs-studio-status" class="ui-mono-muted">Ready · opt-in alias</span>
+                  <div class="ui-row" style="gap:8px;">
+                    <button type="button" class="secondary-button" id="labs-studio-reset">Reset</button>
+                    <button type="button" class="secondary-button" id="labs-studio-test">Test in Chat</button>
+                    <button type="submit" class="solid-button" id="labs-studio-save">Publish Custom Model</button>
+                  </div>
+                </div>
+              </form>
+
+              <div class="mlab-studio-card">
+                <div class="mlab-studio-head">
+                  <div>
+                    <span class="kicker">PUBLISHED CUSTOM MODELS</span>
+                    <h3>System-Prompted Aliases (${customModels.length})</h3>
+                    <p>Langsung tersedia di <code>/v1/models</code> untuk Hermes, Cursor, OpenAI SDK, dan Claude Code.</p>
+                  </div>
+                </div>
+                <div class="mlab-studio-list" id="labs-studio-list">
+                  ${customModelItems}
+                </div>
               </div>
             </div>
           </div>
@@ -7635,7 +7789,6 @@ function renderModelLabs(payload = {}) {
                 </span>
               </div>
               <div class="mlab-composer-actions">
-                <button type="button" id="labs-open-compare" style="display:none;">Compare</button>
                 <span class="mlab-enter-hint"><kbd>↵</kbd> send · <kbd>Shift ↵</kbd> newline</span>
                 <button type="submit" class="mlab-send-button" id="btn-labs-run" title="Send message">
                   <span class="material-symbols-outlined mlab-send-icon">arrow_upward</span>
@@ -7737,8 +7890,11 @@ function bindModelLabs(payload = {}) {
   const compareResults = document.querySelector('#labs-compare-results');
   const viewChat = document.querySelector('#labs-view-chat');
   const viewCompare = document.querySelector('#labs-view-compare');
+  const viewStudio = document.querySelector('#labs-view-studio');
+  const labsTopbar = document.querySelector('#labs-topbar');
   const tabChat = document.querySelector('#labs-tab-chat');
   const tabCompare = document.querySelector('#labs-tab-compare');
+  const tabStudio = document.querySelector('#labs-tab-studio');
 
   let activeFilterProvider = 'all';
   let conversation = [];
@@ -7774,26 +7930,183 @@ function bindModelLabs(payload = {}) {
 
   // Tabs switching
   const switchMode = (mode) => {
-    if (mode === 'compare') {
-      if (viewChat) viewChat.hidden = true;
-      if (viewCompare) viewCompare.hidden = false;
-      tabChat?.classList.remove('active');
-      tabCompare?.classList.add('active');
+    const isCompare = mode === 'compare';
+    const isStudio = mode === 'studio';
+    const activeMode = isCompare ? 'compare' : isStudio ? 'studio' : 'chat';
+    if (labsTopbar) labsTopbar.dataset.activeMode = activeMode;
+    if ((isCompare || isStudio) && tunePanel) tunePanel.hidden = true;
+    if (viewChat) viewChat.hidden = isCompare || isStudio;
+    if (viewCompare) viewCompare.hidden = !isCompare;
+    if (viewStudio) viewStudio.hidden = !isStudio;
+    if (form) form.hidden = isCompare || isStudio;
+    tabChat?.classList.toggle('active', !isCompare && !isStudio);
+    tabCompare?.classList.toggle('active', isCompare);
+    tabStudio?.classList.toggle('active', isStudio);
+    if (isCompare) {
       if (compareModelSelect && labsSelectedModel) compareModelSelect.value = labsSelectedModel;
       if (compareInput && input?.value) compareInput.value = input.value;
       if (compareB && systemPromptInput?.value && !compareB.value) compareB.value = systemPromptInput.value;
+      updateDraftTokens();
+      refreshBenchLabels();
       compareInput?.focus();
+    } else if (isStudio) {
+      document.querySelector('#labs-studio-alias')?.focus();
     } else {
-      if (viewChat) viewChat.hidden = false;
-      if (viewCompare) viewCompare.hidden = true;
-      tabChat?.classList.add('active');
-      tabCompare?.classList.remove('active');
       input?.focus();
     }
   };
   tabChat?.addEventListener('click', () => switchMode('chat'));
   tabCompare?.addEventListener('click', () => switchMode('compare'));
-  document.querySelector('#labs-open-compare')?.addEventListener('click', () => switchMode('compare'));
+  tabStudio?.addEventListener('click', () => switchMode('studio'));
+
+  // Custom Models Studio wiring
+  const studioForm = document.querySelector('#labs-studio-form');
+  const studioAliasInput = document.querySelector('#labs-studio-alias');
+  const studioBaseSelect = document.querySelector('#labs-studio-base');
+  const studioModeSelect = document.querySelector('#labs-studio-mode');
+  const studioPromptInput = document.querySelector('#labs-studio-prompt');
+  const studioTokenEst = document.querySelector('#labs-studio-token-est');
+  const studioOverrideWarn = document.querySelector('#labs-studio-override-warn');
+  const studioLengthWarn = document.querySelector('#labs-studio-length-warn');
+  const studioStatus = document.querySelector('#labs-studio-status');
+  const studioFormTitle = document.querySelector('#labs-studio-form-title');
+  const studioSaveBtn = document.querySelector('#labs-studio-save');
+  let studioEditingAlias = '';
+
+  const updateStudioHelpers = () => {
+    const txt = String(studioPromptInput?.value || '');
+    const estTokens = txt.trim() ? Math.max(1, Math.ceil(txt.trim().length / 4)) : 0;
+    if (studioTokenEst) studioTokenEst.textContent = `${txt.length} chars · ~${estTokens.toLocaleString()} tokens`;
+    if (studioLengthWarn) studioLengthWarn.hidden = estTokens <= 2000;
+    if (studioOverrideWarn) studioOverrideWarn.hidden = String(studioModeSelect?.value || 'append') !== 'override';
+  };
+  const resetStudioForm = () => {
+    studioEditingAlias = '';
+    if (studioAliasInput) { studioAliasInput.value = ''; studioAliasInput.readOnly = false; }
+    if (studioBaseSelect && labsSelectedModel) studioBaseSelect.value = labsSelectedModel;
+    if (studioModeSelect) studioModeSelect.value = 'append';
+    if (studioPromptInput) studioPromptInput.value = '';
+    if (studioFormTitle) studioFormTitle.textContent = 'Create Custom Model';
+    if (studioSaveBtn) studioSaveBtn.textContent = 'Publish Custom Model';
+    if (studioStatus) studioStatus.textContent = 'Ready · opt-in alias';
+    updateStudioHelpers();
+  };
+  studioPromptInput?.addEventListener('input', updateStudioHelpers);
+  studioModeSelect?.addEventListener('change', updateStudioHelpers);
+  document.querySelector('#labs-studio-reset')?.addEventListener('click', resetStudioForm);
+
+  document.querySelector('#labs-publish-from-tune')?.addEventListener('click', () => {
+    if (tunePanel) tunePanel.hidden = true;
+    resetStudioForm();
+    if (studioBaseSelect && labsSelectedModel) studioBaseSelect.value = labsSelectedModel;
+    if (studioPromptInput && systemPromptInput?.value) studioPromptInput.value = systemPromptInput.value;
+    updateStudioHelpers();
+    switchMode('studio');
+  });
+
+  document.querySelector('#labs-studio-test')?.addEventListener('click', () => {
+    const base = String(studioBaseSelect?.value || labsSelectedModel || '').trim();
+    const promptVal = String(studioPromptInput?.value || '').trim();
+    if (base) selectModel(base);
+    if (systemPromptInput) {
+      systemPromptInput.value = promptVal;
+      updateSystemPromptState();
+    }
+    switchMode('chat');
+    showToast('Loaded custom prompt into Labs Chat for testing', 'info');
+  });
+
+  studioForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const alias = String(studioAliasInput?.value || '').trim();
+    const baseAlias = String(studioBaseSelect?.value || '').trim();
+    const mode = String(studioModeSelect?.value || 'append').trim();
+    const promptVal = String(studioPromptInput?.value || '').trim();
+    if (!alias || /[\s/]/.test(alias)) {
+      if (studioStatus) studioStatus.textContent = 'Alias tidak boleh kosong atau mengandung spasi / garis miring (/).';
+      return;
+    }
+    if (!baseAlias || !aliasMap.has(baseAlias)) {
+      if (studioStatus) studioStatus.textContent = 'Pilih Base Model / Combo terlebih dahulu.';
+      return;
+    }
+    if (!promptVal) {
+      if (studioStatus) studioStatus.textContent = 'System prompt wajib diisi.';
+      return;
+    }
+    const baseRec = aliasMap.get(baseAlias);
+    const isUpdate = Boolean(studioEditingAlias && studioEditingAlias === alias);
+    const payloadBody = {
+      alias,
+      provider: baseRec.provider,
+      upstreamModel: baseRec.upstreamModel,
+      connectionId: baseRec.connectionId || null,
+      capabilities: Array.isArray(baseRec.capabilities) ? baseRec.capabilities : [],
+      isActive: 1,
+      systemPrompt: promptVal,
+      systemPromptMode: mode,
+    };
+    if (studioSaveBtn) studioSaveBtn.disabled = true;
+    if (studioStatus) studioStatus.textContent = isUpdate ? 'Updating custom model…' : 'Publishing custom model…';
+    try {
+      const endpoint = isUpdate ? `/api/model-aliases/${encodeURIComponent(alias)}` : '/api/model-aliases';
+      await request(endpoint, { method: isUpdate ? 'PUT' : 'POST', body: JSON.stringify(payloadBody) });
+      showToast(isUpdate ? `Custom model "${alias}" updated` : `Custom model "${alias}" published to /v1/models`, 'success');
+      labsSelectedModel = alias;
+      await loadGenericView('labs');
+      document.querySelector('#labs-tab-studio')?.click();
+    } catch (err) {
+      if (studioStatus) studioStatus.textContent = err?.message || 'Failed to save custom model';
+    } finally {
+      if (studioSaveBtn) studioSaveBtn.disabled = false;
+    }
+  });
+
+  document.querySelector('#labs-studio-list')?.addEventListener('click', async (e) => {
+    const chatBtn = e.target.closest('[data-studio-chat]');
+    if (chatBtn) {
+      const targetAlias = chatBtn.dataset.studioChat;
+      if (targetAlias) {
+        selectModel(targetAlias);
+        if (systemPromptInput) { systemPromptInput.value = ''; updateSystemPromptState(); }
+        switchMode('chat');
+      }
+      return;
+    }
+    const editBtn = e.target.closest('[data-studio-edit]');
+    if (editBtn) {
+      const targetAlias = editBtn.dataset.studioEdit;
+      const rec = aliasMap.get(targetAlias);
+      if (!rec) return;
+      studioEditingAlias = rec.alias;
+      if (studioAliasInput) { studioAliasInput.value = rec.alias; studioAliasInput.readOnly = true; }
+      if (studioBaseSelect) {
+        const matchBase = aliases.find((a) => a.alias !== rec.alias && a.provider === rec.provider && a.upstreamModel === rec.upstreamModel);
+        studioBaseSelect.value = matchBase ? matchBase.alias : rec.alias;
+      }
+      if (studioModeSelect) studioModeSelect.value = rec.systemPromptMode || 'append';
+      if (studioPromptInput) studioPromptInput.value = rec.systemPrompt || '';
+      if (studioFormTitle) studioFormTitle.textContent = `Edit Custom Model · ${rec.alias}`;
+      if (studioSaveBtn) studioSaveBtn.textContent = 'Save Changes';
+      if (studioStatus) studioStatus.textContent = `Editing "${rec.alias}"`;
+      updateStudioHelpers();
+      studioPromptInput?.focus();
+      return;
+    }
+    const delBtn = e.target.closest('[data-studio-delete]');
+    if (delBtn) {
+      const targetAlias = delBtn.dataset.studioDelete;
+      if (!targetAlias || !confirm(`Hapus custom model "${targetAlias}" dari /v1/models?`)) return;
+      try {
+        await request(`/api/model-aliases/${encodeURIComponent(targetAlias)}`, { method: 'DELETE' });
+        showToast(`Custom model "${targetAlias}" deleted`, 'info');
+        await loadGenericView('labs');
+        document.querySelector('#labs-tab-studio')?.click();
+      } catch (err) {
+        showToast(err?.message || 'Failed to delete custom model', 'error');
+      }
+    }
+  });
 
   // Universal Model Search & Filter
   const filterModels = () => {
@@ -8041,12 +8354,7 @@ function bindModelLabs(payload = {}) {
     conversation = [];
     if (transcript) transcript.innerHTML = modelLabsWelcomeMarkup();
     if (compareResults) { compareResults.hidden = true; compareResults.innerHTML = ''; }
-    const bodyA = document.querySelector('#labs-compare-body-a');
-    const bodyB = document.querySelector('#labs-compare-body-b');
-    if (bodyA) bodyA.innerHTML = '<div class="mlab-bench-empty">Output will appear here</div>';
-    if (bodyB) bodyB.innerHTML = '<div class="mlab-bench-empty">Output will appear here</div>';
-    document.querySelector('#labs-copy-a')?.setAttribute('hidden', '');
-    document.querySelector('#labs-copy-b')?.setAttribute('hidden', '');
+    resetBenchOutputs();
     if (tunePanel) tunePanel.hidden = true;
     updateStatus('Ready · stream through gateway', 'ready');
     input?.focus();
@@ -8116,88 +8424,284 @@ function bindModelLabs(payload = {}) {
     }
   };
 
-  // Run Prompt Bench Dual Comparison
+  // ---------------------------------------------------------------------
+  // Injection Bench: same user prompt + same model, before vs after the
+  // system prompt is injected. "Published" mode targets the real custom
+  // alias so the gateway performs the injection exactly as clients see it.
+  // ---------------------------------------------------------------------
+  let benchSource = 'draft';
+  let benchDraftMode = 'append';
+  const benchPublishedSelect = document.querySelector('#ib-published-model');
+  const benchDraftTokens = document.querySelector('#ib-draft-tokens');
+  const benchPublishBtn = document.querySelector('#ib-publish');
+  const estimateTokens = (text) => {
+    const t = String(text || '').trim();
+    return t ? Math.max(1, Math.ceil(t.length / 4)) : 0;
+  };
+  const formatBenchMs = (ms) => (!Number.isFinite(ms) || ms <= 0) ? '—' : ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`;
+  // Mirrors backend mergeSystemPromptText (handlers/chat/alias_prompt.go).
+  const mergeInjectedPrompt = (existing, injected, mode) => {
+    const base = String(existing || '').trim();
+    const add = String(injected || '').trim();
+    if (!add) return base;
+    if (!base || mode === 'override') return add;
+    if (base.includes(add)) return base;
+    return mode === 'prepend' ? `${add}\n\n${base}` : `${base}\n\n${add}`;
+  };
+  // A custom alias wraps a base target; the baseline must hit an alias with
+  // the same target but no stored prompt, otherwise the gateway injects twice.
+  const findBaseAliasFor = (rec) => {
+    if (!rec) return null;
+    const conn = rec.connectionId || '';
+    return aliases.find((a) => a.alias !== rec.alias && Number(a.isActive ?? 1) === 1 &&
+      !String(a.systemPrompt || '').trim() && a.provider === rec.provider &&
+      a.upstreamModel === rec.upstreamModel && (a.connectionId || '') === conn) ||
+      aliases.find((a) => a.alias !== rec.alias && Number(a.isActive ?? 1) === 1 &&
+      !String(a.systemPrompt || '').trim() && a.provider === rec.provider && a.upstreamModel === rec.upstreamModel) || null;
+  };
+
+  const resetBenchOutputs = () => {
+    const bodyA = document.querySelector('#labs-compare-body-a');
+    const bodyB = document.querySelector('#labs-compare-body-b');
+    if (bodyA) bodyA.innerHTML = '<div class="mlab-bench-empty">Baseline response appears here</div>';
+    if (bodyB) bodyB.innerHTML = '<div class="mlab-bench-empty">Injected response appears here</div>';
+    ['#ib-metrics-a', '#ib-metrics-b', '#ib-delta'].forEach((sel) => { const el = document.querySelector(sel); if (el) el.innerHTML = ''; });
+    document.querySelector('#labs-copy-a')?.setAttribute('hidden', '');
+    document.querySelector('#labs-copy-b')?.setAttribute('hidden', '');
+  };
+
+  const renderBenchMetrics = (selector, stats) => {
+    const el = document.querySelector(selector);
+    if (!el) return;
+    if (!stats) { el.innerHTML = ''; return; }
+    const chip = (label, value) => `<span class="ib-chip"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></span>`;
+    el.innerHTML = [
+      chip('First token', formatBenchMs(stats.ttftMs)),
+      chip('Total', formatBenchMs(stats.totalMs)),
+      chip('Output', `~${stats.tokens.toLocaleString()} tok`),
+    ].join('');
+  };
+
+  const renderBenchDelta = (a, b) => {
+    const el = document.querySelector('#ib-delta');
+    if (!el) return;
+    if (!a || !b) { el.textContent = ''; return; }
+    const parts = [];
+    if (a.tokens > 0) {
+      const pct = Math.round(((b.tokens - a.tokens) / a.tokens) * 100);
+      parts.push(pct === 0 ? 'Same length' : `${Math.abs(pct)}% ${pct < 0 ? 'shorter' : 'longer'}`);
+    }
+    if (Number.isFinite(a.ttftMs) && Number.isFinite(b.ttftMs) && a.ttftMs > 0 && b.ttftMs > 0) {
+      const diff = Math.round(b.ttftMs - a.ttftMs);
+      parts.push(`first token ${diff >= 0 ? '+' : '−'}${formatBenchMs(Math.abs(diff)) === '—' ? '0 ms' : formatBenchMs(Math.abs(diff))}`);
+    }
+    el.textContent = parts.length ? `After vs before: ${parts.join(' · ')}` : '';
+  };
+
+  const refreshBenchLabels = () => {
+    const beforeLabel = document.querySelector('#ib-before-label');
+    const afterLabel = document.querySelector('#ib-after-label');
+    if (benchSource === 'published') {
+      const rec = aliasMap.get(String(benchPublishedSelect?.value || ''));
+      const base = findBaseAliasFor(rec);
+      if (beforeLabel) beforeLabel.textContent = base ? base.alias : 'No base alias published';
+      if (afterLabel) afterLabel.textContent = rec ? rec.alias : '—';
+      const promptEl = document.querySelector('#ib-published-prompt');
+      const metaEl = document.querySelector('#ib-published-meta');
+      if (promptEl) promptEl.textContent = rec ? String(rec.systemPrompt || '') : '';
+      if (metaEl) metaEl.textContent = rec ? `${String(rec.systemPromptMode || 'append')} · ~${estimateTokens(rec.systemPrompt)} tokens` : '';
+    } else {
+      const model = String(compareModelSelect?.value || '') || 'Base model';
+      if (beforeLabel) beforeLabel.textContent = model;
+      if (afterLabel) afterLabel.textContent = `${model} + ${benchDraftMode}`;
+    }
+    if (benchPublishBtn) benchPublishBtn.hidden = benchSource !== 'draft';
+  };
+
+  const updateDraftTokens = () => {
+    if (benchDraftTokens) benchDraftTokens.textContent = `~${estimateTokens(compareB?.value).toLocaleString()} tokens`;
+  };
+  compareB?.addEventListener('input', updateDraftTokens);
+  compareModelSelect?.addEventListener('change', refreshBenchLabels);
+  benchPublishedSelect?.addEventListener('change', refreshBenchLabels);
+
+  document.querySelectorAll('[data-ib-source]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (btn.disabled) return;
+      benchSource = btn.dataset.ibSource === 'published' ? 'published' : 'draft';
+      document.querySelectorAll('[data-ib-source]').forEach((b) => {
+        const on = b.dataset.ibSource === benchSource;
+        b.classList.toggle('is-active', on);
+        b.setAttribute('aria-selected', String(on));
+      });
+      document.querySelectorAll('[data-ib-pane]').forEach((pane) => { pane.hidden = pane.dataset.ibPane !== benchSource; });
+      resetBenchOutputs();
+      refreshBenchLabels();
+    });
+  });
+  document.querySelectorAll('[data-ib-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      benchDraftMode = btn.dataset.ibMode || 'append';
+      document.querySelectorAll('[data-ib-mode]').forEach((b) => {
+        const on = b.dataset.ibMode === benchDraftMode;
+        b.classList.toggle('is-active', on);
+        b.setAttribute('aria-checked', String(on));
+      });
+      refreshBenchLabels();
+    });
+  });
+
+  const setBenchRunning = (running) => {
+    const btn = document.querySelector('#labs-run-compare');
+    if (!btn) return;
+    btn.classList.toggle('is-running', running);
+    const icon = btn.querySelector('.material-symbols-outlined');
+    const label = btn.querySelector('.ib-run-label');
+    if (icon) icon.textContent = running ? 'stop' : 'play_arrow';
+    if (label) label.textContent = running ? 'Stop' : 'Run both';
+  };
+
   const runCompare = async () => {
+    const benchStatus = document.querySelector('#labs-bench-status');
     if (activeAbortController) {
       activeAbortController.abort();
       activeAbortController = null;
+      setBenchRunning(false);
       updateStatus('Comparison cancelled', 'ready');
-      const benchStatus = document.querySelector('#labs-bench-status');
-      if (benchStatus) benchStatus.textContent = 'Comparison cancelled';
+      if (benchStatus) benchStatus.textContent = 'Cancelled';
       return;
     }
 
-    const prompt = String(compareInput?.value || input?.value || '').trim();
-    const compareModel = String(compareModelSelect?.value || labsSelectedModel || '').trim();
+    const prompt = String(compareInput?.value || '').trim();
     if (!prompt) {
-      showToast('Please enter a user prompt to evaluate', 'error');
+      showToast('Type a question to run through both sides', 'error');
       compareInput?.focus();
       return;
     }
-    if (!compareModel) {
-      showToast('Select a model inside Prompt Bench first', 'error');
-      return;
+    const clientSystem = String(compareA?.value || '').trim();
+
+    let beforeModel = '';
+    let afterModel = '';
+    let beforeSystem = clientSystem;
+    let afterSystem = clientSystem;
+    if (benchSource === 'published') {
+      const rec = aliasMap.get(String(benchPublishedSelect?.value || ''));
+      if (!rec) { showToast('Pick a published custom model first', 'error'); return; }
+      const base = findBaseAliasFor(rec);
+      if (!base) {
+        showToast(`No plain alias targets ${rec.provider}/${rec.upstreamModel}; publish one to get a clean baseline`, 'error');
+        return;
+      }
+      beforeModel = base.alias;
+      afterModel = rec.alias; // gateway injects the stored prompt server-side
+    } else {
+      const injected = String(compareB?.value || '').trim();
+      beforeModel = afterModel = String(compareModelSelect?.value || '').trim();
+      if (!beforeModel) { showToast('Pick a base model first', 'error'); return; }
+      if (!injected) { showToast('Write the system prompt you want to inject', 'error'); compareB?.focus(); return; }
+      afterSystem = mergeInjectedPrompt(clientSystem, injected, benchDraftMode);
     }
 
-    const systemA = String(compareA?.value || '').trim();
-    const systemB = String(compareB?.value || '').trim();
-
+    resetBenchOutputs();
+    refreshBenchLabels();
     const bodyA = document.querySelector('#labs-compare-body-a');
     const bodyB = document.querySelector('#labs-compare-body-b');
-    const copyA = document.querySelector('#labs-copy-a');
-    const copyB = document.querySelector('#labs-copy-b');
-    const benchStatus = document.querySelector('#labs-bench-status');
-    const compareButton = document.querySelector('#labs-run-compare');
+    const thinking = '<span class="mlab-thinking">Streaming<span class="mlab-thinking-dots"><i></i><i></i><i></i></span></span>';
+    if (bodyA) bodyA.innerHTML = thinking;
+    if (bodyB) bodyB.innerHTML = thinking;
+    if (benchStatus) benchStatus.textContent = 'Streaming both sides…';
+    updateStatus('Running Injection Bench…', 'streaming');
+    setBenchRunning(true);
 
-    if (bodyA) bodyA.innerHTML = '<span class="mlab-thinking">Streaming Variant A<span class="mlab-thinking-dots"><i></i><i></i><i></i></span></span>';
-    if (bodyB) bodyB.innerHTML = '<span class="mlab-thinking">Streaming Variant B<span class="mlab-thinking-dots"><i></i><i></i><i></i></span></span>';
-    if (copyA) copyA.hidden = true;
-    if (copyB) copyB.hidden = true;
+    const controller = new AbortController();
+    activeAbortController = controller;
+    const runSide = async (model, system, bodyEl, metricsSel) => {
+      const t0 = performance.now();
+      let ttftMs = NaN;
+      try {
+        const answer = await streamCompletion(buildMessages([], prompt, system), (text) => {
+          if (!Number.isFinite(ttftMs)) ttftMs = performance.now() - t0;
+          if (bodyEl) bodyEl.textContent = text;
+        }, controller.signal, model);
+        const stats = { ttftMs, totalMs: performance.now() - t0, tokens: estimateTokens(answer) };
+        if (bodyEl) bodyEl.textContent = answer;
+        renderBenchMetrics(metricsSel, stats);
+        return stats;
+      } catch (error) {
+        if (error?.name === 'AbortError') throw error;
+        if (bodyEl) bodyEl.innerHTML = `<div class="ib-error">${escapeHtml(error?.message || 'Request failed')}</div>`;
+        return null;
+      }
+    };
 
-    if (compareButton) compareButton.disabled = true;
-    if (benchStatus) benchStatus.textContent = `Streaming both variants on ${compareModel}…`;
-    updateStatus(`Benchmarking ${compareModel}…`, 'streaming');
-
-    const compareController = new AbortController();
-    activeAbortController = compareController;
     try {
-      const [answerA, answerB] = await Promise.all([
-        streamCompletion(buildMessages([], prompt, systemA), (text) => { if (bodyA) bodyA.textContent = text; }, compareController.signal, compareModel),
-        streamCompletion(buildMessages([], prompt, systemB), (text) => { if (bodyB) bodyB.textContent = text; }, compareController.signal, compareModel),
+      const [statsA, statsB] = await Promise.all([
+        runSide(beforeModel, beforeSystem, bodyA, '#ib-metrics-a'),
+        runSide(afterModel, afterSystem, bodyB, '#ib-metrics-b'),
       ]);
-      if (bodyA) bodyA.textContent = answerA;
-      if (bodyB) bodyB.textContent = answerB;
-      if (copyA) copyA.hidden = false;
-      if (copyB) copyB.hidden = false;
-      if (benchStatus) benchStatus.textContent = 'Evaluation complete · both requests logged';
-      updateStatus('Comparison complete', 'ready');
+      if (statsA) document.querySelector('#labs-copy-a')?.removeAttribute('hidden');
+      if (statsB) document.querySelector('#labs-copy-b')?.removeAttribute('hidden');
+      renderBenchDelta(statsA, statsB);
+      const ok = statsA && statsB;
+      if (benchStatus) benchStatus.textContent = ok ? 'Done · both requests logged in Usage' : 'Finished with errors';
+      updateStatus(ok ? 'Comparison complete' : 'Comparison finished with errors', ok ? 'ready' : 'error');
     } catch (error) {
-      compareController.abort();
-      if (error?.name !== 'AbortError') {
-        if (benchStatus) benchStatus.textContent = `Failed: ${error.message}`;
-        updateStatus('Evaluation failed', 'error');
-      }
+      if (error?.name !== 'AbortError' && benchStatus) benchStatus.textContent = `Failed: ${error.message}`;
     } finally {
-      if (activeAbortController === compareController) {
-        activeAbortController = null;
-      }
-      if (compareButton) compareButton.disabled = false;
+      if (activeAbortController === controller) activeAbortController = null;
+      setBenchRunning(false);
     }
   };
+
+  compareInput?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      runCompare();
+    }
+  });
+
+  document.querySelector('#ib-use-chat')?.addEventListener('click', () => {
+    if (benchSource === 'published') {
+      const target = String(benchPublishedSelect?.value || '');
+      if (target) selectModel(target);
+      if (systemPromptInput) systemPromptInput.value = String(compareA?.value || '');
+    } else {
+      const base = String(compareModelSelect?.value || '');
+      if (base) selectModel(base);
+      if (systemPromptInput) systemPromptInput.value = mergeInjectedPrompt(compareA?.value, compareB?.value, benchDraftMode);
+    }
+    updateSystemPromptState();
+    if (input && compareInput?.value) input.value = compareInput.value;
+    switchMode('chat');
+  });
+
+  benchPublishBtn?.addEventListener('click', () => {
+    const injected = String(compareB?.value || '').trim();
+    if (!injected) { showToast('Write a system prompt before publishing', 'error'); compareB?.focus(); return; }
+    resetStudioForm();
+    if (studioBaseSelect && compareModelSelect?.value) studioBaseSelect.value = compareModelSelect.value;
+    if (studioModeSelect) studioModeSelect.value = benchDraftMode;
+    if (studioPromptInput) studioPromptInput.value = injected;
+    updateStudioHelpers();
+    switchMode('studio');
+  });
+
+  updateDraftTokens();
+  refreshBenchLabels();
 
   // Wire bench copy buttons
   document.querySelector('#labs-copy-a')?.addEventListener('click', async () => {
     const text = document.querySelector('#labs-compare-body-a')?.textContent || '';
     if (text) {
       await copyText(text);
-      showToast('Copied Variant A response to clipboard', 'info');
+      showToast('Copied baseline response', 'info');
     }
   });
   document.querySelector('#labs-copy-b')?.addEventListener('click', async () => {
     const text = document.querySelector('#labs-compare-body-b')?.textContent || '';
     if (text) {
       await copyText(text);
-      showToast('Copied Variant B response to clipboard', 'info');
+      showToast('Copied injected response', 'info');
     }
   });
 
@@ -8377,7 +8881,7 @@ function renderUsage(payload) {
               <th>Model</th>
               <th>Provider &amp; Account</th>
               <th>Outbound Proxy</th>
-              <th>Client / Source</th>
+              <th>User / Key &amp; Source</th>
               <th style="width:80px;">Tokens</th>
               <th style="text-align: right; width:70px;">Status</th>
             </tr>
@@ -8395,6 +8899,8 @@ function renderUsage(payload) {
                 const isRelay = proxyName !== 'Direct' && proxyName !== '--';
                 const displayModel = (item.publicModel && item.publicModel !== 'unknown') ? item.publicModel : (item.model || '--');
                 const clientIdentity = item.clientIdentity || 'Unknown Client';
+                const clientUser = item.clientUser || '';
+                const clientTitle = [clientIdentity, clientUser].filter(Boolean).join(' · ');
                 const clientIP = item.clientIp || '';
                 const clientSource = item.clientSource || '';
                 const clientMeta = [clientIP, clientSource].filter(Boolean).join(' · ') || '--';
@@ -8420,8 +8926,8 @@ function renderUsage(payload) {
                       </div>
                     </td>
                     <td>
-                      <div style="line-height:1.25; max-width:210px;">
-                        <strong style="display:block; color:var(--text-bright); font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(clientIdentity)}">${escapeHtml(clientIdentity)}</strong>
+                      <div style="line-height:1.3; max-width:230px;">
+                        <strong style="display:block; color:var(--text-bright); font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(clientTitle)}">${escapeHtml(clientIdentity)}${clientUser ? ` <span style="font-weight:500; color:var(--muted);">(${escapeHtml(clientUser)})</span>` : ''}</strong>
                         <small style="display:block; font-size:10px; font-family:var(--mono); color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(clientMeta)}">${escapeHtml(clientMeta)}</small>
                       </div>
                     </td>
@@ -8567,16 +9073,12 @@ function renderAuthLogs(payload = {}) {
     <tr><td colspan="7" style="text-align:center; padding:28px; color:var(--muted);">Belum ada auth event.</td></tr>`;
   return `
     <div class="card" style="padding:16px;">
-      <div class="section-header" style="margin-bottom:12px;">
-        <div><span class="kicker">SECURITY EVENTS</span><h2>Admin Auth Log</h2><p>Login success, password failure, lockout, dan akses admin yang ditolak. Credential tidak disimpan.</p></div>
-        <button type="button" class="secondary-button" id="btn-refresh-authlogs">Refresh</button>
-      </div>
       ${securityCardMarkup}
       <div class="data-table-container">
         <table class="data-table"><thead><tr><th>Time</th><th>Event</th><th>IP Address</th><th>Request</th><th>Status</th><th>User Agent</th><th>Detail</th></tr></thead><tbody>${rows}</tbody></table>
       </div>
       <div style="display:flex; justify-content:space-between; align-items:center; margin-top:12px; font:12px var(--mono); color:var(--muted);">
-          <div>Showing <strong>${logs.length}</strong>${p.total != null ? ` of <strong>${total.toLocaleString()}</strong> events` : ' events'}</div>
+          <div>Showing <strong>${logs.length}</strong>${p.total != null ? ` of <strong>${total.toLocaleString()}</strong> events` : ' events'} · Credentials are never stored</div>
           <div style="display:flex; gap:8px; align-items:center;">
           <button type="button" class="secondary-button" id="btn-authlogs-prev" ${authLogCursorStack.length === 0 ? 'disabled' : ''} style="padding:4px 10px; font-size:11px;">Prev</button>
           <span>Page ${page}</span>
@@ -8587,13 +9089,6 @@ function renderAuthLogs(payload = {}) {
 }
 
 function bindAuthLogs() {
-  document.querySelector('#btn-refresh-authlogs')?.addEventListener('click', () => {
-    authLogsCurrentPage = 1;
-    authLogCursor = '';
-    authLogNextCursor = '';
-    authLogCursorStack = [];
-    setView('authlogs');
-  });
   document.querySelector('#btn-authlogs-prev')?.addEventListener('click', async () => {
     if (authLogCursorStack.length > 0) {
       authLogCursor = authLogCursorStack.pop() || '';
@@ -8778,13 +9273,9 @@ function renderPools(payload) {
   return `
     <div class="card" style="margin-bottom:12px; padding:16px 20px;">
       <div class="ui-row-between">
-        <div>
-          <div class="ui-row">
-            <span class="kicker">Proxy &amp; Relay Deployment</span>
-            <span class="table-badge active">ROTATION READY</span>
-          </div>
-          <h2 style="font-size:16px; margin:4px 0 2px; font-weight:700; color:var(--text-bright);">Outbound Proxy Pools</h2>
-          <p class="card-subtitle">Deploy global serverless relays or add HTTP/SOCKS5 proxies to bypass IP throttling.</p>
+        <div class="ui-row">
+          <span class="table-badge active">ROTATION READY</span>
+          <span class="card-subtitle" style="margin:0;">Deploy serverless relays or add HTTP/SOCKS5 proxies to bypass IP throttling.</span>
         </div>
 
         <div class="ui-row">
@@ -9035,7 +9526,7 @@ function topologyBadge(ev) {
 function routeExplorerDetail(ev) {
   if (!ev) return `<div class="route-explorer-empty"><span class="material-symbols-outlined" aria-hidden="true">alt_route</span><h3>No request selected</h3><p>Send a request through Zyrouter, or adjust your filters.</p></div>`;
   const geo = topologyGeography(ev);
-  const client = ev.clientIdentity || ev.clientIp || 'Client not recorded';
+  const client = [ev.clientIdentity || ev.clientIp || 'Client not recorded', ev.clientUser].filter(Boolean).join(' · ');
   const clientSub = [ev.clientIp, ev.clientSource, geo.originLabel].filter(Boolean).join(' · ');
   const upstream = ev.provider || ev.providerRaw || 'Provider not recorded';
   const time = ev.timestamp ? formatWIBTime(ev.timestamp) : 'Time not recorded';
@@ -10493,6 +10984,10 @@ function bindCreateForm(name) {
       return;
     }
     if (name === 'authlogs') {
+      authLogsCurrentPage = 1;
+      authLogCursor = '';
+      authLogNextCursor = '';
+      authLogCursorStack = [];
       renderView('authlogs');
       return;
     }
@@ -11770,11 +12265,6 @@ function bindAliasDeckActions() {
     };
   }
 
-  const createBtn = document.querySelector('#btn-open-create-alias');
-  if (createBtn) {
-    createBtn.onclick = () => openCreateAliasModal();
-  }
-
   const syncSelectionToolbar = () => {
     const checkboxes = Array.from(document.querySelectorAll('.alias-row-checkbox'));
     const selectAllEl = document.querySelector('#alias-select-all');
@@ -12928,6 +13418,20 @@ function bindSettings() {
     });
   });
 
+  const darkPresetButtons = document.querySelectorAll('[data-dark-preset-choice]');
+  darkPresetButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const preset = btn.dataset.darkPresetChoice || 'sapphire';
+      setDarkPreset(preset);
+      if (resolveThemeMode(getThemeMode()) !== 'dark') {
+        setThemeMode('dark');
+        themeChoiceButtons.forEach((item) => item.classList.toggle('active', item.dataset.themeChoice === 'dark'));
+      }
+      darkPresetButtons.forEach((item) => item.classList.toggle('active', item.dataset.darkPresetChoice === preset));
+      showToast(`Dark theme set to ${DARK_PRESET_META[preset]?.name || preset}`, 'info');
+    });
+  });
+
   const syncPonytailControls = (payload) => {
     const enabled = Boolean(payload?.ponytailEnabled);
     const level = normalizePonytailLevel(payload?.ponytailLevel);
@@ -13051,17 +13555,20 @@ function bindLogStream() {
     else if (req.durationMs && req.durationMs < 15) level = 'debug';
 
     const prov = String(req.provider || 'gateway').toLowerCase();
-    const model = String(req.model || req.alias || 'chat');
+    const model = String((req.publicModel && req.publicModel !== 'unknown') ? req.publicModel : (req.model || req.alias || 'chat'));
     const tok = (req.promptTokens || 0) + (req.completionTokens || 0);
     const ms = req.durationMs ? `${Math.round(req.durationMs)}ms` : (req.latency || '--');
     const timeStr = formatWIBTimestamp(req.timestamp).split(' ').pop() || formatWIBTimestamp(req.timestamp);
     const key = String(req.id || `${req.timestamp}|${prov}|${model}|${req.account || ''}`);
+    const who = [req.clientIdentity, req.clientUser].filter(Boolean).join(' / ');
+    const net = [req.clientIp, req.clientSource].filter(Boolean).join(' · ');
+    const clientPart = [who, net].filter(Boolean).join(' · ');
     return {
       key,
       time: timeStr,
       level,
       source: prov,
-      message: `POST /v1/chat ${statusCode} · ${model} · ${tok > 0 ? `${tok} tok · ` : ''}${ms}`,
+      message: `POST /v1/chat ${statusCode} · ${model}${clientPart ? ` · ${clientPart}` : ''} · ${tok > 0 ? `${tok} tok · ` : ''}${ms}`,
       raw: req
     };
   };
@@ -13325,7 +13832,9 @@ function openPayloadInspectorDrawer(reqData = {}) {
           <span class="kicker">Routing &amp; Proxy Trace</span>
           <div style="display:grid; gap:6px; margin-top:6px; font-family:var(--mono); font-size:11.5px;">
             <div><span class="ui-mono-muted">Provider:</span> <strong style="color:var(--text-bright);">${escapeHtml(reqData.provider || '--')}</strong></div>
-            <div><span class="ui-mono-muted">Model:</span> <strong class="ui-text-accent">${escapeHtml(reqData.model || '--')}</strong></div>
+            <div><span class="ui-mono-muted">Model:</span> <strong class="ui-text-accent">${escapeHtml((reqData.publicModel && reqData.publicModel !== 'unknown') ? reqData.publicModel : (reqData.model || '--'))}</strong></div>
+            <div><span class="ui-mono-muted">Key Name:</span> <strong style="color:var(--text-bright);">${escapeHtml(reqData.clientIdentity || '--')}</strong>${reqData.clientUser ? ` <span class="ui-mono-muted">(${escapeHtml(reqData.clientUser)})</span>` : ''}</div>
+            <div><span class="ui-mono-muted">Client IP &amp; Source:</span> <span style="color:var(--text-bright);">${escapeHtml([reqData.clientIp, reqData.clientSource].filter(Boolean).join(' · ') || '--')}</span></div>
             <div><span class="ui-mono-muted">Account:</span> <span style="color:var(--text-bright);">${escapeHtml(reqData.account || reqData.connectionId || 'Primary Node')}</span></div>
             <div><span class="ui-mono-muted">Outbound Proxy:</span> <span class="table-badge ${reqData.proxy && reqData.proxy !== 'Direct' ? 'purple' : ''}">${escapeHtml(reqData.proxy || 'Direct')}</span></div>
             <div><span class="ui-mono-muted">Strategy:</span> <span style="text-transform:uppercase;">${escapeHtml(reqData.strategy || 'fallback')}</span></div>
@@ -13432,7 +13941,7 @@ function setView(name) {
       document.querySelector('#generic-action').textContent = data[3];
       const genericActionBtn = document.querySelector('#generic-action-button');
       if (genericActionBtn) {
-        const hidePrimaryCta = name.startsWith('provider/') || ['providers', 'labs', 'usage', 'logs', 'settings'].includes(baseName);
+        const hidePrimaryCta = name.startsWith('provider/') || ['providers', 'labs', 'usage', 'logs', 'pools', 'settings'].includes(baseName);
         genericActionBtn.style.display = hidePrimaryCta ? 'none' : '';
       }
       const actionIcon = document.querySelector('#generic-action-button .material-symbols-outlined');
@@ -13867,17 +14376,22 @@ function sortOverviewProviders(providerPayload = {}, nodesPayload = {}) {
 }
 // === BENTO_HELPERS_END ===
 
-function computeObservedTokenRate(recentReqs = [], activeCount = 0, nowMs = Date.now()) {
+let liveTokDecayTimer = null;
+function computeObservedTokenRate(recentReqs = [], activeCount = 0, nowMs = Date.now(), liveTokPerSec = null) {
+  if (typeof liveTokPerSec === 'number' && Number.isFinite(liveTokPerSec) && liveTokPerSec >= 0) {
+    if (liveTokPerSec > 0) return String(Math.round(liveTokPerSec));
+    return activeCount > 0 ? '...' : '0';
+  }
   const timed = (Array.isArray(recentReqs) ? recentReqs : [])
     .map((req) => {
-      const toks = (Number(req?.promptTokens) || 0) + (Number(req?.completionTokens) || 0);
+      const toks = Number(req?.completionTokens) || 0;
       const durMs = Number(req?.durationMs) || 0;
       const ts = req?.timestamp ? Date.parse(req.timestamp) : NaN;
       return { toks, durMs, ts };
     })
     .filter((entry) => entry.toks > 0 && entry.durMs > 0);
 
-  const freshWindow = timed.filter((entry) => Number.isFinite(entry.ts) && (nowMs - entry.ts) >= -5000 && (nowMs - entry.ts) <= 30000);
+  const freshWindow = timed.filter((entry) => Number.isFinite(entry.ts) && (nowMs - entry.ts) >= -5000 && (nowMs - entry.ts) <= 10000);
   const sample = freshWindow.length > 0 ? freshWindow : (activeCount > 0 ? timed.slice(0, 3) : []);
   if (sample.length === 0) {
     return activeCount > 0 ? '...' : '0';
@@ -13886,6 +14400,32 @@ function computeObservedTokenRate(recentReqs = [], activeCount = 0, nowMs = Date
   const sumMs = sample.reduce((sum, item) => sum + item.durMs, 0);
   if (sumMs <= 0) return activeCount > 0 ? '...' : '0';
   return String(Math.round((sumToks * 1000) / sumMs));
+}
+
+function updateLiveTokIndicators(rateText, activeCount = 0) {
+  const title = activeCount > 0
+    ? `${activeCount} in-flight request(s) · live output tok/s (5s window)`
+    : 'Real-time output generation speed (5s sliding window)';
+  const tokRateEl = document.querySelector('#realtime-tok-rate');
+  if (tokRateEl) {
+    tokRateEl.textContent = rateText;
+    tokRateEl.title = title;
+  }
+  const topbarTokEl = document.querySelector('#topbar-tok-rate');
+  if (topbarTokEl) topbarTokEl.textContent = rateText;
+  const topbarPill = document.querySelector('#topbar-live-pill');
+  if (topbarPill) topbarPill.title = title;
+
+  if (liveTokDecayTimer) {
+    clearTimeout(liveTokDecayTimer);
+    liveTokDecayTimer = null;
+  }
+  if (activeCount === 0 && rateText !== '0') {
+    liveTokDecayTimer = setTimeout(() => {
+      liveTokDecayTimer = null;
+      updateLiveTokIndicators('0', 0);
+    }, 6000);
+  }
 }
 
 let overviewTrendMetric = 'tokens';
@@ -14180,18 +14720,11 @@ async function loadOverview() {
       ...Object.entries(providerStats).filter(([, item]) => Number(item?.active) > 0).map(([key]) => key.toLowerCase()),
     ]);
 
-    // 1. Real-time observed tok/s from measured request telemetry (no synthetic estimates)
+    // 1. Real-time observed output tok/s (live 5s sliding window from backend)
     const recentReqs = Array.isArray(usagePayload.recentRequests) ? usagePayload.recentRequests : [];
-    const observedTokRate = computeObservedTokenRate(recentReqs, active);
-    const tokRateEl = document.querySelector('#realtime-tok-rate');
-    if (tokRateEl) {
-      tokRateEl.textContent = observedTokRate;
-      tokRateEl.title = active > 0
-        ? `${active} in-flight request(s) · observed rate`
-        : 'Observed live tok/s over recent completed requests';
-    }
-    const topbarTokEl = document.querySelector('#topbar-tok-rate');
-    if (topbarTokEl) topbarTokEl.textContent = observedTokRate;
+    const liveServerTPS = typeof usagePayload.liveTokPerSec === 'number' ? usagePayload.liveTokPerSec : null;
+    const observedTokRate = computeObservedTokenRate(recentReqs, active, Date.now(), liveServerTPS);
+    updateLiveTokIndicators(observedTokRate, active);
 
     updateHeaderLiveDate();
     bindOverviewTrendToggle();
@@ -14412,15 +14945,9 @@ startStream('/api/usage/stream', (payload) => {
   const streamRecent = Array.isArray(payload.recentRequests) && payload.recentRequests.length > 0
     ? payload.recentRequests
     : (cachedUsagePayload?.recentRequests || []);
-  const computedTokRate = computeObservedTokenRate(streamRecent, active);
-  const tokRateEl = document.querySelector('#realtime-tok-rate');
-  if (tokRateEl) {
-    tokRateEl.textContent = computedTokRate;
-  }
-  const topbarTokEl = document.querySelector('#topbar-tok-rate');
-  if (topbarTokEl) {
-    topbarTokEl.textContent = computedTokRate;
-  }
+  const liveServerTPS = typeof payload.liveTokPerSec === 'number' ? payload.liveTokPerSec : null;
+  const computedTokRate = computeObservedTokenRate(streamRecent, active, Date.now(), liveServerTPS);
+  updateLiveTokIndicators(computedTokRate, active);
   if (Array.isArray(payload.recentRequests) && payload.recentRequests.length) {
     renderOverviewRoutingHealth([...payload.recentRequests, ...(lastOverviewUsagePayload?.recentRequests || [])]);
   }
@@ -14524,6 +15051,8 @@ startStream('/api/usage/stream', (payload) => {
         const displayModel = (topReq.publicModel && topReq.publicModel !== 'unknown') ? topReq.publicModel : (topReq.model || '--');
         const proxyName = topReq.proxy || 'Direct';
         const clientIdentity = topReq.clientIdentity || 'Unknown Client';
+        const clientUser = topReq.clientUser || '';
+        const clientTitle = [clientIdentity, clientUser].filter(Boolean).join(' · ');
         const clientIP = topReq.clientIp || '';
         const clientSource = topReq.clientSource || '';
         const clientMeta = [clientIP, clientSource].filter(Boolean).join(' · ') || '--';
@@ -14535,7 +15064,7 @@ startStream('/api/usage/stream', (payload) => {
           <td><code class="model-id-code" style="font-size:10.5px;">${escapeHtml(displayModel)}</code></td>
           <td><div style="line-height:1.25;"><strong style="color:var(--text-bright); font-size:11px;">${escapeHtml(topReq.provider || '--')}</strong><small style="display:block; font-size:8.5px; font-family:var(--mono); color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:180px;">${escapeHtml(topReq.account || topReq.connectionId || '--')}</small></div></td>
           <td><div style="line-height:1.25;"><span class="table-badge ${proxyName !== 'Direct' && proxyName !== '--' ? 'purple' : ''}" style="font-size:9px; padding:1px 5px;">${escapeHtml(proxyName)}</span>${topReq.strategy ? `<small class="ui-mono-muted" style="display:block; font-size:9px; text-transform:uppercase; margin-top:2px;">${escapeHtml(topReq.strategy)}</small>` : ''}</div></td>
-          <td><div style="line-height:1.25; max-width:210px;"><strong style="display:block; color:var(--text-bright); font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(clientIdentity)}">${escapeHtml(clientIdentity)}</strong><small style="display:block; font-size:10px; font-family:var(--mono); color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(clientMeta)}">${escapeHtml(clientMeta)}</small></div></td>
+          <td><div style="line-height:1.3; max-width:230px;"><strong style="display:block; color:var(--text-bright); font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(clientTitle)}">${escapeHtml(clientIdentity)}${clientUser ? ` <span style="font-weight:500; color:var(--muted);">(${escapeHtml(clientUser)})</span>` : ''}</strong><small style="display:block; font-size:10px; font-family:var(--mono); color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(clientMeta)}">${escapeHtml(clientMeta)}</small></div></td>
           <td><span class="table-cell-mono" style="font-size:10px; color:var(--text);">${toks > 0 ? `${toks.toLocaleString()}t` : '--'}</span></td>
           <td style="text-align:right;"><span class="table-badge ${isErr ? 'inactive' : 'active'} live-badge-ping" style="font-size:7.5px;">${escapeHtml(displayStatus)}</span></td>
         `;

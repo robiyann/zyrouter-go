@@ -14,9 +14,7 @@
 .usage-metric-kicker,
 .data-table th,
 .mlab-step-caption,
-.mlab-bench-prompt-head,
-.mlab-model-badge-provider,
-.mlab-variant-badge {
+.mlab-model-badge-provider {
   text-transform: none !important;
   letter-spacing: -0.005em !important;
   font-family: var(--sans) !important;

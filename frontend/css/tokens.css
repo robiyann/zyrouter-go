@@ -7,53 +7,58 @@
 :root {
   color-scheme: dark;
 
-  /* 1. True Obsidian Canvas & Neutral Frosted Glass Surfaces */
-  --bg: #07080b;
-  --bg-elevated: #0d0f14;
-  --surface: rgba(20, 22, 28, 0.56);
-  --surface-card: rgba(18, 20, 26, 0.58);
-  --surface-calm: rgba(16, 18, 23, 0.76);
-  --surface-card-hover: rgba(28, 31, 39, 0.72);
-  --surface-elevated: rgba(22, 24, 31, 0.74);
-  --surface-sidebar: rgba(18, 20, 26, 0.74);
-  --surface-header: rgba(18, 20, 26, 0.72);
-  --surface-subtle: rgba(255, 255, 255, 0.045);
-  --surface-tile: rgba(255, 255, 255, 0.038);
-  --surface-input: rgba(10, 11, 15, 0.74);
-  --surface-modal: rgba(18, 20, 26, 0.90);
-  --surface-modal-head: rgba(255, 255, 255, 0.03);
-  --surface-backdrop: rgba(4, 5, 8, 0.66);
+  /* 1. Midnight Sapphire Glass (Default Dark Atmosphere) */
+  --bg: #050814;
+  --bg-elevated: #0a1024;
+  --bg-glow-1: rgba(74, 144, 255, 0.17);
+  --bg-glow-2: rgba(126, 92, 255, 0.11);
+  --bg-glow-3: rgba(45, 212, 191, 0.05);
 
-  /* Specular Liquid Glass Hairlines (Pure Silver-White Refraction) */
-  --line: rgba(255, 255, 255, 0.09);
-  --line-strong: rgba(255, 255, 255, 0.17);
-  --line-subtle: rgba(255, 255, 255, 0.055);
-  --glass-specular-top: rgba(255, 255, 255, 0.18);
-  --glass-specular-edge: rgba(255, 255, 255, 0.10);
-  --glass-pill-bg: rgba(255, 255, 255, 0.065);
-  --glass-pill-hover: rgba(255, 255, 255, 0.12);
-  --glass-active-bg: rgba(255, 255, 255, 0.13);
-  --glass-active-border: rgba(255, 255, 255, 0.24);
-  --glass-blur: blur(26px) saturate(140%);
-  --glass-blur-sm: blur(16px) saturate(130%);
+  --surface: rgba(11, 17, 34, 0.62);
+  --surface-card: rgba(11, 17, 34, 0.66);
+  --surface-calm: rgba(9, 14, 29, 0.80);
+  --surface-card-hover: rgba(18, 27, 52, 0.78);
+  --surface-elevated: rgba(14, 22, 44, 0.78);
+  --surface-sidebar: rgba(10, 16, 33, 0.80);
+  --surface-header: rgba(10, 16, 33, 0.76);
+  --surface-subtle: rgba(140, 180, 255, 0.06);
+  --surface-tile: rgba(140, 180, 255, 0.048);
+  --surface-input: rgba(6, 10, 22, 0.78);
+  --surface-modal: rgba(10, 16, 34, 0.94);
+  --surface-modal-head: rgba(140, 180, 255, 0.04);
+  --surface-backdrop: rgba(3, 5, 14, 0.70);
 
-  /* 2. High-Legibility Neutral Ink Scale */
-  --text-bright: #f5f7fa;
-  --text: #d7dce4;
-  --muted: #8c95a6;
-  --dim: #6f7889;
+  /* Specular Liquid Glass Hairlines (Luminous Ice-Sapphire Refraction) */
+  --line: rgba(148, 188, 255, 0.12);
+  --line-strong: rgba(164, 202, 255, 0.24);
+  --line-subtle: rgba(148, 188, 255, 0.07);
+  --glass-specular-top: rgba(186, 218, 255, 0.26);
+  --glass-specular-edge: rgba(154, 196, 255, 0.14);
+  --glass-pill-bg: rgba(132, 176, 255, 0.08);
+  --glass-pill-hover: rgba(132, 176, 255, 0.15);
+  --glass-active-bg: rgba(94, 168, 255, 0.18);
+  --glass-active-border: rgba(126, 189, 255, 0.38);
+  --glass-blur: blur(26px) saturate(145%);
+  --glass-blur-sm: blur(16px) saturate(135%);
 
-  /* 3. Refined Achromatic Liquid Accent (Pearl-White CTA + Muted Steel Chart) */
-  --accent: #edf1f7;
-  --accent-hover: #ffffff;
-  --accent-dim: rgba(255, 255, 255, 0.11);
-  --accent-border: rgba(255, 255, 255, 0.24);
-  --accent-text: #e6ecf5;
-  --on-accent: #090b0f;
+  /* 2. High-Legibility Cool Starlight Ink Scale */
+  --text-bright: #f4f7ff;
+  --text: #d6e0f5;
+  --muted: #8b9bb8;
+  --dim: #667796;
 
-  /* Restrained Desaturated Steel Accent for Data Lines Only */
-  --chart-stroke: #a6bddb;
-  --chart-fill: #8da9ce;
+  /* 3. Luminous Ice-Sapphire Accent */
+  --accent: #5ea8ff;
+  --accent-hover: #7ebdff;
+  --accent-dim: rgba(94, 168, 255, 0.16);
+  --accent-border: rgba(126, 189, 255, 0.36);
+  --accent-text: #8cc4ff;
+  --on-accent: #040c1a;
+  --accent-glow: rgba(94, 168, 255, 0.28);
+
+  /* Data Chart Accent */
+  --chart-stroke: #6fb2ff;
+  --chart-fill: #3d82f6;
 
   /* 4. Semantic Status Only (Muted, Tasteful, Never Neon) */
   --emerald: #34c78a;
@@ -137,10 +142,111 @@
 }
 
 /* ==========================================================================
+   Dark Theme Presets — Cosmic Nebula Violet & Abyssal Stealth Teal
+   ========================================================================== */
+
+html[data-dark-preset="nebula"] {
+  --bg: #070511;
+  --bg-elevated: #110c24;
+  --bg-glow-1: rgba(155, 108, 255, 0.20);
+  --bg-glow-2: rgba(56, 189, 248, 0.11);
+  --bg-glow-3: rgba(232, 121, 249, 0.07);
+
+  --surface: rgba(18, 13, 36, 0.64);
+  --surface-card: rgba(18, 13, 36, 0.68);
+  --surface-calm: rgba(14, 10, 29, 0.82);
+  --surface-card-hover: rgba(28, 21, 56, 0.78);
+  --surface-elevated: rgba(24, 18, 48, 0.80);
+  --surface-sidebar: rgba(15, 11, 32, 0.82);
+  --surface-header: rgba(15, 11, 32, 0.78);
+  --surface-subtle: rgba(190, 162, 255, 0.065);
+  --surface-tile: rgba(190, 162, 255, 0.05);
+  --surface-input: rgba(9, 6, 20, 0.80);
+  --surface-modal: rgba(18, 13, 36, 0.94);
+  --surface-modal-head: rgba(190, 162, 255, 0.045);
+  --surface-backdrop: rgba(5, 3, 14, 0.72);
+
+  --line: rgba(192, 164, 255, 0.13);
+  --line-strong: rgba(210, 186, 255, 0.25);
+  --line-subtle: rgba(192, 164, 255, 0.075);
+  --glass-specular-top: rgba(220, 198, 255, 0.26);
+  --glass-specular-edge: rgba(196, 170, 255, 0.14);
+  --glass-pill-bg: rgba(176, 146, 255, 0.085);
+  --glass-pill-hover: rgba(176, 146, 255, 0.16);
+  --glass-active-bg: rgba(155, 123, 255, 0.20);
+  --glass-active-border: rgba(186, 160, 255, 0.40);
+
+  --text-bright: #f7f4ff;
+  --text: #ddd7f5;
+  --muted: #988eb8;
+  --dim: #706694;
+
+  --accent: #9b7bff;
+  --accent-hover: #b399ff;
+  --accent-dim: rgba(155, 123, 255, 0.18);
+  --accent-border: rgba(186, 160, 255, 0.38);
+  --accent-text: #c2adff;
+  --on-accent: #0b0618;
+  --accent-glow: rgba(155, 123, 255, 0.30);
+
+  --chart-stroke: #a98bff;
+  --chart-fill: #7c5cff;
+}
+
+html[data-dark-preset="abyss"] {
+  --bg: #040c0e;
+  --bg-elevated: #08171b;
+  --bg-glow-1: rgba(20, 184, 166, 0.18);
+  --bg-glow-2: rgba(14, 116, 144, 0.13);
+  --bg-glow-3: rgba(56, 189, 248, 0.06);
+
+  --surface: rgba(8, 22, 26, 0.64);
+  --surface-card: rgba(8, 22, 26, 0.68);
+  --surface-calm: rgba(6, 18, 22, 0.82);
+  --surface-card-hover: rgba(14, 34, 40, 0.78);
+  --surface-elevated: rgba(11, 29, 34, 0.80);
+  --surface-sidebar: rgba(7, 20, 24, 0.82);
+  --surface-header: rgba(7, 20, 24, 0.78);
+  --surface-subtle: rgba(110, 232, 214, 0.06);
+  --surface-tile: rgba(110, 232, 214, 0.045);
+  --surface-input: rgba(4, 13, 16, 0.80);
+  --surface-modal: rgba(8, 22, 26, 0.94);
+  --surface-modal-head: rgba(110, 232, 214, 0.04);
+  --surface-backdrop: rgba(2, 9, 11, 0.72);
+
+  --line: rgba(110, 232, 214, 0.12);
+  --line-strong: rgba(136, 242, 226, 0.24);
+  --line-subtle: rgba(110, 232, 214, 0.07);
+  --glass-specular-top: rgba(164, 248, 236, 0.24);
+  --glass-specular-edge: rgba(120, 236, 218, 0.14);
+  --glass-pill-bg: rgba(94, 234, 212, 0.075);
+  --glass-pill-hover: rgba(94, 234, 212, 0.14);
+  --glass-active-bg: rgba(45, 212, 191, 0.18);
+  --glass-active-border: rgba(94, 234, 212, 0.38);
+
+  --text-bright: #f0fdfb;
+  --text: #cfeae6;
+  --muted: #7ea39e;
+  --dim: #577b76;
+
+  --accent: #2dd4bf;
+  --accent-hover: #5eead4;
+  --accent-dim: rgba(45, 212, 191, 0.16);
+  --accent-border: rgba(94, 234, 212, 0.36);
+  --accent-text: #67f0dc;
+  --on-accent: #031514;
+  --accent-glow: rgba(45, 212, 191, 0.28);
+
+  --chart-stroke: #38e2c8;
+  --chart-fill: #14b8a6;
+}
+
+/* ==========================================================================
    Light Mode — Cool Pearl Liquid Glass (Zero Blue Glare)
    ========================================================================== */
 
-html[data-theme="light"] {
+html[data-theme="light"],
+html[data-theme="light"][data-dark-preset] {
   color-scheme: light;
 
   --bg: #f1f3f7;
@@ -180,6 +286,7 @@ html[data-theme="light"] {
   --accent-border: rgba(15, 18, 26, 0.18);
   --accent-text: #14171f;
   --on-accent: #ffffff;
+  --accent-glow: rgba(15, 18, 26, 0.16);
 
   --chart-stroke: #3f5573;
   --chart-fill: #587296;
@@ -253,8 +360,9 @@ body {
   min-height: 100dvh;
   background-color: var(--bg);
   background-image:
-    radial-gradient(ellipse 68% 42% at 50% -14%, rgba(255, 255, 255, 0.055), transparent 64%),
-    radial-gradient(ellipse 46% 36% at 85% 100%, rgba(166, 189, 219, 0.04), transparent 64%);
+    radial-gradient(ellipse 72% 46% at 50% -14%, var(--bg-glow-1), transparent 64%),
+    radial-gradient(ellipse 52% 40% at 88% 96%, var(--bg-glow-2), transparent 64%),
+    radial-gradient(ellipse 42% 36% at 10% 78%, var(--bg-glow-3), transparent 62%);
   background-attachment: fixed;
   color: var(--text);
   overflow-x: clip;

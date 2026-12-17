@@ -42,6 +42,7 @@ type RecentRequest struct {
 	PublicModel      string  `json:"publicModel,omitempty"`
 	ErrorMessage     string  `json:"errorMessage,omitempty"`
 	ClientIdentity   string  `json:"clientIdentity,omitempty"`
+	ClientUser       string  `json:"clientUser,omitempty"`
 	ClientIP         string  `json:"clientIp,omitempty"`
 	ClientSource     string  `json:"clientSource,omitempty"`
 	APIKeyID         string  `json:"apiKeyId,omitempty"`
@@ -64,6 +65,14 @@ type StreamPayload struct {
 	RecentRequests []RecentRequest `json:"recentRequests"`
 	ErrorProvider  string          `json:"errorProvider"`
 	Pending        PendingState    `json:"pending"`
+	LiveTokPerSec  int             `json:"liveTokPerSec"`
+}
+
+const liveTPSWindowSec = 5
+
+type liveTokenBucket struct {
+	sec    int64
+	tokens int64
 }
 
 // PendingState represents in-flight counts by model and account.
@@ -83,6 +92,8 @@ type Tracker struct {
 	subscribers       map[chan []byte]struct{}
 	broadcastDebounce *time.Timer
 	lastBroadcastRepo *db.Repo
+	liveBuckets       [liveTPSWindowSec]liveTokenBucket
+	liveTickerRunning bool
 }
 
 type trackerSnapshot struct {
@@ -91,6 +102,7 @@ type trackerSnapshot struct {
 	lastErrorProvider string
 	lastErrorTs       int64
 	recentRing        []RecentRequest
+	liveTokPerSec     int
 }
 
 var globalTracker *Tracker
@@ -162,7 +174,112 @@ func (t *Tracker) TrackPending(model, provider, connectionID string, started boo
 		t.lastErrorTs = time.Now().UnixMilli()
 	}
 
+	if started {
+		t.ensureLiveTickerLocked()
+	}
 	t.scheduleBroadcastLocked(nil)
+}
+
+// RecordLiveTokens records newly generated output tokens into the 5-second
+// sliding window and activates the 1-second live TPS broadcast while active.
+func (t *Tracker) RecordLiveTokens(tokens int) {
+	if tokens <= 0 {
+		return
+	}
+	nowSec := time.Now().Unix()
+	t.mu.Lock()
+	idx := nowSec % liveTPSWindowSec
+	if idx < 0 {
+		idx += liveTPSWindowSec
+	}
+	if t.liveBuckets[idx].sec != nowSec {
+		t.liveBuckets[idx] = liveTokenBucket{sec: nowSec, tokens: 0}
+	}
+	t.liveBuckets[idx].tokens += int64(tokens)
+	t.ensureLiveTickerLocked()
+	t.mu.Unlock()
+}
+
+// LiveTokPerSec returns the current real-time output tokens/sec over the active 5s window.
+func (t *Tracker) LiveTokPerSec() int {
+	t.mu.RLock()
+	rate := t.computeLiveTPSLocked(time.Now().Unix())
+	t.mu.RUnlock()
+	return rate
+}
+
+func (t *Tracker) computeLiveTPSLocked(nowSec int64) int {
+	var total int64
+	var minSec int64
+	for i := range t.liveBuckets {
+		b := t.liveBuckets[i]
+		if b.sec <= 0 || b.tokens <= 0 {
+			continue
+		}
+		age := nowSec - b.sec
+		if age < 0 || age >= liveTPSWindowSec {
+			continue
+		}
+		total += b.tokens
+		if minSec == 0 || b.sec < minSec {
+			minSec = b.sec
+		}
+	}
+	if total <= 0 || minSec == 0 {
+		return 0
+	}
+	span := nowSec - minSec + 1
+	if span < 1 {
+		span = 1
+	}
+	if span > liveTPSWindowSec {
+		span = liveTPSWindowSec
+	}
+	return int((total + span/2) / span)
+}
+
+func (t *Tracker) ensureLiveTickerLocked() {
+	if t.liveTickerRunning || len(t.subscribers) == 0 {
+		return
+	}
+	t.liveTickerRunning = true
+	go t.runLiveTicker()
+}
+
+func (t *Tracker) runLiveTicker() {
+	ticker := time.NewTicker(1 * time.Second)
+	defer ticker.Stop()
+	for range ticker.C {
+		t.mu.Lock()
+		if len(t.subscribers) == 0 {
+			t.liveTickerRunning = false
+			t.mu.Unlock()
+			return
+		}
+		snapshot := t.snapshotLocked()
+		activeCount := len(t.byModel)
+		shouldStop := activeCount == 0 && snapshot.liveTokPerSec == 0
+		if shouldStop {
+			t.liveTickerRunning = false
+		}
+		t.mu.Unlock()
+
+		// Broadcast lightweight in-memory snapshot (zero SQLite I/O) including final 0 decay.
+		payload := t.buildPayload(nil, snapshot)
+		if b, err := json.Marshal(payload); err == nil {
+			t.mu.RLock()
+			for ch := range t.subscribers {
+				select {
+				case ch <- b:
+				default:
+				}
+			}
+			t.mu.RUnlock()
+		}
+		if shouldStop {
+			return
+		}
+	}
 }
 
 // PushRecent adds a completed request to the ring buffer and notifies subscribers.
@@ -195,6 +312,7 @@ func (t *Tracker) snapshotLocked() trackerSnapshot {
 		lastErrorProvider: t.lastErrorProvider,
 		lastErrorTs:       t.lastErrorTs,
 		recentRing:        append([]RecentRequest(nil), t.recentRing...),
+		liveTokPerSec:     t.computeLiveTPSLocked(time.Now().Unix()),
 	}
 	for key, value := range t.byModel {
 		snapshot.byModel[key] = value
@@ -306,6 +424,7 @@ func (t *Tracker) buildPayload(repo *db.Repo, snapshot trackerSnapshot) StreamPa
 			ByModel:   snapshot.byModel,
 			ByAccount: snapshot.byAccount,
 		},
+		LiveTokPerSec: snapshot.liveTokPerSec,
 	}
 }
 
@@ -320,10 +439,10 @@ func QueryPersistedRecentRequests(repo *db.Repo, resolver labels.Resolver, limit
 	}
 
 	type rawHistoryRow struct {
-		id, ts, prov, mod, status, clientIdentity, clientIP, clientSource, apiKeyID string
-		proxy, strategy, account, errorMsg, publicModel                             string
-		prompt, completion                                                          int
-		durationMs                                                                  int64
+		id, ts, prov, mod, status, clientIdentity, clientUser, clientIP, clientSource, apiKeyID string
+		proxy, strategy, account, errorMsg, publicModel                                         string
+		prompt, completion                                                                      int
+		durationMs                                                                              int64
 	}
 
 	rawRows := make([]rawHistoryRow, 0, limit*2)
@@ -337,7 +456,7 @@ func QueryPersistedRecentRequests(repo *db.Repo, resolver labels.Resolver, limit
 			var row rawHistoryRow
 			if err := rows.Scan(
 				&row.id, &row.ts, &row.prov, &row.mod, &row.prompt, &row.completion,
-				&row.status, &row.clientIdentity, &row.clientIP, &row.clientSource, &row.apiKeyID,
+				&row.status, &row.clientIdentity, &row.clientUser, &row.clientIP, &row.clientSource, &row.apiKeyID,
 				&row.proxy, &row.strategy, &row.account, &row.durationMs, &row.errorMsg, &row.publicModel,
 			); err == nil {
 				rawRows = append(rawRows, row)
@@ -354,6 +473,7 @@ func QueryPersistedRecentRequests(repo *db.Repo, resolver labels.Resolver, limit
 		CASE WHEN completionTokens > 0 THEN completionTokens ELSE COALESCE(json_extract(tokens, '$.completion_tokens'), json_extract(tokens, '$.output_tokens'), 0) END,
 		COALESCE(status, ''),
 		COALESCE(json_extract(meta, '$.clientIdentity'), ''),
+		COALESCE(json_extract(meta, '$.clientUser'), ''),
 		COALESCE(json_extract(meta, '$.clientIp'), ''),
 		COALESCE(json_extract(meta, '$.clientSource'), ''),
 		COALESCE(json_extract(meta, '$.apiKeyId'), ''),
@@ -374,6 +494,7 @@ func QueryPersistedRecentRequests(repo *db.Repo, resolver labels.Resolver, limit
 		0,
 		COALESCE(NULLIF(CAST(json_extract(data, '$.statusCode') AS TEXT), ''), status, 'error'),
 		COALESCE(json_extract(data, '$.client.identity'), ''),
+		COALESCE(json_extract(data, '$.client.user'), ''),
 		COALESCE(json_extract(data, '$.client.ip'), ''),
 		COALESCE(json_extract(data, '$.client.source'), ''),
 		COALESCE(json_extract(data, '$.client.apiKeyId'), ''),
@@ -385,13 +506,23 @@ func QueryPersistedRecentRequests(repo *db.Repo, resolver labels.Resolver, limit
 		COALESCE(json_extract(data, '$.publicModel'), '')
 		FROM requestDetails WHERE status = 'error' ORDER BY datetime(timestamp) DESC, rowid DESC LIMIT ?`)
 
-	keyNames := make(map[string]string)
-	if keyRows, kErr := repo.RawDB().Query(`SELECT id, COALESCE(name, '') FROM apiKeys WHERE name IS NOT NULL AND name != ''`); kErr == nil {
+	type keyOwnerInfo struct{ name, user string }
+	keyInfo := make(map[string]keyOwnerInfo)
+	if keyRows, kErr := repo.RawDB().Query(`
+		SELECT k.id, COALESCE(k.name, ''), COALESCE(u.displayName, ''), COALESCE(u.telegramUsername, '')
+		FROM apiKeys k LEFT JOIN users u ON k.userId = u.id`); kErr == nil {
 		defer keyRows.Close()
 		for keyRows.Next() {
-			var kid, kname string
-			if keyRows.Scan(&kid, &kname) == nil && strings.TrimSpace(kname) != "" {
-				keyNames[kid] = strings.TrimSpace(kname)
+			var kid, kname, disp, uname string
+			if keyRows.Scan(&kid, &kname, &disp, &uname) == nil {
+				uLabel := strings.TrimSpace(disp)
+				un := strings.TrimSpace(strings.TrimPrefix(uname, "@"))
+				if uLabel != "" && un != "" {
+					uLabel = uLabel + " (@" + un + ")"
+				} else if un != "" {
+					uLabel = "@" + un
+				}
+				keyInfo[kid] = keyOwnerInfo{name: strings.TrimSpace(kname), user: uLabel}
 			}
 		}
 	}
@@ -412,9 +543,15 @@ func QueryPersistedRecentRequests(repo *db.Repo, resolver labels.Resolver, limit
 			displayModel = row.publicModel
 		}
 		clientIdent := handlerutil.SanitizeClientIdentity(row.clientIdentity, row.apiKeyID)
+		clientUser := strings.TrimSpace(row.clientUser)
 		if row.apiKeyID != "" {
-			if name := keyNames[row.apiKeyID]; name != "" {
-				clientIdent = name
+			if info, ok := keyInfo[row.apiKeyID]; ok {
+				if info.name != "" {
+					clientIdent = info.name
+				}
+				if clientUser == "" && info.user != "" {
+					clientUser = info.user
+				}
 			}
 		}
 		latency := ""
@@ -437,6 +574,7 @@ func QueryPersistedRecentRequests(repo *db.Repo, resolver labels.Resolver, limit
 			PublicModel:      row.publicModel,
 			ErrorMessage:     row.errorMsg,
 			ClientIdentity:   clientIdent,
+			ClientUser:       clientUser,
 			ClientIP:         row.clientIP,
 			ClientSource:     row.clientSource,
 			APIKeyID:         row.apiKeyID,
@@ -480,6 +618,9 @@ func (t *Tracker) Subscribe() (chan []byte, func()) {
 	ch := make(chan []byte, 16)
 	t.mu.Lock()
 	t.subscribers[ch] = struct{}{}
+	if len(t.byModel) > 0 || t.computeLiveTPSLocked(time.Now().Unix()) > 0 {
+		t.ensureLiveTickerLocked()
+	}
 	t.mu.Unlock()
 
 	var once sync.Once

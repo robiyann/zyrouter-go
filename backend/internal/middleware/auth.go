@@ -31,6 +31,10 @@ const ClientIPContextKey ContextKey = "clientIP"
 // Hermes, Node.js, Cursor, OpenAI Python, curl) captured at the auth boundary.
 const ClientSourceContextKey ContextKey = "clientSource"
 
+// ClientUserContextKey stores the human-readable user owner (display name / @username)
+// when an API key belongs to a registered portal user.
+const ClientUserContextKey ContextKey = "clientUser"
+
 func isLoopbackHost(hostOrIP string) bool {
 	if hostOrIP == "" {
 		return false
@@ -169,6 +173,14 @@ func RequireApiKey(repo *db.Repo) func(http.Handler) http.Handler {
 			ctx := context.WithValue(r.Context(), ApiKeyContextKey, apiKeyObj)
 			ctx = context.WithValue(ctx, ClientIPContextKey, requestClientIP(r))
 			ctx = context.WithValue(ctx, ClientSourceContextKey, detectClientSource(r, ""))
+			if apiKeyObj.ID != "" {
+				var disp, uname string
+				if qErr := repo.RawDB().QueryRow(`SELECT COALESCE(u.displayName, ''), COALESCE(u.telegramUsername, '') FROM apiKeys k JOIN users u ON k.userId = u.id WHERE k.id = ? LIMIT 1`, apiKeyObj.ID).Scan(&disp, &uname); qErr == nil {
+					if label := formatClientUserLabel(disp, uname); label != "" {
+						ctx = context.WithValue(ctx, ClientUserContextKey, label)
+					}
+				}
+			}
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
@@ -355,6 +367,25 @@ func GetClientIPFromContext(ctx context.Context) string {
 func GetClientSourceFromContext(ctx context.Context) string {
 	value, _ := ctx.Value(ClientSourceContextKey).(string)
 	return strings.TrimSpace(value)
+}
+
+// GetClientUserFromContext returns the portal user owner label when available.
+func GetClientUserFromContext(ctx context.Context) string {
+	value, _ := ctx.Value(ClientUserContextKey).(string)
+	return strings.TrimSpace(value)
+}
+
+func formatClientUserLabel(displayName, username string) string {
+	displayName = strings.TrimSpace(displayName)
+	username = strings.TrimSpace(strings.TrimPrefix(username, "@"))
+	switch {
+	case displayName != "" && username != "":
+		return displayName + " (@" + username + ")"
+	case username != "":
+		return "@" + username
+	default:
+		return displayName
+	}
 }
 
 func detectClientSource(r *http.Request, fallback string) string {

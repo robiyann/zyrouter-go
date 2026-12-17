@@ -71,15 +71,17 @@ type KeyRestrictions struct {
 // ModelAlias is the public model registry entry. Provider and upstreamModel
 // are internal routing fields; Alias is the only client-visible identifier.
 type ModelAlias struct {
-	ID            string   `json:"id"`
-	Alias         string   `json:"alias"`
-	Provider      string   `json:"provider"`
-	UpstreamModel string   `json:"upstreamModel"`
-	ConnectionID  *string  `json:"connectionId,omitempty"`
-	IsActive      int      `json:"isActive"`
-	Capabilities  []string `json:"capabilities,omitempty"`
-	CreatedAt     string   `json:"createdAt"`
-	UpdatedAt     string   `json:"updatedAt"`
+	ID               string   `json:"id"`
+	Alias            string   `json:"alias"`
+	Provider         string   `json:"provider"`
+	UpstreamModel    string   `json:"upstreamModel"`
+	ConnectionID     *string  `json:"connectionId,omitempty"`
+	IsActive         int      `json:"isActive"`
+	Capabilities     []string `json:"capabilities,omitempty"`
+	SystemPrompt     string   `json:"systemPrompt,omitempty"`
+	SystemPromptMode string   `json:"systemPromptMode,omitempty"`
+	CreatedAt        string   `json:"createdAt"`
+	UpdatedAt        string   `json:"updatedAt"`
 }
 
 // APIKey represents a gateway authorization key.
