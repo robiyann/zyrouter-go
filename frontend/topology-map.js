@@ -158,7 +158,6 @@ class DotMatrixGlobeController {
     this.oceanCore = null;
     this.graticule = null;
     this.atmosphereMesh = null;
-    this.innerGlowMesh = null;
 
     this.nodesGroup = new THREE.Group();
     this.arcsGroup = new THREE.Group();
@@ -170,6 +169,11 @@ class DotMatrixGlobeController {
     this.activePulses = [];
     this.activeRipples = [];
     this.overlayPins = [];
+    this.overlayPinNodes = [];
+    this._tmpWorld = new THREE.Vector3();
+    this._tmpNorm = new THREE.Vector3();
+    this._tmpToCam = new THREE.Vector3();
+    this._tmpProj = new THREE.Vector3();
     this.selectedRoute = null;
     this.mapData = {};
     this.filterModel = 'all';
@@ -516,12 +520,21 @@ class DotMatrixGlobeController {
     this.targetRotX = Math.max(-0.78, Math.min(0.78, (Number(lat || 0) * Math.PI) / 210));
   }
 
+  _disposeObjectTree(obj) {
+    if (!obj) return;
+    const visit = (node) => {
+      node.geometry?.dispose?.();
+      if (Array.isArray(node.material)) node.material.forEach((m) => m.dispose?.());
+      else node.material?.dispose?.();
+    };
+    if (typeof obj.traverse === 'function') obj.traverse(visit);
+    else visit(obj);
+  }
+
   _clearGroup(group) {
     while (group.children.length > 0) {
       const child = group.children.pop();
-      child.geometry?.dispose?.();
-      if (Array.isArray(child.material)) child.material.forEach((m) => m.dispose?.());
-      else child.material?.dispose?.();
+      this._disposeObjectTree(child);
     }
   }
 
@@ -775,7 +788,9 @@ class DotMatrixGlobeController {
   _updateOverlayLabels() {
     if (!this.overlayEl || this.isOverviewHero) return;
     if (!this.overlayPins.length) {
-      if (this.overlayEl.innerHTML) this.overlayEl.innerHTML = '';
+      for (const node of this.overlayPinNodes) {
+        if (node.style.display !== 'none') node.style.display = 'none';
+      }
       return;
     }
 
@@ -783,19 +798,17 @@ class DotMatrixGlobeController {
     const h = this.canvas.clientHeight;
     if (!w || !h) return;
 
-    const camDir = new THREE.Vector3();
-    this.camera.getWorldDirection(camDir);
-    const html = [];
     const placed = [];
+    let activeIdx = 0;
 
     for (const pin of this.overlayPins) {
-      const localPos = latLonToVector3(pin.lat, pin.lon, 1.03);
-      const worldPos = localPos.clone().applyMatrix4(this.worldGroup.matrixWorld);
-      const normal = worldPos.clone().normalize();
-      const toCam = this.camera.position.clone().sub(worldPos).normalize();
+      const localPos = pin._localVec || (pin._localVec = latLonToVector3(pin.lat, pin.lon, 1.03));
+      const worldPos = this._tmpWorld.copy(localPos).applyMatrix4(this.worldGroup.matrixWorld);
+      const normal = this._tmpNorm.copy(worldPos).normalize();
+      const toCam = this._tmpToCam.copy(this.camera.position).sub(worldPos).normalize();
       if (normal.dot(toCam) < 0.22) continue;
 
-      const proj = worldPos.clone().project(this.camera);
+      const proj = this._tmpProj.copy(worldPos).project(this.camera);
       if (proj.z > 1) continue;
       const sx = (proj.x * 0.5 + 0.5) * w;
       const sy = (-proj.y * 0.5 + 0.5) * h;
@@ -806,12 +819,26 @@ class DotMatrixGlobeController {
       if (collides) continue;
       placed.push({ x: sx, y: sy });
 
-      html.push(
-        `<div class="topo3d-pin is-${pin.kind}" style="left:${sx.toFixed(1)}px;top:${sy.toFixed(1)}px;">${escapeSafe(pin.label)}</div>`
-      );
+      let el = this.overlayPinNodes[activeIdx];
+      if (!el || el.parentElement !== this.overlayEl) {
+        el = document.createElement('div');
+        this.overlayEl.appendChild(el);
+        this.overlayPinNodes[activeIdx] = el;
+      }
+      const nextClass = `topo3d-pin is-${pin.kind}`;
+      if (el.className !== nextClass) el.className = nextClass;
+      const label = String(pin.label || '');
+      if (el.textContent !== label) el.textContent = label;
+      if (el.style.display === 'none') el.style.display = '';
+      el.style.left = `${sx.toFixed(1)}px`;
+      el.style.top = `${sy.toFixed(1)}px`;
+      activeIdx += 1;
     }
 
-    this.overlayEl.innerHTML = html.join('');
+    for (let i = activeIdx; i < this.overlayPinNodes.length; i += 1) {
+      const node = this.overlayPinNodes[i];
+      if (node && node.style.display !== 'none') node.style.display = 'none';
+    }
   }
 
   _loop(now) {
@@ -847,8 +874,7 @@ class DotMatrixGlobeController {
           p.t = 0;
         } else {
           this.pulsesGroup.remove(p.mesh);
-          p.mesh.geometry?.dispose?.();
-          p.mesh.material?.dispose?.();
+          this._disposeObjectTree(p.mesh);
           this.activePulses.splice(i, 1);
           continue;
         }

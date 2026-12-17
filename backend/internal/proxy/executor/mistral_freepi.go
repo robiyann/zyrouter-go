@@ -4,21 +4,42 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"runtime"
+	"regexp"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
+	"zyrouter/backend/internal/log"
 	"zyrouter/backend/internal/proxy"
 )
 
-const defaultFreePiClientVersion = "0.6.28"
+const (
+	defaultFreePiClientVersion = "0.6.28"
+	defaultMistralVibeVersion  = "3.1.4"
+	defaultMistralVibeOS       = "windows"
+	defaultMistralVibeArch     = "amd64"
+	defaultMistralPoolCooldown = 210 * time.Second // 3m30s cooldown on Vibe pool before re-probing $300 quota
+	mistralBase62Alphabet      = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+)
+
+var (
+	mistralQuotaErrPattern = regexp.MustCompile(`(?i)(quota|allowance|credit|billing|exceed|exhaust|limit reached|insufficient|payment)`)
+	// mistralAccountSessions keeps a stable session_id UUID per Mistral connection
+	// across the lifetime of the process, matching mistral-bridge's MistralAccount.SessionID.
+	mistralAccountSessions sync.Map // key: accountKey -> string (UUID)
+	// mistralPoolDownUntil tracks per-account pool quota cooldowns ("<accountKey>:<pool>" -> unixMilli).
+	mistralPoolDownUntil sync.Map
+)
 
 var allowedMistralFreePiParams = map[string]bool{
 	"model":               true,
@@ -55,12 +76,37 @@ var mistralThinkingSpecs = map[string]mistralThinkingSpec{
 		Efforts:       map[string]bool{"none": true, "low": true, "high": true, "xhigh": true, "max": true},
 		DefaultEffort: "high",
 	},
+	"deepseek-v4.1-flash": {
+		UpstreamID:    "deepseek-v4-1-flash-1017",
+		Efforts:       map[string]bool{"none": true, "low": true, "high": true, "xhigh": true, "max": true},
+		DefaultEffort: "high",
+	},
 	"deepseek-v4-1-flash-1017": {
 		UpstreamID:    "deepseek-v4-1-flash-1017",
 		Efforts:       map[string]bool{"none": true, "low": true, "high": true, "xhigh": true, "max": true},
 		DefaultEffort: "high",
 	},
+	"deepseek": {
+		UpstreamID:    "deepseek-v4-1-flash-1017",
+		Efforts:       map[string]bool{"none": true, "low": true, "high": true, "xhigh": true, "max": true},
+		DefaultEffort: "high",
+	},
 	"zai-glm-5-3-flash": {
+		UpstreamID:    "zai-glm-5-3-flash",
+		Efforts:       map[string]bool{"low": true, "high": true, "max": true},
+		DefaultEffort: "",
+	},
+	"glm-5-3-flash": {
+		UpstreamID:    "zai-glm-5-3-flash",
+		Efforts:       map[string]bool{"low": true, "high": true, "max": true},
+		DefaultEffort: "",
+	},
+	"glm-5.3-flash": {
+		UpstreamID:    "zai-glm-5-3-flash",
+		Efforts:       map[string]bool{"low": true, "high": true, "max": true},
+		DefaultEffort: "",
+	},
+	"glm": {
 		UpstreamID:    "zai-glm-5-3-flash",
 		Efforts:       map[string]bool{"low": true, "high": true, "max": true},
 		DefaultEffort: "",
@@ -86,26 +132,89 @@ var freePiModelSpecs = map[string]freePiExpectSpec{
 	"hy4-flash":           {UpstreamID: "hy4-flash", ExpectedID: "tencent/hy4-flash", Exact: true},
 }
 
-// ForwardMistral forwards requests to Mistral with pool-aware payload rewriting,
-// reasoning effort normalization, and OpenAI-compatible response normalization.
+// ForwardMistral forwards requests to Mistral with Vibe Pro ($300) -> API ($30)
+// dual-pool quota attribution, per-pool quota cooldown, reasoning effort
+// normalization, tool-ID hashing, and OpenAI-compatible response normalization.
 func ForwardMistral(w http.ResponseWriter, req *Request) error {
 	if req == nil || req.Config == nil {
 		return fmt.Errorf("ForwardMistral: missing request or provider config")
 	}
 
-	outBody, upstreamModel, err := prepareMistralRequest(req)
+	basePayload, upstreamModel, err := prepareMistralBasePayload(req)
 	if err != nil {
 		return err
 	}
-	_ = upstreamModel
 
 	ctx := req.Ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	resp, err := proxy.ForwardOpenAI(ctx, req.Client, req.Config, req.APIKey, outBody, req.IsStream)
-	if err != nil {
-		return normalizeMistralFreePiError("ForwardMistral upstream", err)
+
+	accountKey := mistralAccountKey(req)
+	pools := selectActiveMistralPools(accountKey, resolveMistralPoolOrder(req.ConnData))
+
+	var resp *http.Response
+	var lastErr error
+	for idx, pool := range pools {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		payload := make(map[string]any, len(basePayload)+1)
+		for k, v := range basePayload {
+			payload[k] = v
+		}
+		if pool == "vibe" {
+			payload["metadata"] = buildMistralVibeMetadata(req, accountKey)
+		} else {
+			delete(payload, "metadata")
+		}
+		outBody, mErr := json.Marshal(payload)
+		if mErr != nil {
+			return fmt.Errorf("marshal mistral body: %w", mErr)
+		}
+
+		attemptResp, attemptErr := proxy.ForwardOpenAI(ctx, req.Client, req.Config, req.APIKey, outBody, req.IsStream)
+		if attemptErr == nil {
+			resp = attemptResp
+			break
+		}
+
+		normErr := normalizeMistralFreePiError("ForwardMistral upstream", attemptErr)
+		lastErr = normErr
+
+		var ue *proxy.UpstreamError
+		if errors.As(normErr, &ue) && ue != nil {
+			// 429 / 402 / 403 fail over to the next pool in POOL_ORDER (vibe -> apikey/Studio).
+			// Only the "vibe" sub-pool is placed into the 3m30s cooldown on quota exhaustion;
+			// the Mistral API key itself stays active on Studio ("apikey") without locking the account.
+			if ue.StatusCode == http.StatusTooManyRequests ||
+				ue.StatusCode == http.StatusPaymentRequired ||
+				ue.StatusCode == http.StatusForbidden {
+				if pool == "vibe" && isMistralQuotaExhausted(ue.Body) {
+					setMistralPoolCooldown(accountKey, "vibe", defaultMistralPoolCooldown)
+				}
+				if idx+1 < len(pools) {
+					log.Warn("mistral", "pool rejected request, failing over to secondary quota pool",
+						"fromPool", pool, "toPool", pools[idx+1], "status", ue.StatusCode, "model", upstreamModel)
+					continue
+				}
+			}
+			// 400 / 422 / 401 etc. are request or key errors and fail identically on every pool.
+			return normErr
+		}
+
+		// Transport/network failure before stream headers committed: try next pool if available.
+		if idx+1 < len(pools) && ctx.Err() == nil {
+			continue
+		}
+		return normErr
+	}
+
+	if resp == nil {
+		if lastErr != nil {
+			return lastErr
+		}
+		return fmt.Errorf("ForwardMistral: no upstream response")
 	}
 
 	var bodyCloser io.Closer = resp.Body
@@ -322,7 +431,294 @@ func normalizeMistralEffort(spec mistralThinkingSpec, raw string) string {
 	return "high"
 }
 
-func prepareMistralRequest(req *Request) ([]byte, string, error) {
+func toMistralToolID(id string) string {
+	id = strings.TrimSpace(id)
+	if len(id) == 9 {
+		allAlnum := true
+		for i := 0; i < len(id); i++ {
+			c := id[i]
+			if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+				allAlnum = false
+				break
+			}
+		}
+		if allAlnum {
+			return id
+		}
+	}
+	sum := sha256.Sum256([]byte(id))
+	var out [9]byte
+	for i := range out {
+		out[i] = mistralBase62Alphabet[int(sum[i])%len(mistralBase62Alphabet)]
+	}
+	return string(out[:])
+}
+
+func formatClientToolCallID(upstreamID string) string {
+	upstreamID = strings.TrimSpace(upstreamID)
+	if upstreamID == "" {
+		return "call_" + toMistralToolID(uuid.NewString())
+	}
+	if strings.HasPrefix(upstreamID, "call_") {
+		return upstreamID
+	}
+	return "call_" + upstreamID
+}
+
+func normalizeMistralToolsParam(raw any) []any {
+	list, ok := raw.([]any)
+	if !ok || len(list) == 0 {
+		return nil
+	}
+	out := make([]any, 0, len(list))
+	for _, item := range list {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		if typ, _ := m["type"].(string); typ == "function" && m["function"] != nil {
+			out = append(out, m)
+			continue
+		}
+		if name, _ := m["name"].(string); name != "" {
+			fn := map[string]any{"name": name}
+			if desc, ok := m["description"]; ok {
+				fn["description"] = desc
+			}
+			if schema, ok := m["input_schema"]; ok {
+				fn["parameters"] = schema
+			} else if params, ok := m["parameters"]; ok {
+				fn["parameters"] = params
+			}
+			out = append(out, map[string]any{
+				"type":     "function",
+				"function": fn,
+			})
+		}
+	}
+	return out
+}
+
+func normalizeMistralToolChoice(raw any) any {
+	switch v := raw.(type) {
+	case string:
+		return v
+	case map[string]any:
+		if typ, _ := v["type"].(string); typ == "function" && v["function"] != nil {
+			return v
+		}
+		if name, _ := v["name"].(string); name != "" {
+			return map[string]any{
+				"type":     "function",
+				"function": map[string]any{"name": name},
+			}
+		}
+		if typ, _ := v["type"].(string); typ != "" {
+			switch strings.ToLower(typ) {
+			case "any":
+				return "required"
+			case "auto", "none":
+				return strings.ToLower(typ)
+			}
+		}
+		return v
+	default:
+		return raw
+	}
+}
+
+func extractMistralTextOnly(content any) string {
+	switch c := content.(type) {
+	case string:
+		return c
+	case []any:
+		var parts []string
+		for _, item := range c {
+			m, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			typ, _ := m["type"].(string)
+			if typ == "thinking" || typ == "reasoning" {
+				continue
+			}
+			if typ == "text" || typ == "input_text" || typ == "output_text" || typ == "" {
+				if txt, ok := m["text"].(string); ok && txt != "" {
+					parts = append(parts, txt)
+				}
+			}
+		}
+		return strings.Join(parts, "")
+	default:
+		if c == nil {
+			return ""
+		}
+		b, err := json.Marshal(c)
+		if err != nil {
+			return ""
+		}
+		return string(b)
+	}
+}
+
+func normalizeMistralMessagesStrict(raw any) []any {
+	list, ok := raw.([]any)
+	if !ok {
+		return nil
+	}
+	var sysParts []string
+	var rest []any
+
+	for _, item := range list {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		role, _ := m["role"].(string)
+		role = strings.ToLower(strings.TrimSpace(role))
+
+		switch role {
+		case "system", "developer":
+			if txt := extractMistralTextOnly(m["content"]); strings.TrimSpace(txt) != "" {
+				sysParts = append(sysParts, txt)
+			}
+		case "assistant":
+			txt := extractMistralTextOnly(m["content"])
+			var normTCs []any
+			if rawTCs, ok := m["tool_calls"].([]any); ok && len(rawTCs) > 0 {
+				for _, tcItem := range rawTCs {
+					tcMap, ok := tcItem.(map[string]any)
+					if !ok {
+						continue
+					}
+					id, _ := tcMap["id"].(string)
+					if id == "" {
+						id = uuid.NewString()
+					}
+					fnMap := map[string]any{}
+					if fn, ok := tcMap["function"].(map[string]any); ok {
+						if name, ok := fn["name"].(string); ok {
+							fnMap["name"] = name
+						}
+						switch args := fn["arguments"].(type) {
+						case string:
+							fnMap["arguments"] = args
+						case nil:
+							fnMap["arguments"] = "{}"
+						default:
+							if b, err := json.Marshal(args); err == nil {
+								fnMap["arguments"] = string(b)
+							} else {
+								fnMap["arguments"] = "{}"
+							}
+						}
+					}
+					normTCs = append(normTCs, map[string]any{
+						"id":       toMistralToolID(id),
+						"type":     "function",
+						"function": fnMap,
+					})
+				}
+			}
+			if txt == "" && len(normTCs) == 0 {
+				continue
+			}
+			msg := map[string]any{
+				"role":    "assistant",
+				"content": txt,
+			}
+			if len(normTCs) > 0 {
+				msg["tool_calls"] = normTCs
+			}
+			if pfx, ok := m["prefix"].(bool); ok && pfx {
+				msg["prefix"] = true
+			}
+			rest = append(rest, msg)
+		case "tool", "function":
+			tcID, _ := m["tool_call_id"].(string)
+			if tcID == "" {
+				if name, ok := m["name"].(string); ok && name != "" {
+					tcID = name
+				} else {
+					tcID = "missing"
+				}
+			}
+			txt := extractMistralTextOnly(m["content"])
+			if txt == "" {
+				txt = "(empty)"
+			}
+			msg := map[string]any{
+				"role":         "tool",
+				"tool_call_id": toMistralToolID(tcID),
+				"content":      txt,
+			}
+			if name, ok := m["name"].(string); ok && name != "" {
+				msg["name"] = name
+			}
+			rest = append(rest, msg)
+		default:
+			var userContent any = m["content"]
+			if arr, isArr := userContent.([]any); isArr {
+				var parts []any
+				hasMedia := false
+				var textBuf strings.Builder
+				for _, sub := range arr {
+					sm, ok := sub.(map[string]any)
+					if !ok {
+						continue
+					}
+					typ, _ := sm["type"].(string)
+					switch typ {
+					case "text", "input_text":
+						if txt, ok := sm["text"].(string); ok {
+							textBuf.WriteString(txt)
+							parts = append(parts, map[string]any{"type": "text", "text": txt})
+						}
+					case "image_url":
+						hasMedia = true
+						parts = append(parts, map[string]any{"type": "image_url", "image_url": sm["image_url"]})
+					}
+				}
+				if !hasMedia {
+					userContent = textBuf.String()
+				} else {
+					userContent = parts
+				}
+			} else if _, isStr := userContent.(string); !isStr {
+				userContent = extractMistralTextOnly(userContent)
+			}
+			rest = append(rest, map[string]any{
+				"role":    "user",
+				"content": userContent,
+			})
+		}
+	}
+
+	out := make([]any, 0, len(rest)+2)
+	if len(sysParts) > 0 {
+		out = append(out, map[string]any{
+			"role":    "system",
+			"content": strings.Join(sysParts, "\n\n"),
+		})
+	}
+	out = append(out, rest...)
+
+	if len(out) > 0 {
+		if last, ok := out[len(out)-1].(map[string]any); ok && last["role"] == "assistant" {
+			if _, hasTC := last["tool_calls"]; hasTC {
+				out = append(out, map[string]any{
+					"role":    "user",
+					"content": "Continue.",
+				})
+			} else {
+				last["prefix"] = true
+			}
+		}
+	}
+	return out
+}
+
+func prepareMistralBasePayload(req *Request) (map[string]any, string, error) {
 	var rawMap map[string]any
 	if err := json.Unmarshal(req.Body, &rawMap); err != nil {
 		return nil, "", fmt.Errorf("parse mistral body: %w", err)
@@ -337,6 +733,26 @@ func prepareMistralRequest(req *Request) ([]byte, string, error) {
 
 	rawEffort := extractRawEffort(rawMap)
 	out := scrubChatParams(rawMap)
+	delete(out, "metadata")
+
+	if rf, ok := out["response_format"].(map[string]any); ok {
+		if typ, _ := rf["type"].(string); typ == "json_schema" && rf["json_schema"] == nil {
+			out["response_format"] = map[string]any{"type": "json_object"}
+		}
+	}
+	if _, hasTools := out["tools"]; hasTools {
+		if tools := normalizeMistralToolsParam(out["tools"]); len(tools) > 0 {
+			out["tools"] = tools
+		} else {
+			delete(out, "tools")
+		}
+	}
+	if tc, hasTC := out["tool_choice"]; hasTC {
+		out["tool_choice"] = normalizeMistralToolChoice(tc)
+	}
+	if rawMsgs, ok := rawMap["messages"]; ok {
+		out["messages"] = normalizeMistralMessagesStrict(rawMsgs)
+	}
 
 	upstreamModel := requestedModel
 	if spec, ok := mistralThinkingSpecs[lowerModel]; ok {
@@ -360,34 +776,144 @@ func prepareMistralRequest(req *Request) ([]byte, string, error) {
 		}
 	}
 	out["model"] = upstreamModel
-
-	if isMistralVibePool(req.ConnData) {
-		out["metadata"] = buildMistralVibeMetadata(req)
-	}
-
-	b, err := json.Marshal(out)
-	if err != nil {
-		return nil, "", fmt.Errorf("marshal mistral body: %w", err)
-	}
-	return b, upstreamModel, nil
+	return out, upstreamModel, nil
 }
 
-func isMistralVibePool(connData map[string]any) bool {
-	if connData == nil {
-		return false
-	}
-	for _, key := range []string{"poolMode", "mistralPool", "pool", "authMode"} {
-		if val, ok := connData[key].(string); ok && strings.EqualFold(strings.TrimSpace(val), "vibe") {
-			return true
+// resolveMistralPoolOrder determines the quota pool order for a Mistral connection.
+// Per mistral-bridge.md, the default order is ["vibe", "apikey"]: deduct the $300
+// Vibe Pro quota first, and fall back to the $30 API quota only if Vibe rejects.
+//   - "vibe,apikey" / "auto" / "" (unset): ["vibe", "apikey"]
+//   - "vibe" / "vibe-only":               ["vibe"] (strict $300 Vibe only)
+//   - "apikey" / "api" / "studio":        ["apikey"] ($30 API/Studio only)
+//   - "apikey,vibe":                      ["apikey", "vibe"]
+func resolveMistralPoolOrder(connData map[string]any) []string {
+	rawMode := ""
+	if connData != nil {
+		for _, key := range []string{"poolMode", "mistralPool", "pool", "authMode"} {
+			if val, ok := connData[key].(string); ok && strings.TrimSpace(val) != "" {
+				rawMode = strings.ToLower(strings.TrimSpace(val))
+				break
+			}
 		}
 	}
-	return false
+	switch rawMode {
+	case "", "auto", "vibe,apikey", "vibe+apikey":
+		return []string{"vibe", "apikey"}
+	case "vibe", "vibe-only", "vibe_code":
+		return []string{"vibe"}
+	case "apikey", "api", "api_key", "studio", "standard":
+		return []string{"apikey"}
+	case "apikey,vibe", "api,vibe":
+		return []string{"apikey", "vibe"}
+	default:
+		var pools []string
+		seen := map[string]bool{}
+		for _, part := range strings.Split(rawMode, ",") {
+			p := strings.TrimSpace(part)
+			if p == "api" || p == "studio" {
+				p = "apikey"
+			}
+			if (p == "vibe" || p == "apikey") && !seen[p] {
+				seen[p] = true
+				pools = append(pools, p)
+			}
+		}
+		if len(pools) > 0 {
+			return pools
+		}
+		return []string{"vibe", "apikey"}
+	}
 }
 
-func buildMistralVibeMetadata(req *Request) map[string]any {
-	vibeOS := runtime.GOOS
-	vibeArch := runtime.GOARCH
-	vibeVersion := "1.0.0"
+func mistralAccountKey(req *Request) string {
+	if req != nil {
+		if cid := strings.TrimSpace(req.ConnectionID); cid != "" {
+			return cid
+		}
+		if key := strings.TrimSpace(req.APIKey); key != "" {
+			sum := sha256.Sum256([]byte(key))
+			return "key-" + hex.EncodeToString(sum[:8])
+		}
+	}
+	return "default"
+}
+
+func selectActiveMistralPools(accountKey string, configured []string) []string {
+	if len(configured) <= 1 {
+		return configured
+	}
+	nowMs := time.Now().UnixMilli()
+	var active []string
+	type downEntry struct {
+		pool  string
+		until int64
+	}
+	var cooling []downEntry
+	for _, p := range configured {
+		k := accountKey + ":" + p
+		if v, ok := mistralPoolDownUntil.Load(k); ok {
+			if until, ok2 := v.(int64); ok2 && until > nowMs {
+				cooling = append(cooling, downEntry{pool: p, until: until})
+				continue
+			}
+		}
+		active = append(active, p)
+	}
+	if len(active) > 0 {
+		return active
+	}
+	// If every configured pool is in cooldown, try all of them ordered by earliest cooldown expiry.
+	sort.Slice(cooling, func(i, j int) bool { return cooling[i].until < cooling[j].until })
+	out := make([]string, len(cooling))
+	for i, c := range cooling {
+		out[i] = c.pool
+	}
+	return out
+}
+
+func setMistralPoolCooldown(accountKey, pool string, dur time.Duration) {
+	if accountKey == "" || pool == "" || dur <= 0 {
+		return
+	}
+	mistralPoolDownUntil.Store(accountKey+":"+pool, time.Now().Add(dur).UnixMilli())
+}
+
+func resetMistralPoolCooldowns() {
+	mistralPoolDownUntil.Range(func(key, _ any) bool {
+		mistralPoolDownUntil.Delete(key)
+		return true
+	})
+}
+
+func isMistralQuotaExhausted(body []byte) bool {
+	msg := strings.ToLower(strings.TrimSpace(string(body)))
+	if msg == "" || strings.Contains(msg, "rate limit") {
+		return false
+	}
+	return mistralQuotaErrPattern.MatchString(msg)
+}
+
+func stableMistralSessionID(accountKey string) string {
+	if accountKey == "" {
+		accountKey = "default"
+	}
+	if existing, ok := mistralAccountSessions.Load(accountKey); ok {
+		if s, ok2 := existing.(string); ok2 && s != "" {
+			return s
+		}
+	}
+	fresh := uuid.NewString()
+	actual, _ := mistralAccountSessions.LoadOrStore(accountKey, fresh)
+	if s, ok := actual.(string); ok && s != "" {
+		return s
+	}
+	return fresh
+}
+
+func buildMistralVibeMetadata(req *Request, accountKey string) map[string]any {
+	vibeOS := defaultMistralVibeOS
+	vibeArch := defaultMistralVibeArch
+	vibeVersion := defaultMistralVibeVersion
 	sessionID := strings.TrimSpace(req.SessionID)
 
 	if req.ConnData != nil {
@@ -407,7 +933,7 @@ func buildMistralVibeMetadata(req *Request) map[string]any {
 		}
 	}
 	if sessionID == "" {
-		sessionID = uuid.NewString()
+		sessionID = stableMistralSessionID(accountKey)
 	}
 
 	return map[string]any{
@@ -712,6 +1238,9 @@ func normalizeToolCalls(raw any) ([]any, bool) {
 		tc, ok := item.(map[string]any)
 		if !ok {
 			continue
+		}
+		if id, ok := tc["id"].(string); ok && strings.TrimSpace(id) != "" {
+			tc["id"] = formatClientToolCallID(id)
 		}
 		fn, ok := tc["function"].(map[string]any)
 		if !ok {

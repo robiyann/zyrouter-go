@@ -2325,12 +2325,15 @@ class ThreeMultiverseTimeline {
 
     this.overlayEl.innerHTML = parts.join('');
     const coreBtn = this.overlayEl.querySelector('[data-mv-anchor="core"]');
+    const nexusEl = this.overlayEl.querySelector('[data-mv-anchor="nexus"]');
+    const ingressEls = [];
     if (coreBtn) {
       coreBtn.addEventListener('click', () => this.resetCamera());
     }
     this.overlayEl.querySelectorAll('[data-mv-ingress]').forEach((btn) => {
+      const idx = Number(btn.dataset.mvIngress);
+      ingressEls[idx] = btn;
       btn.addEventListener('click', () => {
-        const idx = Number(btn.dataset.mvIngress);
         const iv = this.ingressVisuals[idx];
         if (!iv) return;
         this.autoDrift = false;
@@ -2341,7 +2344,10 @@ class ThreeMultiverseTimeline {
         }
       });
     });
+    const branchEls = [];
     this.overlayEl.querySelectorAll('[data-mv-branch]').forEach((btn) => {
+      const bIdx = Number(btn.dataset.mvIdx);
+      if (Number.isFinite(bIdx)) branchEls[bIdx] = btn;
       btn.addEventListener('click', () => {
         const id = btn.dataset.mvBranch;
         const idx = this.branchVisuals.findIndex((v) => v.branch.id === id);
@@ -2355,6 +2361,7 @@ class ThreeMultiverseTimeline {
         }
       });
     });
+    this._tagDom = { core: coreBtn, nexus: nexusEl, ingress: ingressEls, branch: branchEls };
     this._projectOverlayTags();
   }
 
@@ -2364,51 +2371,55 @@ class ThreeMultiverseTimeline {
     const h = this.canvas.clientHeight;
     if (!w || !h) return;
 
+    const projVec = this._projVec || (this._projVec = new THREE.Vector3());
+    const coreVec = this._coreAnchorVec || (this._coreAnchorVec = new THREE.Vector3(-4.2, -0.52, 0.16));
+    const nexusVec = this._nexusAnchorVec || (this._nexusAnchorVec = new THREE.Vector3(-1.35, 0.06, 0.0));
+    const dom = this._tagDom || {};
+
     const placed = [];
     const placeEl = (el, worldVec, priority = false) => {
-      if (!el) return;
-      const proj = worldVec.clone().project(this.camera);
+      if (!el || !worldVec) return;
+      const proj = projVec.copy(worldVec).project(this.camera);
       if (proj.z > 1 || proj.z < -1) {
-        el.style.display = 'none';
+        if (el.style.display !== 'none') el.style.display = 'none';
         return;
       }
       const sx = (proj.x * 0.5 + 0.5) * w;
       const sy = (-proj.y * 0.5 + 0.5) * h;
       if (sx < 54 || sx > w - 54 || sy < 44 || sy > h - 38) {
-        el.style.display = 'none';
+        if (el.style.display !== 'none') el.style.display = 'none';
         return;
       }
       if (!priority) {
         const collides = placed.some((p) => Math.abs(p.x - sx) < 138 && Math.abs(p.y - sy) < 34);
         if (collides) {
-          el.style.display = 'none';
+          if (el.style.display !== 'none') el.style.display = 'none';
           return;
         }
       }
       placed.push({ x: sx, y: sy });
-      el.style.display = '';
+      if (el.style.display === 'none') el.style.display = '';
       el.style.left = `${sx.toFixed(1)}px`;
       el.style.top = `${sy.toFixed(1)}px`;
     };
 
-    placeEl(this.overlayEl.querySelector('[data-mv-anchor="core"]'), new THREE.Vector3(-4.2, -0.52, 0.16), true);
-    placeEl(this.overlayEl.querySelector('[data-mv-anchor="nexus"]'), new THREE.Vector3(-1.35, 0.06, 0.0), true);
+    placeEl(dom.core, coreVec, true);
+    placeEl(dom.nexus, nexusVec, true);
 
+    const ingressEls = dom.ingress || [];
     this.ingressVisuals.forEach((iv, idx) => {
-      const el = this.overlayEl.querySelector(`[data-mv-ingress="${idx}"]`);
-      placeEl(el, iv.tagAnchor, false);
+      placeEl(ingressEls[idx], iv.tagAnchor, false);
     });
 
+    const branchEls = dom.branch || [];
     const selectedIdx = this.branchVisuals.findIndex((v) => v.branch.id === this.selectedId);
     if (selectedIdx >= 0) {
-      const selEl = this.overlayEl.querySelector(`[data-mv-idx="${selectedIdx}"]`);
-      placeEl(selEl, this.branchVisuals[selectedIdx].tagAnchor, true);
+      placeEl(branchEls[selectedIdx], this.branchVisuals[selectedIdx].tagAnchor, true);
     }
 
     this.branchVisuals.forEach((v, idx) => {
       if (idx === selectedIdx) return;
-      const el = this.overlayEl.querySelector(`[data-mv-idx="${idx}"]`);
-      placeEl(el, v.tagAnchor, false);
+      placeEl(branchEls[idx], v.tagAnchor, false);
     });
   }
 

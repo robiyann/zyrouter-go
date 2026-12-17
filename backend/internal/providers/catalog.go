@@ -1049,11 +1049,3 @@ func init() {
 		OfficialProviderModels["google"] = gm
 	}
 }
-
-// GetOfficialModels returns the list of official models for a provider, or nil if not found.
-func GetOfficialModels(provider string) []string {
-	if m, ok := OfficialProviderModels[provider]; ok {
-		return m
-	}
-	return nil
-}

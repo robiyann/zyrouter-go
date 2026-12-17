@@ -51,123 +51,181 @@ func (h *ChatHandler) getBestConnection(provider string, connectionID string, ex
 			return nil, nil, fmt.Errorf("provider %q is disabled by ENABLED_PROVIDERS", conn.Provider)
 		}
 	} else {
-		connections, queryErr := h.Repo.GetProviderConnections(provider, true)
-		if queryErr != nil {
-			return nil, nil, fmt.Errorf("failed to query connections for %s: %w", provider, queryErr)
+		ordered, noAuthConn, noAuthData, selErr := h.selectOrderedConnections(provider, excludeIDs, model)
+		if selErr != nil {
+			return nil, nil, selErr
 		}
-		if len(connections) == 0 {
-			if cfg, ok := providers.KnownProviders[provider]; ok && (cfg.NoAuth || cfg.DefaultAPIKey != "") {
-				// Inject virtual connection for no-auth provider with optional proxy pool strategy from settings
-				apiKey := cfg.DefaultAPIKey
-				if apiKey == "" {
-					apiKey = "public"
-				}
-				connData := &ConnectionData{
-					APIKey:      apiKey,
-					AccessToken: apiKey,
-				}
-				settings, err := h.Repo.GetSettings()
-				if err == nil && settings != nil && settings.ProviderStrategies != nil {
-					if strat, ok := settings.ProviderStrategies[provider]; ok {
-						pickedID := strat.ProxyPoolID
-						if strat.RotateStrategy != "" && strat.RotateStrategy != "none" {
-							if pools, err := h.Repo.GetProxyPools(); err == nil && len(pools) > 0 {
-								var activePoolIDs []string
-								for _, p := range pools {
-									if p.IsActive == 1 {
-										activePoolIDs = append(activePoolIDs, p.ID)
-									}
-								}
-								if len(activePoolIDs) > 0 {
-									pickedID = h.pickRotatedProxyPool(provider, activePoolIDs, strat.RotateStrategy)
-								}
-							}
-						}
-						if pickedID != "" && pickedID != "__none__" {
-							connData.ProxyPoolID = pickedID
-						}
-					}
-				}
-				publicName := "Public"
-				conn := &models.ProviderConnection{
-					ID:       "noauth",
-					Provider: provider,
-					Name:     &publicName,
-					IsActive: 1,
-				}
-				h.applyProviderProxyStrategy(provider, connData)
-				return conn, connData, nil
-			}
-			return nil, nil, fmt.Errorf("no active connections for provider: %s", provider)
+		if noAuthConn != nil {
+			return noAuthConn, noAuthData, nil
 		}
+		conn = ordered[0]
+	}
 
-		excludeSet := make(map[string]bool, len(excludeIDs))
-		for _, id := range excludeIDs {
-			excludeSet[id] = true
-		}
+	connData, err := h.parseConnectionData(provider, conn)
+	if err != nil {
+		return nil, nil, err
+	}
+	return conn, connData, nil
+}
 
-		var available []*models.ProviderConnection
-		for _, c := range connections {
-			if excludeSet[c.ID] {
-				continue
+// selectOrderedConnections returns all unlocked, non-excluded active connections
+// for a provider ordered by the configured routing strategy (true ring rotation
+// for round-robin / sticky round-robin, or priority order otherwise). When a
+// known no-auth provider has zero DB rows, it synthesizes the virtual Public
+// connection once (applying proxy rotation exactly once).
+func (h *ChatHandler) selectOrderedConnections(provider string, excludeIDs []string, model string) ([]*models.ProviderConnection, *models.ProviderConnection, *ConnectionData, error) {
+	connections, queryErr := h.Repo.GetProviderConnections(provider, true)
+	if queryErr != nil {
+		return nil, nil, nil, fmt.Errorf("failed to query connections for %s: %w", provider, queryErr)
+	}
+	if len(connections) == 0 {
+		if cfg, ok := providers.KnownProviders[provider]; ok && (cfg.NoAuth || cfg.DefaultAPIKey != "") {
+			apiKey := cfg.DefaultAPIKey
+			if apiKey == "" {
+				apiKey = "public"
 			}
-			// Skip connections that have an active per-connection model lock
-			if model != "" {
-				if db.ConnectionModelLockedData(c.Data, model) {
-					continue
-				}
+			connData := &ConnectionData{
+				APIKey:      apiKey,
+				AccessToken: apiKey,
 			}
-			available = append(available, c)
+			publicName := "Public"
+			conn := &models.ProviderConnection{
+				ID:       "noauth",
+				Provider: provider,
+				Name:     &publicName,
+				IsActive: 1,
+			}
+			h.applyProviderProxyStrategy(provider, connData)
+			return nil, conn, connData, nil
 		}
-		if len(available) == 0 {
-			return nil, nil, fmt.Errorf("no available connections for provider: %s (all excluded)", provider)
-		}
+		return nil, nil, nil, fmt.Errorf("no active connections for provider: %s", provider)
+	}
 
-		// Check if provider has a specific routing/fallback strategy override (e.g. round-robin)
-		if strat, ok := h.getProviderStrategy(provider); ok && strat.FallbackStrategy != nil && *strat.FallbackStrategy == "round-robin" && len(available) > 1 {
-			limit := strat.StickyRoundRobinLimit
-			if limit <= 0 {
-				limit = 1
-			}
-			// Rotate connection selection across accounts
-			var connIDs []string
-			for _, a := range available {
-				connIDs = append(connIDs, a.ID)
-			}
-			strategyName := "round-robin"
-			if limit > 1 {
-				strategyName = "sticky"
-			}
-			rotatedIDs := h.applyComboStrategy(strategyName, connIDs, "prov-acc-"+provider, limit, true)
-			if len(rotatedIDs) > 0 {
-				targetID := rotatedIDs[0]
-				for _, a := range available {
-					if a.ID == targetID {
-						conn = a
-						break
-					}
-				}
-			}
-		}
+	excludeSet := make(map[string]bool, len(excludeIDs))
+	for _, id := range excludeIDs {
+		excludeSet[id] = true
+	}
 
-		if conn == nil {
-			conn = available[0]
+	available := make([]*models.ProviderConnection, 0, len(connections))
+	availByID := make(map[string]*models.ProviderConnection, len(connections))
+	for _, c := range connections {
+		if excludeSet[c.ID] {
+			continue
+		}
+		if model != "" && db.ConnectionModelLockedData(c.Data, model) {
+			continue
+		}
+		available = append(available, c)
+		availByID[c.ID] = c
+	}
+	if len(available) == 0 {
+		return nil, nil, nil, fmt.Errorf("no available connections for provider: %s (all excluded)", provider)
+	}
+
+	if strat, ok := h.getProviderStrategy(provider); ok && strat.FallbackStrategy != nil && *strat.FallbackStrategy == "round-robin" && len(available) > 1 {
+		limit := strat.StickyRoundRobinLimit
+		if limit <= 0 {
+			limit = 1
+		}
+		return h.rotateAvailableConnectionsRing(provider, connections, availByID, len(available), limit), nil, nil, nil
+	}
+
+	return available, nil, nil, nil
+}
+
+// rotateAvailableConnectionsRing rotates across the full stable provider ring
+// while skipping locked/excluded accounts without modulo skew, and returns the
+// full rotated failover sequence.
+func (h *ChatHandler) rotateAvailableConnectionsRing(
+	provider string,
+	ring []*models.ProviderConnection,
+	availByID map[string]*models.ProviderConnection,
+	availCount int,
+	stickyLimit int,
+) []*models.ProviderConnection {
+	n := len(ring)
+	h.stickyMu.Lock()
+	defer h.stickyMu.Unlock()
+	if h.stickyState == nil {
+		h.stickyState = make(map[string]*comboStickyState)
+	}
+	key := "prov-acc-" + provider
+	state, exists := h.stickyState[key]
+	if !exists {
+		state = &comboStickyState{}
+		h.stickyState[key] = state
+	}
+
+	servingIdx := state.Index % n
+	if servingIdx < 0 {
+		servingIdx = 0
+	}
+	// If the current ring pointer landed on a locked/excluded account, advance to
+	// the next available slot on the ring and start a fresh sticky streak.
+	if _, ok := availByID[ring[servingIdx].ID]; !ok {
+		for step := 1; step < n; step++ {
+			cand := (servingIdx + step) % n
+			if _, ok := availByID[ring[cand].ID]; ok {
+				servingIdx = cand
+				state.Index = cand
+				state.ConsecutiveUseCount = 0
+				break
+			}
 		}
 	}
 
+	state.ConsecutiveUseCount++
+	if state.ConsecutiveUseCount >= stickyLimit {
+		nextIdx := servingIdx
+		for step := 1; step <= n; step++ {
+			cand := (servingIdx + step) % n
+			if _, ok := availByID[ring[cand].ID]; ok {
+				nextIdx = cand
+				break
+			}
+		}
+		state.Index = nextIdx
+		state.ConsecutiveUseCount = 0
+	}
+	state.ServingIndex = servingIdx
+
+	ordered := make([]*models.ProviderConnection, 0, availCount)
+	for step := 0; step < n; step++ {
+		c := ring[(servingIdx+step)%n]
+		if _, ok := availByID[c.ID]; ok {
+			ordered = append(ordered, c)
+		}
+	}
+	return ordered
+}
+
+func (h *ChatHandler) parseConnectionData(provider string, conn *models.ProviderConnection) (*ConnectionData, error) {
 	var connData ConnectionData
-	if conn.Data != "" {
+	if conn != nil && conn.Data != "" {
 		if err := json.Unmarshal([]byte(conn.Data), &connData); err != nil {
-			return nil, nil, fmt.Errorf("failed to parse connection data: %w", err)
+			return nil, fmt.Errorf("failed to parse connection data: %w", err)
+		}
+		// Preserve top-level provider-specific fields (e.g. Mistral poolMode, vibeVersion,
+		// sessionId, FreePi clientVersion) even if saved at top level of conn.Data instead
+		// of nested under providerSpecificData.
+		var rawMap map[string]any
+		if json.Unmarshal([]byte(conn.Data), &rawMap) == nil && len(rawMap) > 0 {
+			for _, k := range []string{"poolMode", "mistralPool", "pool", "authMode", "vibeVersion", "vibeOS", "vibeArch", "sessionId", "clientVersion"} {
+				if v, ok := rawMap[k]; ok && v != nil {
+					if connData.ProviderSpecificData == nil {
+						connData.ProviderSpecificData = make(map[string]any)
+					}
+					if _, exists := connData.ProviderSpecificData[k]; !exists {
+						connData.ProviderSpecificData[k] = v
+					}
+				}
+			}
 		}
 	}
 	// Provider-level proxy settings are inherited by normal authenticated
-	// connections as well as the virtual no-auth connection. Previously this
-	// inheritance only happened in the no-auth branch, so OpenCode connections
-	// silently fell back to the default direct HTTP client.
+	// connections as well as the virtual no-auth connection.
 	h.applyProviderProxyStrategy(provider, &connData)
-
-	return conn, &connData, nil
+	return &connData, nil
 }
 
 func (h *ChatHandler) applyProviderProxyStrategy(provider string, connData *ConnectionData) {

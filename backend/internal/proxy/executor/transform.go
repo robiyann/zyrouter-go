@@ -3,8 +3,8 @@ package executor
 import (
 	"encoding/json"
 	"fmt"
-	"zyrouter/backend/internal/log"
 	"strings"
+	"zyrouter/backend/internal/log"
 )
 
 // ExtractSimpleText extracts text from json.RawMessage (string or array[text]).
@@ -470,4 +470,3 @@ func InjectReasoningContent(body []byte, provider string) []byte {
 	}
 	return newBody
 }
-

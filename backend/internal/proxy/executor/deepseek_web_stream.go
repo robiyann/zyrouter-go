@@ -1,4 +1,4 @@
-﻿package executor
+package executor
 
 import (
 	"encoding/json/jsontext"

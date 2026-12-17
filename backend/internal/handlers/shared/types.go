@@ -1,6 +1,8 @@
 package shared
 
 import (
+	"bytes"
+
 	"zyrouter/backend/internal/proxy"
 )
 
@@ -55,14 +57,27 @@ type UsageLogInfo struct {
 const ResponseCaptureMax = 100_000
 
 // ResponseBuf is a size-capped buffer for captured response content.
-// It implements io.Writer and keeps only the first ResponseCaptureMax bytes.
+// It implements io.Writer and keeps only the first ResponseCaptureMax bytes,
+// while continuing to observe terminal SSE sentinels past the capture cap.
 type ResponseBuf struct {
-	buf  []byte
-	done bool
+	buf                    []byte
+	done                   bool
+	sawTerminal            bool
+	sawUpstreamUnavailable bool
 }
 
-// Write appends p up to the cap, dropping anything beyond it.
+// Write appends p up to the cap, dropping anything beyond it, while tracking
+// terminal SSE completion markers ([DONE] / message_stop) across the full stream.
 func (b *ResponseBuf) Write(p []byte) (int, error) {
+	if len(p) > 0 {
+		if bytes.Contains(p, []byte("upstream_unavailable")) {
+			b.sawUpstreamUnavailable = true
+			b.sawTerminal = false
+		} else if !b.sawUpstreamUnavailable && !b.sawTerminal &&
+			(bytes.Contains(p, []byte("[DONE]")) || bytes.Contains(p, []byte("message_stop"))) {
+			b.sawTerminal = true
+		}
+	}
 	if b.done {
 		return len(p), nil
 	}
@@ -80,6 +95,20 @@ func (b *ResponseBuf) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// SawTerminalSentinel reports whether a terminal SSE sentinel ([DONE] or
+// message_stop) was delivered without an upstream_unavailable error frame,
+// even when the stream exceeded ResponseCaptureMax.
+func (b *ResponseBuf) SawTerminalSentinel() bool {
+	if b.sawUpstreamUnavailable {
+		return false
+	}
+	if b.sawTerminal {
+		return true
+	}
+	return (bytes.Contains(b.buf, []byte("[DONE]")) || bytes.Contains(b.buf, []byte("message_stop"))) &&
+		!bytes.Contains(b.buf, []byte("upstream_unavailable"))
+}
+
 // String returns the captured content.
 func (b *ResponseBuf) String() string {
 	return string(b.buf)
@@ -89,6 +118,7 @@ func (b *ResponseBuf) String() string {
 func (b *ResponseBuf) Bytes() []byte {
 	return b.buf
 }
+
 // StreamMetrics captures timing and content during a proxied stream.
 type StreamMetrics struct {
 	TTFT        int64       // ms from request start to first chunk

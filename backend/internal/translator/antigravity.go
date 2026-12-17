@@ -2,8 +2,8 @@ package translator
 
 import (
 	"encoding/json"
-	"os"
 	"fmt"
+	"os"
 	"regexp"
 	"strings"
 	"time"

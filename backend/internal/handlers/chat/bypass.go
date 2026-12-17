@@ -160,8 +160,8 @@ func handleBypassRequest(w http.ResponseWriter, body []byte, model string, isStr
 			"model":   model,
 			"choices": []map[string]any{
 				{
-					"index": 0,
-					"delta":       map[string]any{},
+					"index":         0,
+					"delta":         map[string]any{},
 					"finish_reason": "stop",
 				},
 			},

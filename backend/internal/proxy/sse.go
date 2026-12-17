@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"zyrouter/backend/internal/translator"
 )
 
 const safeUpstreamErrorMessage = "Upstream service unavailable."
@@ -26,8 +28,16 @@ func SafeSSEErrorFrame() []byte {
 // IsErrorPayload reports whether a decoded upstream JSON payload represents an
 // error response, including providers that incorrectly return it with HTTP 200.
 func IsErrorPayload(payload []byte) bool {
+	trimmed := bytes.TrimSpace(payload)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return false
+	}
+	// Fast-path: skip JSON unmarshaling on normal token deltas that contain no "error" token.
+	if !bytes.Contains(trimmed, []byte("error")) && !bytes.Contains(trimmed, []byte("Error")) && !bytes.Contains(trimmed, []byte("ERROR")) {
+		return false
+	}
 	var obj map[string]any
-	if json.Unmarshal(bytes.TrimSpace(payload), &obj) != nil || obj == nil {
+	if json.Unmarshal(trimmed, &obj) != nil || obj == nil {
 		return false
 	}
 	if _, ok := obj["error"]; ok {
@@ -42,6 +52,31 @@ func IsErrorPayload(payload []byte) bool {
 		return true
 	}
 	return false
+}
+
+// CaptureSSEUsage inspects a passthrough SSE frame and records OpenAI-compatible
+// usage fields into ctx when present, avoiding inaccurate raw-byte token estimation.
+func CaptureSSEUsage(ctx context.Context, frame []byte) {
+	if ctx == nil || !bytes.Contains(frame, []byte(`"usage"`)) {
+		return
+	}
+	for _, rawLine := range bytes.Split(frame, []byte("\n")) {
+		line := bytes.TrimSpace(rawLine)
+		if !bytes.HasPrefix(line, []byte("data:")) {
+			continue
+		}
+		payload := bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:")))
+		if len(payload) == 0 || payload[0] != '{' || !bytes.Contains(payload, []byte(`"usage"`)) {
+			continue
+		}
+		var env struct {
+			Usage *translator.OpenAIUsage `json:"usage"`
+		}
+		if err := json.Unmarshal(payload, &env); err == nil && env.Usage != nil &&
+			(env.Usage.PromptTokens > 0 || env.Usage.CompletionTokens > 0) {
+			translator.SetUsage(ctx, env.Usage)
+		}
+	}
 }
 
 func sanitizeSSEEvent(lines []string) ([]byte, bool) {
@@ -124,7 +159,11 @@ func SSECopy(w http.ResponseWriter, upstream io.Reader, flusher http.Flusher, on
 					break
 				}
 				line := strings.TrimSuffix(string(pending[:idx]), "\r")
-				pending = pending[idx+1:]
+				if idx+1 == len(pending) {
+					pending = pending[:0]
+				} else {
+					pending = pending[idx+1:]
+				}
 				if line == "" {
 					flushErr := flushEvent()
 					if flushErr == io.EOF || sawDone {

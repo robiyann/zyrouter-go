@@ -102,9 +102,9 @@ func collectPanel(ctx context.Context, calls []func() *fusionResult, ft FusionTu
 	ch := make(chan pair, n)
 
 	for i, call := range calls {
-		go func(idx int) {
-			ch <- pair{idx, call()}
-		}(i)
+		go func(idx int, fn func() *fusionResult) {
+			ch <- pair{idx, fn()}
+		}(i, call)
 	}
 
 	hardTimer := time.NewTimer(time.Duration(ft.PanelHardTimeoutMs) * time.Millisecond)
@@ -157,8 +157,13 @@ func (h *ChatHandler) makePanelCall(ctx context.Context, body []byte, entry stri
 		var connID string
 		var connData *ConnectionData
 		if cfg, ok := providers.KnownProviders[modelInfo.Provider]; ok && (cfg.NoAuth || cfg.DefaultAPIKey != "") {
-			connData = &ConnectionData{
-				APIKey: cfg.DefaultAPIKey,
+			if connObj, cData, gErr := h.getBestConnection(modelInfo.Provider, "", nil, modelInfo.Model); gErr == nil && connObj != nil && cData != nil {
+				connID = connObj.ID
+				connData = cData
+			} else {
+				connData = &ConnectionData{
+					APIKey: cfg.DefaultAPIKey,
+				}
 			}
 		} else {
 			conn, cData, err := h.getBestConnection(modelInfo.Provider, modelInfo.ConnectionID, nil, modelInfo.Model)

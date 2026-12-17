@@ -837,19 +837,19 @@ html[data-theme="light"] .zy-hero-stage {
   transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
 }
 
-.zy-stream-list .overview-event-left,
-.zy-stream-list .overview-event-right {
+.zy-stream-list .overview-event-main,
+.zy-stream-list .overview-event-meta {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
 }
 
-.zy-stream-list .overview-event-left {
+.zy-stream-list .overview-event-main {
   flex: 1 1 auto;
 }
 
-.zy-stream-list .overview-event-right {
+.zy-stream-list .overview-event-meta {
   flex-shrink: 0;
 }
 

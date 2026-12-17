@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	mathrand "math/rand/v2"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -90,10 +91,16 @@ func (r *Repo) GetProxyPool(poolID string) (*ProxyPool, error) {
 	return pool, nil
 }
 
-// NextURL returns the next proxy URL using round-robin selection.
+// NextURL returns the next proxy URL using the pool's configured selection strategy.
 func (p *ProxyPool) NextURL() string {
 	if len(p.URLs) == 0 {
 		return ""
+	}
+	if len(p.URLs) == 1 {
+		return p.URLs[0]
+	}
+	if p.Strategy == "random" {
+		return p.URLs[mathrand.IntN(len(p.URLs))]
 	}
 	target := p.counter
 	if target == nil {

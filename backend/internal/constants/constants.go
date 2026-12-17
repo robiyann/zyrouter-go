@@ -9,13 +9,13 @@ const (
 
 // HTTP Headers
 const (
-	HeaderAuthorization   = "Authorization"
-	HeaderContentType     = "Content-Type"
-	HeaderCacheControl    = "Cache-Control"
-	HeaderConnection      = "Connection"
-	HeaderAccept          = "Accept"
-	HeaderXAPIKey         = "X-API-Key"
-	HeaderUserAgent       = "User-Agent"
+	HeaderAuthorization = "Authorization"
+	HeaderContentType   = "Content-Type"
+	HeaderCacheControl  = "Cache-Control"
+	HeaderConnection    = "Connection"
+	HeaderAccept        = "Accept"
+	HeaderXAPIKey       = "X-API-Key"
+	HeaderUserAgent     = "User-Agent"
 )
 
 // Auth token prefix for header value (includes trailing space)
@@ -62,6 +62,6 @@ const (
 
 // Buffer Sizes
 const (
-	StreamReadBuffer     = 4096 // 4 KB read buffer for streaming
+	StreamReadBuffer     = 4096     // 4 KB read buffer for streaming
 	MaxUpstreamBodyBytes = 10 << 20 // 10MB cap for upstream response reads
 )

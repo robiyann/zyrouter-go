@@ -70,8 +70,8 @@ type GeminiFunctionCall struct {
 const DefaultThinkingSignature = "EuwGCukGAXLI2nxwZIq54WWSoL/YN0P3TsDZ7zRnLi8g0S4aVr2HUGxvaHKySuY6HAVzcE0GPGjXrytLIldxthSvfxgUlJh6Qa9Z+Oj5QZBlYdg6HaJ6yuY5R7waE6rdwBsRf7Ft2j3DJ9rMi9qhWFqApewYtPhls3VHtuvND3l8Rm09+lbAXQs6KKWEWrxNLKTBkfpMgXhRERc/TQRMZu1twAablm6/Zk1tsYRvfWKLsNbeKF+CCojJdXJKvnR/8Ouuoa+Y2Ti20hcW7aZIIjZDFYPU//k6Ybmhg69J/imbFai2ckhfLaisqdDkdoIiBJScTOUvYqP6AE9d4MsydSC+UlhIMk4hoP76R8vUSCZRMkjOaDXstf/QoVZKbt94wyRZgAJ1G0BqI8L5ow86kLpA4wJEtxsRGymOE4bKUvApveBakYDNM9APkf+LbtbzWSseGjoZcSlycF9iN8Q2XNYKRrHbv3Lr5Y8JjdH/5y/6SHkNehTEZugaeGnSPSyCTWto1kQgHpxdWmhkLfJGNUGLmue7Mesj4TSms4J33mRpYVhNB/J333FCqIP0hr/E7BkkjEn7yZ4X7SQlh+xKPurapsnHRwiKmtsilmEFrnTE9iQr+pMr6M29qqFNv1tr5yumbaJw8JW9sB15tNsRv+dW6BjNanbsKz7HCgKUBc8tGy+7YuhXzAfViyRefcjK7eZW0Fbyt7AbybJTKz78W8NH7ye6LAwzOebXpeZ4D43fNIt8bKh26qgduSQv/7o+pAflkuqHZ99YWgHQ8h8OkZFi3eOiSYjsjhdZ/czWOdoPI/OnqIldzMPF5YlrKBLFX8VhRKVmqgsmWf5PHGulHhMkVlS+XG2UIseGy69ARa93D78Gsa+1n1kJr7EEB7Rh+27vUMxVYLdz1yMSvE5nalTAlg/ZeG8+XQ0cHuAI3KbQpHW2Q++RdXfm5JzD5WdJZUU+Zn8t8UUn85BH4RxZLeE0qJikgSsKoYVBc6YhiMjhPgkR95ReimY4Z0xCJdRo1gjexOFeODZMpQF6Yxnoic7IrdgsFA3iePTbFnPp3IAM1fAThWhXJUn3QInUOTd5o1qmTmn6REbL15g/JQNl+dqUoPkhleeb2V3kjqp1okmO3wMZbPknR3S1LZNmlS72/iBQUm+n2b/RCn4PjmM2"
 
 type GeminiFunctionResp struct {
-	Name     string           `json:"name"`
-	Response *GeminiFuncResp  `json:"response,omitempty"`
+	Name     string          `json:"name"`
+	Response *GeminiFuncResp `json:"response,omitempty"`
 }
 
 type GeminiFuncResp struct {
@@ -112,8 +112,8 @@ type GeminiRequest struct {
 // GeminiResponse is the Gemini API response body (non-stream).
 type GeminiResponse struct {
 	Candidates []struct {
-		Content       *GeminiContent `json:"content,omitempty"`
-		FinishReason  string         `json:"finishReason,omitempty"`
+		Content      *GeminiContent `json:"content,omitempty"`
+		FinishReason string         `json:"finishReason,omitempty"`
 	} `json:"candidates"`
 	UsageMetadata *struct {
 		PromptTokenCount        int `json:"promptTokenCount"`
@@ -134,8 +134,8 @@ type GeminiStreamChunk struct {
 		Index        int            `json:"index"`
 	} `json:"candidates"`
 	UsageMetadata *struct {
-		PromptTokenCount       int `json:"promptTokenCount"`
-		CandidatesTokenCount   int `json:"candidatesTokenCount"`
+		PromptTokenCount        int `json:"promptTokenCount"`
+		CandidatesTokenCount    int `json:"candidatesTokenCount"`
 		CachedContentTokenCount int `json:"cachedContentTokenCount,omitempty"`
 	} `json:"usageMetadata,omitempty"`
 }
@@ -162,11 +162,11 @@ func TranslateOpenAIToGemini(openaiBody []byte) ([]byte, error) {
 
 	// Parse messages
 	var msgs []struct {
-		Role             string                 `json:"role"`
-		Content          interface{}            `json:"content"`
-		ToolCalls        []OpenAIToolCall       `json:"tool_calls,omitempty"`
-		ToolCallID       string                 `json:"tool_call_id,omitempty"`
-		ReasoningContent string                 `json:"reasoning_content,omitempty"`
+		Role             string           `json:"role"`
+		Content          interface{}      `json:"content"`
+		ToolCalls        []OpenAIToolCall `json:"tool_calls,omitempty"`
+		ToolCallID       string           `json:"tool_call_id,omitempty"`
+		ReasoningContent string           `json:"reasoning_content,omitempty"`
 	}
 	if err := json.Unmarshal(oreq.Messages, &msgs); err != nil {
 		return nil, fmt.Errorf("parse messages: %w", err)
@@ -496,10 +496,10 @@ func TranslateGeminiResponseToOpenAI(geminiBody []byte) ([]byte, *OpenAIUsage, e
 		},
 	}
 	resp := map[string]interface{}{
-		"id":     fmt.Sprintf("chatcmpl-%d", time.Now().UnixNano()),
-		"object": "chat.completion",
+		"id":      fmt.Sprintf("chatcmpl-%d", time.Now().UnixNano()),
+		"object":  "chat.completion",
 		"created": time.Now().Unix(),
-		"model":  "gemini",
+		"model":   "gemini",
 		"choices": []map[string]interface{}{{
 			"index": 0,
 			"message": map[string]interface{}{
@@ -624,8 +624,8 @@ func TranslateGeminiChunkToOpenAI(chunk []byte, state *GeminiStreamState) ([]byt
 						"model":   state.Model,
 						"choices": []map[string]interface{}{
 							{
-								"index": 0,
-								"delta": delta,
+								"index":         0,
+								"delta":         delta,
 								"finish_reason": nil,
 							},
 						},
@@ -671,8 +671,8 @@ func TranslateGeminiChunkToOpenAI(chunk []byte, state *GeminiStreamState) ([]byt
 				"model":   state.Model,
 				"choices": []map[string]interface{}{
 					{
-						"index": 0,
-						"delta": map[string]interface{}{},
+						"index":         0,
+						"delta":         map[string]interface{}{},
 						"finish_reason": openAIStop,
 					},
 				},
@@ -853,6 +853,3 @@ func convertContentToGeminiParts(content interface{}) []GeminiPart {
 	}
 	return nil
 }
-
-
-

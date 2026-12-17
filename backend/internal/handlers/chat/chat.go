@@ -518,11 +518,6 @@ func (h *ChatHandler) HandleCountTokens(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-// EstimateAnthropicTokens estimates input token count from Claude-format body.
-func EstimateAnthropicTokens(body []byte) int {
-	return estimateAnthropicTokens(body)
-}
-
 // estimateAnthropicTokens estimates input token count from Claude-format body.
 // Matches JS estimateAnthropicInputTokens in count_tokens/route.js.
 func estimateAnthropicTokens(body []byte) int {
@@ -621,16 +616,6 @@ func messageContentChars(content any) int {
 		return n
 	}
 	return countValueChars(content)
-}
-
-// MessageContentChars counts characters in a message content field.
-func MessageContentChars(msg any) int {
-	return messageContentChars(msg)
-}
-
-// ContentBlockChars counts characters in a single content block.
-func ContentBlockChars(block any) int {
-	return contentBlockChars(block)
 }
 
 func contentBlockChars(block any) int {

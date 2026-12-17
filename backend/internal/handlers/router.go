@@ -49,10 +49,21 @@ func SetupRoutes(r interface {
 	HandleFunc(pattern string, handlerFn http.HandlerFunc)
 }, repo *db.Repo, ts *TokenSaverConfig) {
 	chatH := chat.NewChatHandler(repo, ts)
-	deploymentH := deployment.NewHandler(repo)
-	oauthH := oauth.NewOAuthHandler(repo)
 	adminH := admin.NewAdminHandler(repo)
 	adminH.SetChatTester(chatH)
+	adminH.SetTokenSaver(ts)
+	setupRoutesWithHandlers(r, repo, chatH, adminH)
+}
+
+func setupRoutesWithHandlers(r interface {
+	Get(pattern string, handlerFn http.HandlerFunc)
+	Post(pattern string, handlerFn http.HandlerFunc)
+	Put(pattern string, handlerFn http.HandlerFunc)
+	Delete(pattern string, handlerFn http.HandlerFunc)
+	HandleFunc(pattern string, handlerFn http.HandlerFunc)
+}, repo *db.Repo, chatH *chat.ChatHandler, adminH *admin.AdminHandler) {
+	deploymentH := deployment.NewHandler(repo)
+	oauthH := oauth.NewOAuthHandler(repo)
 
 	// Admin CRUD & Governance Domain
 	r.Get("/api/keys", adminH.HandleGetKeys)
@@ -234,6 +245,6 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) {
 			w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
 			json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 		})
-		SetupRoutes(r, repo, ts)
+		setupRoutesWithHandlers(r, repo, chatH, adminH)
 	})
 }

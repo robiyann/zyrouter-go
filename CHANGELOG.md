@@ -1,5 +1,12 @@
 # Zyrouter Unified Changelog
 
+### 2026-12-17 · Gateway Round-Robin/Failover Hardening, Mistral Vibe Dual-Pool Fix & Dead-Code Cleanup
+
+- Fix multi-account round-robin and failover in `backend/internal/handlers/chat/connections.go` and `fallback.go` so cooled-down (`modelLock`) accounts are never contacted during failover (preventing false consecutive-429 WAF circuit-breaker trips), preserve true rotated ring order without modulo skew when accounts lock, eliminate double proxy-pool rotation on NoAuth providers, and honor `random` intra-pool URL selection.
+- Fix combo and fusion orchestration in `combo.go` and `combo_fusion.go`: stop repeating failed non-retryable or transport-failed attempts 10× on the same connection, apply per-provider error rules (`ClassifyErrorWithRules`) consistently, compare `Retry-After` chronologically, and cancel straggler panel calls once fusion settles.
+- Fix Mistral Vibe Pro ($300) vs Studio/API ($30) quota attribution in `backend/internal/proxy/executor/mistral_freepi.go`: default connections to `vibe,apikey` dual-pool failover with authentic Vibe CLI `3.1.4` metadata and persistent per-account `session_id`, apply a 3m30s (`210s`) cooldown exclusively to the `vibe` sub-pool without locking the Mistral account while failing over to Studio, and normalize 9-char base62 `tool_call_id` values and multi-turn tool messages.
+- Optimize gateway hot paths and clean up ~3,200+ lines of dead code: deduplicate router handler wiring so live Token Saver toggles take effect immediately, cache parsed `SettingsData` in memory, fast-path `SSECopy` error checks while capturing exact passthrough stream token usage and terminal sentinels past `100 KB`, index `usageHistory` API-key rate-limit lookups, fix 60fps Three.js overlay DOM thrashing and `SpriteMaterial` disposal, fix `#zy-smoke-trail` fixed viewport positioning and Overview uptime/key counters, and remove orphaned `internal/auditlog`, `official_models.json`, and the retired 2D SVG mesh subsystem.
+
 ### 2026-12-16 · VisionOS Liquid Glass Dashboard Redesign & Dot-Matrix Globe
 
 - Redesign the admin dashboard shell into a HIG-aligned floating Liquid Glass top navigation bar (7 peer sections with in-page segmented sub-tabs, explicit `< Providers` push-detail back navigation, and a mobile floating bottom tab bar with `More` sheet).
