@@ -108,11 +108,13 @@ func RequireApiKey(repo *db.Repo) func(http.Handler) http.Handler {
 			if tokenString == "" {
 				if isLocalRequest(r) {
 					localName := "Local Loopback Client"
+					adminTier := "administrator"
 					localKey := &models.APIKey{
-						ID:       "local-loopback",
-						Name:     &localName,
-						Key:      "sk-local-loopback",
-						IsActive: 1,
+						ID:            "local-loopback",
+						Name:          &localName,
+						Key:           "sk-local-loopback",
+						IsActive:      1,
+						AccountTypeID: &adminTier,
 					}
 					ctx := context.WithValue(r.Context(), ApiKeyContextKey, localKey)
 					ctx = context.WithValue(ctx, ClientIPContextKey, requestClientIP(r))
@@ -127,11 +129,13 @@ func RequireApiKey(repo *db.Repo) func(http.Handler) http.Handler {
 			// 2. Check if token is a valid Dashboard Session Token
 			if auth.ValidateSession(tokenString) {
 				adminName := "Dashboard Admin"
+				adminTier := "administrator"
 				adminKey := &models.APIKey{
-					ID:       "session-admin",
-					Name:     &adminName,
-					Key:      tokenString,
-					IsActive: 1,
+					ID:            "session-admin",
+					Name:          &adminName,
+					Key:           tokenString,
+					IsActive:      1,
+					AccountTypeID: &adminTier,
 				}
 				ctx := context.WithValue(r.Context(), ApiKeyContextKey, adminKey)
 				ctx = context.WithValue(ctx, ClientIPContextKey, requestClientIP(r))

@@ -263,9 +263,13 @@ func mountFrontend(r chi.Router) {
 	log.Printf("[frontend] serving static dashboard from %s", frontendDir)
 	fileServer := http.FileServer(http.Dir(frontendDir))
 	r.NotFound(func(w http.ResponseWriter, req *http.Request) {
-		if strings.HasSuffix(req.URL.Path, ".js") || strings.HasSuffix(req.URL.Path, ".css") {
-			w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
-		} else {
+		p := req.URL.Path
+		switch {
+		case strings.HasPrefix(p, "/vendor/") || strings.HasPrefix(p, "/assets/"):
+			w.Header().Set("Cache-Control", "public, max-age=604800, immutable")
+		case (strings.HasSuffix(p, ".js") || strings.HasSuffix(p, ".css")) && req.URL.Query().Get("v") != "":
+			w.Header().Set("Cache-Control", "public, max-age=86400")
+		default:
 			w.Header().Set("Cache-Control", "no-cache, must-revalidate")
 		}
 		fileServer.ServeHTTP(w, req)

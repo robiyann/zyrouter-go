@@ -247,6 +247,7 @@ func EnsureSchema(db *sql.DB) error {
 		`CREATE INDEX IF NOT EXISTS idx_uh_apikey ON usageHistory(apiKey);`,
 		`CREATE INDEX IF NOT EXISTS idx_uh_meta_apikey_ts ON usageHistory(json_extract(meta, '$.apiKeyId'), timestamp);`,
 		`CREATE INDEX IF NOT EXISTS idx_uh_datetime ON usageHistory(datetime(timestamp) DESC, id DESC);`,
+		`CREATE INDEX IF NOT EXISTS idx_uh_datetime_stats ON usageHistory(datetime(timestamp) DESC, promptTokens, completionTokens, cost);`,
 		`CREATE INDEX IF NOT EXISTS idx_uh_date_stats ON usageHistory(substr(timestamp, 1, 10) DESC, provider, model, promptTokens, completionTokens, cost);`,
 
 		`CREATE TABLE IF NOT EXISTS usageDaily (

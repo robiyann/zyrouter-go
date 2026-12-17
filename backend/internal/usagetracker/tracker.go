@@ -89,6 +89,7 @@ type Tracker struct {
 	lastErrorProvider string
 	lastErrorTs       int64
 	recentRing        []RecentRequest
+	pendingRecent     []RecentRequest
 	subscribers       map[chan []byte]struct{}
 	broadcastDebounce *time.Timer
 	lastBroadcastRepo *db.Repo
@@ -264,8 +265,8 @@ func (t *Tracker) runLiveTicker() {
 		}
 		t.mu.Unlock()
 
-		// Broadcast lightweight in-memory snapshot (zero SQLite I/O) including final 0 decay.
-		payload := t.buildPayload(nil, snapshot)
+		// Broadcast lightweight in-memory delta (zero SQLite I/O, no 50-item history resend).
+		payload := t.buildDeltaPayload(nil, snapshot, nil)
 		if b, err := json.Marshal(payload); err == nil {
 			t.mu.RLock()
 			for ch := range t.subscribers {
@@ -292,6 +293,12 @@ func (t *Tracker) PushRecent(req RecentRequest, repo *db.Repo) {
 		t.recentRing = append([]RecentRequest{req}, t.recentRing[:ringCap-1]...)
 	} else {
 		t.recentRing = append([]RecentRequest{req}, t.recentRing...)
+	}
+	if len(t.subscribers) > 0 {
+		t.pendingRecent = append(t.pendingRecent, req)
+		if len(t.pendingRecent) > ringCap {
+			t.pendingRecent = t.pendingRecent[len(t.pendingRecent)-ringCap:]
+		}
 	}
 
 	t.scheduleBroadcastLocked(repo)
@@ -327,23 +334,46 @@ func (t *Tracker) snapshotLocked() trackerSnapshot {
 	return snapshot
 }
 
-func (t *Tracker) buildPayload(repo *db.Repo, snapshot trackerSnapshot) StreamPayload {
-	// Build connection name map
-	connMap := make(map[string]string)
-	if repo != nil {
-		if conns, err := repo.GetProviderConnections("", true); err == nil {
-			for _, c := range conns {
-				name := c.ID
-				if c.Name != nil && *c.Name != "" {
-					name = *c.Name
-				} else if c.Email != nil && *c.Email != "" {
-					name = *c.Email
-				}
-				connMap[c.ID] = name
+func lookupActiveConnectionNames(repo *db.Repo, byAccount map[string]map[string]int) map[string]string {
+	connMap := make(map[string]string, len(byAccount))
+	if repo == nil || repo.RawDB() == nil || len(byAccount) == 0 {
+		return connMap
+	}
+	args := make([]any, 0, len(byAccount))
+	for connID := range byAccount {
+		if strings.TrimSpace(connID) != "" {
+			args = append(args, connID)
+		}
+	}
+	if len(args) == 0 {
+		return connMap
+	}
+	placeholders := strings.TrimRight(strings.Repeat("?,", len(args)), ",")
+	rows, err := repo.RawDB().Query(
+		`SELECT id, COALESCE(name, ''), COALESCE(email, '') FROM providerConnections WHERE id IN (`+placeholders+`)`,
+		args...,
+	)
+	if err != nil {
+		return connMap
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, name, email string
+		if rows.Scan(&id, &name, &email) == nil {
+			if strings.TrimSpace(name) != "" {
+				connMap[id] = name
+			} else if strings.TrimSpace(email) != "" {
+				connMap[id] = email
+			} else {
+				connMap[id] = id
 			}
 		}
 	}
+	return connMap
+}
 
+func (t *Tracker) buildActiveList(repo *db.Repo, snapshot trackerSnapshot) []ActiveRequest {
+	connMap := lookupActiveConnectionNames(repo, snapshot.byAccount)
 	var active []ActiveRequest
 	for connID, models := range snapshot.byAccount {
 		accName := connMap[connID]
@@ -381,6 +411,36 @@ func (t *Tracker) buildPayload(repo *db.Repo, snapshot trackerSnapshot) StreamPa
 			}
 		}
 	}
+	return active
+}
+
+func (t *Tracker) buildDeltaPayload(repo *db.Repo, snapshot trackerSnapshot, deltaRecent []RecentRequest) StreamPayload {
+	active := t.buildActiveList(repo, snapshot)
+	recent := make([]RecentRequest, 0, len(deltaRecent))
+	if len(deltaRecent) > 0 {
+		recent = append(recent, deltaRecent...)
+		sort.SliceStable(recent, func(i, j int) bool {
+			return RecentTimestampAfter(recent[i].Timestamp, recent[j].Timestamp, recent[i].ID, recent[j].ID)
+		})
+	}
+	errProv := ""
+	if time.Now().UnixMilli()-snapshot.lastErrorTs < 10000 {
+		errProv = snapshot.lastErrorProvider
+	}
+	return StreamPayload{
+		ActiveRequests: active,
+		RecentRequests: recent,
+		ErrorProvider:  errProv,
+		Pending: PendingState{
+			ByModel:   snapshot.byModel,
+			ByAccount: snapshot.byAccount,
+		},
+		LiveTokPerSec: snapshot.liveTokPerSec,
+	}
+}
+
+func (t *Tracker) buildPayload(repo *db.Repo, snapshot trackerSnapshot) StreamPayload {
+	active := t.buildActiveList(repo, snapshot)
 
 	recent := make([]RecentRequest, 0, ringCap)
 	seen := make(map[string]bool)
@@ -508,21 +568,37 @@ func QueryPersistedRecentRequests(repo *db.Repo, resolver labels.Resolver, limit
 
 	type keyOwnerInfo struct{ name, user string }
 	keyInfo := make(map[string]keyOwnerInfo)
-	if keyRows, kErr := repo.RawDB().Query(`
-		SELECT k.id, COALESCE(k.name, ''), COALESCE(u.displayName, ''), COALESCE(u.telegramUsername, '')
-		FROM apiKeys k LEFT JOIN users u ON k.userId = u.id`); kErr == nil {
-		defer keyRows.Close()
-		for keyRows.Next() {
-			var kid, kname, disp, uname string
-			if keyRows.Scan(&kid, &kname, &disp, &uname) == nil {
-				uLabel := strings.TrimSpace(disp)
-				un := strings.TrimSpace(strings.TrimPrefix(uname, "@"))
-				if uLabel != "" && un != "" {
-					uLabel = uLabel + " (@" + un + ")"
-				} else if un != "" {
-					uLabel = "@" + un
+	seenKeyIDs := make(map[string]struct{})
+	keyArgs := make([]any, 0, len(rawRows))
+	for _, row := range rawRows {
+		kid := strings.TrimSpace(row.apiKeyID)
+		if kid == "" {
+			continue
+		}
+		if _, exists := seenKeyIDs[kid]; !exists {
+			seenKeyIDs[kid] = struct{}{}
+			keyArgs = append(keyArgs, kid)
+		}
+	}
+	if len(keyArgs) > 0 {
+		placeholders := strings.TrimRight(strings.Repeat("?,", len(keyArgs)), ",")
+		if keyRows, kErr := repo.RawDB().Query(`
+			SELECT k.id, COALESCE(k.name, ''), COALESCE(u.displayName, ''), COALESCE(u.telegramUsername, '')
+			FROM apiKeys k LEFT JOIN users u ON k.userId = u.id
+			WHERE k.id IN (`+placeholders+`)`, keyArgs...); kErr == nil {
+			defer keyRows.Close()
+			for keyRows.Next() {
+				var kid, kname, disp, uname string
+				if keyRows.Scan(&kid, &kname, &disp, &uname) == nil {
+					uLabel := strings.TrimSpace(disp)
+					un := strings.TrimSpace(strings.TrimPrefix(uname, "@"))
+					if uLabel != "" && un != "" {
+						uLabel = uLabel + " (@" + un + ")"
+					} else if un != "" {
+						uLabel = "@" + un
+					}
+					keyInfo[kid] = keyOwnerInfo{name: strings.TrimSpace(kname), user: uLabel}
 				}
-				keyInfo[kid] = keyOwnerInfo{name: strings.TrimSpace(kname), user: uLabel}
 			}
 		}
 	}
@@ -652,16 +728,19 @@ func (t *Tracker) scheduleBroadcastLocked(repo *db.Repo) {
 	}
 	activeRepo := t.lastBroadcastRepo
 
-	t.broadcastDebounce = time.AfterFunc(12*time.Millisecond, func() {
-		t.mu.RLock()
+	t.broadcastDebounce = time.AfterFunc(120*time.Millisecond, func() {
+		t.mu.Lock()
 		if len(t.subscribers) == 0 {
-			t.mu.RUnlock()
+			t.pendingRecent = nil
+			t.mu.Unlock()
 			return
 		}
 		snapshot := t.snapshotLocked()
-		t.mu.RUnlock()
+		deltaRecent := t.pendingRecent
+		t.pendingRecent = nil
+		t.mu.Unlock()
 
-		payload := t.buildPayload(activeRepo, snapshot)
+		payload := t.buildDeltaPayload(activeRepo, snapshot, deltaRecent)
 		b, err := json.Marshal(payload)
 		if err != nil {
 			return

@@ -445,17 +445,6 @@ func (h *AdminHandler) HandleGetProviders(w http.ResponseWriter, r *http.Request
 		offset = 0
 	}
 	if summary {
-		// Overview and other summary consumers need the complete provider
-		// topology. Do not apply the paginated catalog limit here; aggregate
-		// counts remain database-side so large connection pools are cheap.
-		connections, total, err := h.repo.GetProviderConnectionsPaginated(provider, false, true, 0, 0, disabledBuiltIn...)
-		if err != nil {
-			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		if connections == nil {
-			connections = []*models.ProviderConnection{}
-		}
 		providerStats, statsErr := h.repo.GetProviderConnectionStats(provider, false, disabledBuiltIn...)
 		if statsErr != nil {
 			handlerutil.WriteJSONError(w, http.StatusInternalServerError, statsErr.Error())
@@ -465,6 +454,30 @@ func (h *AdminHandler) HandleGetProviders(w http.ResponseWriter, r *http.Request
 		if nodesErr != nil {
 			handlerutil.WriteJSONError(w, http.StatusInternalServerError, nodesErr.Error())
 			return
+		}
+		includeConns := r.URL.Query().Get("includeConnections") != "0" && r.URL.Query().Get("includeConnections") != "false"
+		connections := []*models.ProviderConnection{}
+		total := 0
+		if includeConns {
+			connLimit := 0
+			connOffset := 0
+			if strings.TrimSpace(r.URL.Query().Get("limit")) != "" {
+				connLimit = limit
+				connOffset = offset
+			}
+			var err error
+			connections, total, err = h.repo.GetProviderConnectionsPaginated(provider, false, true, connLimit, connOffset, disabledBuiltIn...)
+			if err != nil {
+				handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			if connections == nil {
+				connections = []*models.ProviderConnection{}
+			}
+		} else {
+			for _, st := range providerStats {
+				total += st["total"]
+			}
 		}
 		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 			"enabledBuiltInProviders": enabledBuiltIn,
@@ -2125,24 +2138,30 @@ func (h *AdminHandler) HandlePreviewModelPolicy(w http.ResponseWriter, r *http.R
 // HandleSecuritySummary returns aggregate security state without returning
 // secrets, hashes, credentials, or raw log payloads.
 func (h *AdminHandler) HandleSecuritySummary(w http.ResponseWriter, r *http.Request) {
-	queries := map[string]string{
-		"totalKeys":              `SELECT COUNT(*) FROM apiKeys`,
-		"hashedKeys":             `SELECT COUNT(*) FROM apiKeys WHERE keyHash IS NOT NULL AND trim(keyHash)<>''`,
-		"encryptedKeys":          `SELECT COUNT(*) FROM apiKeys WHERE encryptedKey IS NOT NULL AND trim(encryptedKey)<>''`,
-		"legacyGatewayPlaintext": `SELECT COUNT(*) FROM apiKeys WHERE userId IS NULL AND (clientId IS NULL OR trim(clientId)='') AND keyHash IS NULL AND key IS NOT NULL`,
-		"legacyGatewayHashed":    `SELECT COUNT(*) FROM apiKeys WHERE userId IS NULL AND (clientId IS NULL OR trim(clientId)='') AND keyHash IS NOT NULL`,
-		"clientKeys":             `SELECT COUNT(*) FROM apiKeys WHERE clientId IS NOT NULL AND trim(clientId)<>''`,
-		"userKeys":               `SELECT COUNT(*) FROM apiKeys WHERE userId IS NOT NULL`,
-		"inactiveKeys":           `SELECT COUNT(*) FROM apiKeys WHERE isActive=0`,
+	var totalKeys, hashedKeys, encryptedKeys, legacyPlain, legacyHashed, clientKeys, userKeys, inactiveKeys int
+	if err := h.repo.RawDB().QueryRow(`
+		SELECT
+			COUNT(*),
+			COALESCE(SUM(CASE WHEN keyHash IS NOT NULL AND trim(keyHash)<>'' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN encryptedKey IS NOT NULL AND trim(encryptedKey)<>'' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN userId IS NULL AND (clientId IS NULL OR trim(clientId)='') AND keyHash IS NULL AND key IS NOT NULL THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN userId IS NULL AND (clientId IS NULL OR trim(clientId)='') AND keyHash IS NOT NULL THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN clientId IS NOT NULL AND trim(clientId)<>'' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN userId IS NOT NULL THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN isActive=0 THEN 1 ELSE 0 END), 0)
+		FROM apiKeys`).Scan(&totalKeys, &hashedKeys, &encryptedKeys, &legacyPlain, &legacyHashed, &clientKeys, &userKeys, &inactiveKeys); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to load security summary")
+		return
 	}
-	result := make(map[string]any, len(queries)+1)
-	for name, query := range queries {
-		var count int
-		if err := h.repo.RawDB().QueryRow(query).Scan(&count); err != nil {
-			handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to load security summary")
-			return
-		}
-		result[name] = count
+	result := map[string]any{
+		"totalKeys":              totalKeys,
+		"hashedKeys":             hashedKeys,
+		"encryptedKeys":          encryptedKeys,
+		"legacyGatewayPlaintext": legacyPlain,
+		"legacyGatewayHashed":    legacyHashed,
+		"clientKeys":             clientKeys,
+		"userKeys":               userKeys,
+		"inactiveKeys":           inactiveKeys,
 	}
 	var marker string
 	if err := h.repo.RawDB().QueryRow(`SELECT COALESCE(value,'') FROM _meta WHERE key = 'migration.api_keys_hash.v1'`).Scan(&marker); err != nil {

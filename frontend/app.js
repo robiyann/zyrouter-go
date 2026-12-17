@@ -266,6 +266,7 @@ function maskKey(value) {
 function formatTokenCount(value) {
   const amount = Number(value) || 0;
   const absolute = Math.abs(amount);
+  if (absolute >= 1e12) return `${(amount / 1e12).toFixed(absolute >= 1e13 ? 1 : 2)}T`;
   if (absolute >= 1e9) return `${(amount / 1e9).toFixed(absolute >= 1e10 ? 1 : 2)}B`;
   if (absolute >= 1e6) return `${(amount / 1e6).toFixed(absolute >= 1e7 ? 1 : 2)}M`;
   if (absolute >= 1e3) return `${(amount / 1e3).toFixed(absolute >= 1e5 ? 1 : 2)}K`;
@@ -8839,7 +8840,7 @@ function renderUsage(payload) {
         </div>
         <div class="usage-metric-footer">
           <span>Prompt + Completion</span>
-          <span class="ui-text-success">${promptTokens > 0 ? `${Math.round(promptTokens/1000)}k in / ${Math.round(completionTokens/1000)}k out` : 'Zero alloc'}</span>
+          <span class="ui-text-success" title="${promptTokens.toLocaleString('en-US')} in / ${completionTokens.toLocaleString('en-US')} out">${(promptTokens > 0 || completionTokens > 0) ? `${formatTokenCount(promptTokens)} in / ${formatTokenCount(completionTokens)} out` : 'Zero alloc'}</span>
         </div>
       </div>
 
@@ -9435,6 +9436,7 @@ let cachedTopologyCombos = [];
 let cachedTopologyProviders = { connections: [], providerStats: {}, enabledBuiltInProviders: [] };
 let cachedTopologyNodes = [];
 let cachedTopologyKeys = [];
+let cachedTopologyKeysTotal = 0;
 let lastTopologyCatalogFetchAt = 0;
 let topologyTimelineFilter = 'all';
 let topologySelectedKey = '';
@@ -9611,6 +9613,50 @@ function setTopologyOrbit(enabled) {
 }
 function routeExplorerStandbyDetail(branch) {
   if (!branch) return routeExplorerDetail(null);
+  if (branch.isOverflow && Array.isArray(branch.overflowBranches)) {
+    const items = branch.overflowBranches;
+    const errCount = items.reduce((s, item) => s + (Number(item.errors) || 0), 0);
+    const reqCount = items.reduce((s, item) => s + (Number(item.count) || 0), 0);
+    const tone = errCount > 0 ? 'error' : reqCount > 0 ? 'ok' : 'unknown';
+    const preview = items.slice(0, 30);
+    const moreCount = Math.max(0, items.length - preview.length);
+    return `<div class="route-explorer-detail-head">
+        <div><span class="kicker">Aggregated routes</span><h3>${escapeHtml(branch.providerLabel || `+${items.length} more routes`)}</h3><p>Showing top ${Number(branch.visibleLimit || 14)} active routes in 3D to keep frame rate smooth</p></div>
+        <span class="route-explorer-badge is-${tone}">${errCount > 0 ? `${errCount} err` : `${items.length} hidden`}</span>
+      </div>
+      <div class="route-explorer-metrics">
+        <div><span>Rolled-up routes</span><strong>${items.length}</strong></div>
+        <div><span>15m requests</span><strong>${reqCount}</strong></div>
+        <div><span>15m errors</span><strong>${errCount}</strong></div>
+      </div>
+      <ol class="route-explorer-chain" aria-label="Rolled-up routes" style="max-height:220px;overflow-y:auto;">
+        ${preview.map((item) => {
+          const itemStatus = item.errors > 0 ? `${item.errors} err` : (item.count > 0 ? `${item.count} req` : (item.lastStatus || 'Idle'));
+          return `<li><span class="material-symbols-outlined" aria-hidden="true">${item.entityType === 'combo' ? 'call_split' : 'cloud'}</span><div><span>${escapeHtml(item.entityType || 'provider')}</span><strong>${escapeHtml(item.providerLabel || item.providerKey || 'Route')}</strong><small>${escapeHtml(itemStatus)}${item.totalAccounts ? ` · ${item.activeAccounts || 0}/${item.totalAccounts} active` : ''}</small></div></li>`;
+        }).join('')}
+        ${moreCount > 0 ? `<li><span class="material-symbols-outlined" aria-hidden="true">more_horiz</span><div><span>Additional routes</span><strong>+${moreCount} more in catalog</strong><small>Inspect Providers or Combos to search all entries</small></div></li>` : ''}
+      </ol>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button type="button" class="secondary-button" data-open-standby-provider="providers">Open Providers</button>
+      </div>`;
+  }
+  if (branch.isIngressOverflow) {
+    const total = Number(branch.totalKeys || 0);
+    const hidden = Number(branch.overflowCount || 0);
+    const shown = Math.max(0, total - hidden);
+    return `<div class="route-explorer-detail-head">
+        <div><span class="kicker">Aggregated ingress keys</span><h3>${escapeHtml(branch.label || `+${hidden} more keys`)}</h3><p>Top ${shown} most active API keys are drawn individually; remaining ${hidden.toLocaleString()} keys converge here</p></div>
+        <span class="route-explorer-badge is-ok">${total.toLocaleString()} total</span>
+      </div>
+      <div class="route-explorer-metrics">
+        <div><span>Active keys shown</span><strong>${shown}</strong></div>
+        <div><span>Grouped keys</span><strong>${hidden.toLocaleString()}</strong></div>
+        <div><span>Overflow requests</span><strong>${Number(branch.count || 0)}</strong></div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;">
+        <button type="button" class="secondary-button" data-open-standby-provider="keys">Open API Keys</button>
+      </div>`;
+  }
   const label = branch.providerLabel || branch.providerKey || 'Configured provider';
   const isCombo = branch.entityType === 'combo';
   const isAccount = branch.entityType === 'account';
@@ -9654,19 +9700,25 @@ function buildTopologyTimelineSources(payload = latestTopologyMapPayload) {
     customNodes: Array.isArray(cachedTopologyNodes) ? cachedTopologyNodes : [],
     combos: Array.isArray(cachedTopologyCombos) ? cachedTopologyCombos : [],
     apiKeys: Array.isArray(cachedTopologyKeys) ? cachedTopologyKeys : [],
+    totalApiKeys: cachedTopologyKeysTotal || cachedTopologyKeys.length,
+    ingressSummary: payload?.ingressSummary || null,
+    providerActivity: payload?.providerActivity || null,
   };
 }
 async function fetchTopologyCatalogs(force = false) {
   const now = Date.now();
-  if (!force && lastTopologyCatalogFetchAt && (now - lastTopologyCatalogFetchAt) < 5000) {
+  if (!force && lastTopologyCatalogFetchAt && (now - lastTopologyCatalogFetchAt) < 15000) {
     return false;
   }
   lastTopologyCatalogFetchAt = now;
+  const hasServerIngressSummary = Boolean(latestTopologyMapPayload?.ingressSummary?.topKeys);
   const [provRes, nodesRes, combosRes, keysRes] = await Promise.all([
-    request('/api/providers?summary=1&limit=200&offset=0').catch(() => null),
+    request('/api/providers?summary=1&limit=60&offset=0').catch(() => null),
     request('/api/provider-nodes').catch(() => null),
     request('/api/combos').catch(() => null),
-    request('/api/keys?page=1&pageSize=50&scope=all').catch(() => null),
+    hasServerIngressSummary
+      ? Promise.resolve(null)
+      : request('/api/keys?page=1&pageSize=12&scope=all').catch(() => null),
   ]);
   if (provRes) {
     cachedTopologyProviders = {
@@ -9683,6 +9735,7 @@ async function fetchTopologyCatalogs(force = false) {
   }
   if (keysRes) {
     cachedTopologyKeys = Array.isArray(keysRes.keys) ? keysRes.keys : (Array.isArray(keysRes) ? keysRes : []);
+    cachedTopologyKeysTotal = Number(keysRes.total) || cachedTopologyKeys.length;
   }
   return Boolean(provRes || nodesRes || combosRes || keysRes);
 }
@@ -9692,26 +9745,43 @@ function mountExplorerTimeline(payload = latestTopologyMapPayload) {
   const hudRateEl = document.querySelector('#mv-live-rate-hud');
   if (!canvas || !window.zyMultiverseTimeline) return;
 
+  const showDetailCard = (branch) => {
+    const detail = document.querySelector('#route-explorer-detail');
+    if (!detail) return;
+    const html = routeExplorerStandbyDetail(branch);
+    detail.innerHTML = html;
+    detail._routeMarkup = html;
+    detail.querySelectorAll('[data-open-standby-provider]').forEach((btn) => {
+      btn.onclick = () => {
+        const targetView = btn.dataset.openStandbyProvider;
+        if (targetView) setView(targetView);
+      };
+    });
+  };
+
   const selected = topologySelectedRoute(payload);
   window.zyMultiverseTimeline.mount(canvas, overlay, buildTopologyTimelineSources(payload), {
     hudRateEl,
     selectedEvent: selected,
+    onSelectIngress: (node) => {
+      if (node?.isOverflow) {
+        showDetailCard({
+          isIngressOverflow: true,
+          label: node.label,
+          overflowCount: node.overflowCount,
+          totalKeys: node.totalKeys,
+          count: node.count,
+        });
+      }
+    },
     onSelectBranch: (branch) => {
-      if (branch?.latestEvent) {
+      if (branch?.isOverflow) {
+        showDetailCard(branch);
+      } else if (branch?.latestEvent) {
         topologySelectedKey = topologyEventKey(branch.latestEvent);
         syncRouteExplorer();
       } else if (branch) {
-        const detail = document.querySelector('#route-explorer-detail');
-        if (detail) {
-          const html = routeExplorerStandbyDetail(branch);
-          detail.innerHTML = html;
-          detail._routeMarkup = html;
-          const btn = detail.querySelector('[data-open-standby-provider]');
-          if (btn) btn.onclick = () => {
-            const targetView = btn.dataset.openStandbyProvider;
-            if (targetView) setView(targetView);
-          };
-        }
+        showDetailCard(branch);
       }
     }
   });
@@ -10053,7 +10123,7 @@ async function renderView(name) {
           ]);
           return { models: models.data || [], aliases: aliases.records || [] };
         },
-        logs: () => request('/api/usage/stats?period=all&days=all').catch(() => request('/translator/console-logs')).catch(() => ({ recentRequests: [] })),
+        logs: () => request('/api/usage/history?limit=50').then((h) => ({ recentRequests: Array.isArray(h?.items) ? h.items : [] })).catch(() => request('/translator/console-logs')).catch(() => ({ recentRequests: [] })),
         authlogs: async () => {
           const [logs, securitySummary] = await Promise.all([
             request(`/api/auth-logs?limit=${authLogsPageSize}&cursor=${encodeURIComponent(authLogCursor)}`),
@@ -14649,6 +14719,8 @@ function renderOverviewRoutingHealth(source) {
   }
 }
 
+let lastOverviewLoadedAt = 0;
+
 async function loadOverview() {
   if (isLoadingOverview) return;
   if (!hasDashboardAccess()) {
@@ -14657,14 +14729,14 @@ async function loadOverview() {
   }
   isLoadingOverview = true;
   try {
-    const [providerPayload, usagePayload, nodesPayload, systemPayload, topoPayload, keysPayload] = await Promise.all([
-      request('/api/providers?summary=1').catch(() => ({ connections: [] })),
-      request('/api/usage/stats?period=all&days=all').catch(() => ({})),
-      request('/api/provider-nodes').catch(() => ({ nodes: [] })),
+    const [providerPayload, usagePayload, systemPayload, topoPayload] = await Promise.all([
+      request('/api/providers?summary=1&includeConnections=0').catch(() => ({ connections: [], nodes: [] })),
+      request('/api/usage/stats?period=all&days=all&includeRecent=0').catch(() => ({})),
       request('/api/system/overview').catch(() => ({})),
-      request('/api/topology/map').catch(() => ({})),
-      request('/api/keys?page=1&pageSize=100&scope=all').catch(() => ({ keys: [] }))
+      request('/api/topology/map').catch(() => ({}))
     ]);
+    lastOverviewLoadedAt = Date.now();
+    const nodesPayload = { nodes: Array.isArray(providerPayload?.nodes) ? providerPayload.nodes : [] };
     updateSystemOverview(systemPayload);
     const overviewGlobeCanvas = document.querySelector('#overview-globe-canvas');
     if (overviewGlobeCanvas && window.zyTopologyMap?.mountOverview) {
@@ -14702,7 +14774,9 @@ async function loadOverview() {
       nodeNameMap.set(n.id.toLowerCase(), name);
       if (n.prefix) nodeNameMap.set(n.prefix.toLowerCase(), name);
     });
-    const active = Array.isArray(usagePayload.activeRequests) ? usagePayload.activeRequests.reduce((sum, item) => sum + (item.count || 0), 0) : 0;
+    const topoActiveList = Array.isArray(topoPayload?.activeRequests) ? topoPayload.activeRequests : [];
+    const usageActiveList = Array.isArray(usagePayload.activeRequests) && usagePayload.activeRequests.length ? usagePayload.activeRequests : topoActiveList;
+    const active = usageActiveList.reduce((sum, item) => sum + (item.count || 0), 0);
     const promptTokens = Number(usagePayload.promptTokens ?? usagePayload.totalPromptTokens ?? 0);
     const completionTokens = Number(usagePayload.completionTokens ?? usagePayload.totalCompletionTokens ?? 0);
     const totalTokens = Number(usagePayload.totalTokens ?? (promptTokens + completionTokens) ?? 0);
@@ -14720,16 +14794,18 @@ async function loadOverview() {
       ...Object.entries(providerStats).filter(([, item]) => Number(item?.active) > 0).map(([key]) => key.toLowerCase()),
     ]);
 
-    // 1. Real-time observed output tok/s (live 5s sliding window from backend)
-    const recentReqs = Array.isArray(usagePayload.recentRequests) ? usagePayload.recentRequests : [];
+    // 1. Real-time observed output tok/s (reuse topology recent events to avoid duplicate DB pull)
+    const recentReqs = (Array.isArray(usagePayload.recentRequests) && usagePayload.recentRequests.length)
+      ? usagePayload.recentRequests
+      : (Array.isArray(topoPayload?.events) ? topoPayload.events : []);
     const liveServerTPS = typeof usagePayload.liveTokPerSec === 'number' ? usagePayload.liveTokPerSec : null;
     const observedTokRate = computeObservedTokenRate(recentReqs, active, Date.now(), liveServerTPS);
     updateLiveTokIndicators(observedTokRate, active);
 
     updateHeaderLiveDate();
     bindOverviewTrendToggle();
-    lastOverviewUsagePayload = usagePayload;
-    renderOverviewRoutingHealth(usagePayload.recentRequests);
+    lastOverviewUsagePayload = { ...usagePayload, recentRequests: recentReqs };
+    renderOverviewRoutingHealth(recentReqs);
     renderOverviewTrendChart(usagePayload, overviewTrendMetric);
     renderOverviewBarChart(usagePayload);
     const sortedOverviewProviders = sortOverviewProviders(providerPayload, nodesPayload);
@@ -14743,7 +14819,10 @@ async function loadOverview() {
     }
     const tokenRatioEl = document.querySelector('#tokens-in-out-ratio');
     if (tokenRatioEl) {
-      tokenRatioEl.textContent = promptTokens > 0 ? `${Math.round(promptTokens/1000)}k in / ${Math.round(completionTokens/1000)}k out` : '0 tokens';
+      tokenRatioEl.textContent = (promptTokens > 0 || completionTokens > 0)
+        ? `${formatTokenCount(promptTokens)} in / ${formatTokenCount(completionTokens)} out`
+        : '0 tokens';
+      tokenRatioEl.title = `${promptTokens.toLocaleString('en-US')} in / ${completionTokens.toLocaleString('en-US')} out`;
     }
 
     // 3. Upstream Nodes Card V2
@@ -14766,17 +14845,15 @@ async function loadOverview() {
     const heroStatKeys = document.querySelector('#hero-stat-keys');
 
     if (heroStatProv) {
-      const activeConnsCount = Array.isArray(meshProviders) ? meshProviders.filter((c) => Number(c.isActive) === 1).length : 0;
       heroStatProv.textContent = `${totalUpstreamProviders.size} Prov · ${activeConnsCount} Acct`;
     }
     if (heroStatTok) {
-      heroStatTok.textContent = totalToksNum >= 1000 ? `${(totalToksNum / 1000).toFixed(1)}K tok` : `${totalToksNum} tok`;
+      heroStatTok.textContent = `${formatTokenCount(totalToksNum)} tok`;
+      heroStatTok.title = `${totalToksNum.toLocaleString('en-US')} tokens`;
     }
     if (heroStatKeys) {
-      const activeKeysCount = (typeof keysPayload !== 'undefined' && Array.isArray(keysPayload?.keys))
-        ? keysPayload.keys.filter((k) => Number(k.isActive) !== 0).length
-        : 0;
-      heroStatKeys.textContent = `${activeKeysCount} Gateway Key${activeKeysCount === 1 ? '' : 's'}`;
+      const activeKeysCount = Number(topoPayload?.ingressSummary?.totalActiveKeys ?? 0);
+      heroStatKeys.textContent = `${activeKeysCount.toLocaleString()} Gateway Key${activeKeysCount === 1 ? '' : 's'}`;
     }
 
     const overviewStreamBox = document.querySelector('#overview-recent-stream-box');
@@ -14816,10 +14893,21 @@ const seenLiveStreamRequestIds = new Set();
 const streamListeners = new Set();
 let globalStreamController = null;
 let streamReconnectTimer = null;
+let hiddenStreamCloseTimer = null;
+let lastTopologyMapSyncAt = 0;
+
+function closeGlobalStream() {
+  clearTimeout(streamReconnectTimer);
+  streamReconnectTimer = null;
+  if (globalStreamController) {
+    globalStreamController.abort();
+    globalStreamController = null;
+  }
+}
 
 function ensureGlobalStream() {
   if (globalStreamController) return;
-  if (!hasDashboardAccess()) return;
+  if (!hasDashboardAccess() || document.hidden) return;
 
   const controller = new AbortController();
   globalStreamController = controller;
@@ -14860,7 +14948,7 @@ function ensureGlobalStream() {
     if (globalStreamController === controller) {
       globalStreamController = null;
     }
-    if (!controller.signal.aborted && hasDashboardAccess()) {
+    if (!controller.signal.aborted && hasDashboardAccess() && !document.hidden) {
       clearTimeout(streamReconnectTimer);
       streamReconnectTimer = setTimeout(ensureGlobalStream, 2000);
     }
@@ -14975,16 +15063,23 @@ startStream('/api/usage/stream', (payload) => {
         if (curHash === 'overview') {
           window.zyTopologyMap?.pulseOverviewRequest?.(topReq);
         }
-        if (curHash === 'topology') {
+        if (curHash === 'topology' && !document.hidden) {
           window.zyMultiverseTimeline?.pulseRequest?.(topReq);
-          clearTimeout(topologyRefreshTimer);
-          const generation = ++topologyRefreshGeneration;
-          topologyRefreshTimer = setTimeout(async () => {
-            if (window.location.hash !== '#topology') return;
-            const payload = await refreshTopologyMapInPlace();
-            if (window.location.hash !== '#topology' || generation !== topologyRefreshGeneration) return;
-            showTopologyRequestEffect(lookupTopologyStreamEvent(payload, topReq) || topReq);
-          }, 90);
+          // Throttle full /api/topology/map re-syncs to at most once every 6s so
+          // high-traffic gateways never hammer bandwidth while keeping 3D photons instant.
+          const elapsed = Date.now() - lastTopologyMapSyncAt;
+          const delay = elapsed >= 6000 ? 350 : (6000 - elapsed);
+          if (!topologyRefreshTimer) {
+            const generation = ++topologyRefreshGeneration;
+            topologyRefreshTimer = setTimeout(async () => {
+              topologyRefreshTimer = null;
+              if (window.location.hash !== '#topology' || document.hidden) return;
+              lastTopologyMapSyncAt = Date.now();
+              const payload = await refreshTopologyMapInPlace();
+              if (window.location.hash !== '#topology' || generation !== topologyRefreshGeneration) return;
+              showTopologyRequestEffect(lookupTopologyStreamEvent(payload, topReq) || topReq);
+            }, delay);
+          }
         }
       }
     }
@@ -15133,14 +15228,35 @@ initThemeControls();
 initCommandPalette();
 bootstrapDashboardAuth();
 
-// Periodically refresh Overview state when the Overview destination is active.
+// Periodically refresh Overview state when visible (60s; live events & TPS arrive via SSE).
 function startOverviewAutoRefresh() {
   if (overviewAutoRefreshTimer) return;
   overviewAutoRefreshTimer = window.setInterval(() => {
+    if (document.hidden) return;
     const currentView = window.location.hash.slice(1).split('/')[0] || 'overview';
     if (currentView === 'overview' && hasDashboardAccess()) loadOverview();
-  }, 30000);
+  }, 60000);
 }
+
+// Pause live SSE after 15s in background to prevent idle bandwidth burn; resume immediately on return.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    clearTimeout(hiddenStreamCloseTimer);
+    hiddenStreamCloseTimer = setTimeout(() => {
+      if (document.hidden) closeGlobalStream();
+    }, 15000);
+  } else {
+    clearTimeout(hiddenStreamCloseTimer);
+    hiddenStreamCloseTimer = null;
+    if (hasDashboardAccess()) {
+      ensureGlobalStream();
+      const currentView = window.location.hash.slice(1).split('/')[0] || 'overview';
+      if (currentView === 'overview' && (Date.now() - lastOverviewLoadedAt) >= 60000) {
+        loadOverview();
+      }
+    }
+  }
+});
 
 startOverviewAutoRefresh();
 

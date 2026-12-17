@@ -455,7 +455,49 @@ function formatProviderDisplayName(id) {
 // - Right (Stable Branches): Real Enabled Built-In Providers, Configured Accounts, Custom Nodes, Combos —
 //   automatically expanding to individual Accounts/Connections when configured providers <= 4 so the 3D tree
 //   stays rich & stable even with 0 requests or 1 model. Live requests animate purely as 2-stage kinetic photons!
-function buildDynamicBranchModel(sources = {}) {
+export const MAX_VISIBLE_INGRESS = 7;
+export const MAX_VISIBLE_BRANCHES = 14;
+
+export function computeTimelineLodBudget(branchCount = 1, ingressCount = 1) {
+  const isHighDensity = branchCount > 8;
+  const isVeryHighDensity = branchCount > 12;
+  const manyIngress = ingressCount > 4;
+  return {
+    isHighDensity,
+    isVeryHighDensity,
+    auraMainSegments: isHighDensity ? 44 : 72,
+    auraBranchSegments: isVeryHighDensity ? 24 : isHighDensity ? 30 : 48,
+    auraRadial: isHighDensity ? 8 : 12,
+    mainStrands: isVeryHighDensity ? 4 : isHighDensity ? 5 : 7,
+    accentStrands: isVeryHighDensity ? 2 : isHighDensity ? 3 : 4,
+    branchStrands: isHighDensity ? 2 : 3,
+    mainStrandSegments: isHighDensity ? 42 : 68,
+    strandSegments: isVeryHighDensity ? 22 : isHighDensity ? 28 : 44,
+    standbySegments: isHighDensity ? 20 : 28,
+    strandRadial: isHighDensity ? 6 : 8,
+    mainTendrils: isVeryHighDensity ? 4 : isHighDensity ? 6 : 10,
+    prunedTendrils: isHighDensity ? 2 : 5,
+    branchTendrils: isVeryHighDensity ? 1 : isHighDensity ? 2 : 3,
+    tendrilSegments: isHighDensity ? 14 : 22,
+    tendrilRadial: isHighDensity ? 5 : 6,
+    ingressAuraSegments: manyIngress ? 28 : 48,
+    ingressAuraRadial: manyIngress ? 7 : 10,
+    ingressStrands: ingressCount <= 1 ? 6 : (ingressCount > 5 ? 2 : 3),
+    ingressStrandSegments: manyIngress ? 26 : 44,
+    ingressStrandRadial: manyIngress ? 6 : 8,
+    maxTotalSparks: isVeryHighDensity ? 1200 : isHighDensity ? 1500 : 2100,
+  };
+}
+
+function tokenMatchesIdentExact(tokens, ident) {
+  return Boolean(ident && tokens.some((tok) => tok === ident));
+}
+
+function tokenMatchesIdentLoose(tokens, ident) {
+  return Boolean(ident && tokens.some((tok) => tok === ident || (tok.length >= 6 && ident.length >= 6 && (ident.includes(tok) || tok.includes(ident)))));
+}
+
+export function buildDynamicBranchModel(sources = {}) {
   const events = Array.isArray(sources.events) ? sources.events : [];
   const topoProviders = Array.isArray(sources.providers) ? sources.providers : [];
   const providerConnections = Array.isArray(sources.connections) ? sources.connections : [];
@@ -464,33 +506,105 @@ function buildDynamicBranchModel(sources = {}) {
   const customNodes = Array.isArray(sources.customNodes) ? sources.customNodes : [];
   const combos = Array.isArray(sources.combos) ? sources.combos : [];
   const apiKeys = Array.isArray(sources.apiKeys) ? sources.apiKeys : [];
+  const ingressSummary = sources.ingressSummary && typeof sources.ingressSummary === 'object' ? sources.ingressSummary : null;
+  const providerActivity = sources.providerActivity && typeof sources.providerActivity === 'object' ? sources.providerActivity : null;
 
-  // 1. Build Left-Side Ingress Roots from real /api/keys
+  // 1. Build Left-Side Ingress Roots ranked by real activity (scales to thousands of API keys)
   const ingressNodes = [];
-  const activeKeys = apiKeys.filter((k) => k && (k.isActive !== false && k.isActive !== 0 && k.status !== 'revoked'));
-  const keysToShow = (activeKeys.length ? activeKeys : apiKeys).slice(0, 7);
-  keysToShow.forEach((k, i) => {
-    const label = String(k.name || k.label || k.keyPrefix || k.maskedKey || `Key ${i + 1}`).trim();
-    ingressNodes.push({
-      id: `key:${String(k.id || label).toLowerCase()}`,
-      rawId: String(k.id || ''),
-      label,
-      matchTokens: [k.id, k.name, k.keyPrefix, k.maskedKey]
+  let totalKeysCount = 0;
+
+  if (ingressSummary && Array.isArray(ingressSummary.topKeys) && ingressSummary.topKeys.length > 0) {
+    totalKeysCount = Math.max(
+      Number(ingressSummary.totalActiveKeys) || 0,
+      Number(ingressSummary.totalKeys) || 0,
+      ingressSummary.topKeys.length,
+    );
+    const activeTotal = Number(ingressSummary.totalActiveKeys) || totalKeysCount;
+    const topSlice = ingressSummary.topKeys.slice(0, MAX_VISIBLE_INGRESS);
+    topSlice.forEach((k, i) => {
+      const label = String(k.name || k.keyPrefix || `Key ${i + 1}`).trim();
+      ingressNodes.push({
+        id: `key:${String(k.id || label).toLowerCase()}`,
+        rawId: String(k.id || ''),
+        label,
+        matchTokens: [k.id, k.name, k.keyPrefix]
+          .filter(Boolean)
+          .map((v) => String(v).toLowerCase()),
+        active: k.isActive !== false && k.isActive !== 0,
+        count: Number(k.requests15m) || 0,
+        errors: Number(k.errors15m) || 0,
+        isOverflow: false,
+      });
+    });
+    const overflowCount = Math.max(0, activeTotal - ingressNodes.length);
+    if (overflowCount > 0) {
+      ingressNodes.push({
+        id: 'key:overflow',
+        rawId: '',
+        label: `+${overflowCount.toLocaleString()} keys`,
+        matchTokens: [],
+        active: true,
+        count: 0,
+        errors: 0,
+        isOverflow: true,
+        overflowCount,
+        totalKeys: activeTotal,
+      });
+    }
+    totalKeysCount = activeTotal;
+  } else {
+    const activeKeys = apiKeys.filter((k) => k && (k.isActive !== false && k.isActive !== 0 && k.status !== 'revoked'));
+    const candidateKeys = activeKeys.length ? activeKeys : apiKeys;
+    // Score keys by recent event activity so top-active keys win even without server summary
+    const scoredKeys = candidateKeys.map((k, idx) => {
+      const tokens = [k.id, k.name, k.keyPrefix, k.maskedKey]
         .filter(Boolean)
-        .map((v) => String(v).toLowerCase()),
-      active: k.isActive !== false && k.isActive !== 0 && k.status !== 'revoked',
-      count: 0,
+        .map((v) => String(v).toLowerCase());
+      let hits = 0;
+      for (const ev of events) {
+        const ident = String(ev.clientIdentity || ev.apiKeyId || '').trim().toLowerCase();
+        if (tokenMatchesIdentExact(tokens, ident) || tokenMatchesIdentLoose(tokens, ident)) {
+          hits += 1;
+        }
+      }
+      return { k, idx, hits, tokens };
     });
-  });
-  if (apiKeys.length > 7) {
-    ingressNodes.push({
-      id: 'key:overflow',
-      rawId: '',
-      label: `+${apiKeys.length - 7} API keys`,
-      matchTokens: [],
-      active: true,
-      count: 0,
+    scoredKeys.sort((a, b) => {
+      if (b.hits !== a.hits) return b.hits - a.hits;
+      return a.idx - b.idx;
     });
+
+    const keysToShow = scoredKeys.slice(0, MAX_VISIBLE_INGRESS);
+    keysToShow.forEach(({ k, tokens }, i) => {
+      const label = String(k.name || k.label || k.keyPrefix || k.maskedKey || `Key ${i + 1}`).trim();
+      ingressNodes.push({
+        id: `key:${String(k.id || label).toLowerCase()}`,
+        rawId: String(k.id || ''),
+        label,
+        matchTokens: tokens,
+        active: k.isActive !== false && k.isActive !== 0 && k.status !== 'revoked',
+        count: 0,
+        errors: 0,
+        isOverflow: false,
+      });
+    });
+
+    totalKeysCount = Math.max(Number(sources.totalApiKeys) || 0, candidateKeys.length);
+    const overflowCount = Math.max(0, totalKeysCount - ingressNodes.length);
+    if (overflowCount > 0) {
+      ingressNodes.push({
+        id: 'key:overflow',
+        rawId: '',
+        label: `+${overflowCount.toLocaleString()} keys`,
+        matchTokens: [],
+        active: true,
+        count: 0,
+        errors: 0,
+        isOverflow: true,
+        overflowCount,
+        totalKeys: totalKeysCount,
+      });
+    }
   }
   if (!ingressNodes.length) {
     ingressNodes.push({
@@ -500,6 +614,8 @@ function buildDynamicBranchModel(sources = {}) {
       matchTokens: [],
       active: true,
       count: 0,
+      errors: 0,
+      isOverflow: false,
     });
   }
 
@@ -770,13 +886,19 @@ function buildDynamicBranchModel(sources = {}) {
       || branchList.find((b) => b.providerLabel.toLowerCase() === provKey);
   };
 
+  const overflowIngressNode = ingressNodes.find((n) => n.isOverflow) || null;
+  const keyEventCounts = new Map();
+
   for (const ev of events) {
-    // Match left-side API Key ingress counter
+    // Match left-side API Key ingress counter (exact match first, then loose match, then overflow)
     const ident = String(ev.clientIdentity || ev.apiKeyId || '').trim().toLowerCase();
-    const ingHit = (ident && ingressNodes.find((n) =>
-      n.matchTokens.some((tok) => ident.includes(tok) || tok.includes(ident))
-    )) || ingressNodes[0];
-    if (ingHit) ingHit.count += 1;
+    const ingHit = (ident && (
+      ingressNodes.find((n) => !n.isOverflow && tokenMatchesIdentExact(n.matchTokens, ident))
+      || ingressNodes.find((n) => !n.isOverflow && tokenMatchesIdentLoose(n.matchTokens, ident))
+    )) || overflowIngressNode || ingressNodes[0];
+    if (ingHit) {
+      keyEventCounts.set(ingHit.id, (keyEventCounts.get(ingHit.id) || 0) + 1);
+    }
 
     let target = matchBranchForEvent(ev);
     if (!target) {
@@ -824,26 +946,131 @@ function buildDynamicBranchModel(sources = {}) {
     target.tokens += (Number(ev.promptTokens) || 0) + (Number(ev.completionTokens) || 0);
   }
 
-  // Deterministic stable ordering (anchored by entity type + alphabetical ID so branches NEVER jump around on SSE!)
+  // Merge live event counts with 15m server ingress counts without double counting
+  for (const n of ingressNodes) {
+    const evHits = keyEventCounts.get(n.id) || 0;
+    n.count = Math.max(n.count || 0, evHits);
+  }
+
+  // Fold server-side 15m provider activity so traffic-based capping reflects real volume beyond 40-event ring buffer
+  if (providerActivity) {
+    for (const [rawProv, act] of Object.entries(providerActivity)) {
+      const pk = String(rawProv || '').trim().toLowerCase();
+      if (!pk || !act) continue;
+      const reqs = Number(act.requests15m) || 0;
+      const errs = Number(act.errors15m) || 0;
+      const toks = Number(act.tokens15m) || 0;
+      if (reqs <= 0 && errs <= 0) continue;
+      const matched = branchList.find((b) => b.providerKey === pk && b.entityType !== 'combo');
+      if (matched) {
+        matched.count = Math.max(matched.count, reqs);
+        matched.errors = Math.max(matched.errors, errs);
+        matched.tokens = Math.max(matched.tokens, toks);
+        matched.isConfiguredOnly = false;
+      }
+    }
+  }
+
+  // Cap right-side branches to MAX_VISIBLE_BRANCHES (errors forced visible, then top traffic/active),
+  // rolling any remainder into a single clickable "+N more routes" overflow filament.
+  const allCandidates = [...branchMap.values()];
+  const totalBranchCount = allCandidates.length;
   const typeWeight = (b) => {
+    if (b.isOverflow) return 5;
     if (b.isDisabled) return 4;
     if (b.entityType === 'combo') return 2;
     if (b.entityType === 'custom') return 3;
     return 1;
   };
-  const sorted = [...branchMap.values()].sort((a, b) => {
+  const isErrorBranch = (b) => Boolean(b.hasConfigError || (b.errors > 0 && (b.errors >= b.count / 2 || isErrorStatus(b.lastStatus))));
+
+  let visibleCandidates = allCandidates;
+  let overflowBranch = null;
+  let hiddenBranchesCount = 0;
+
+  if (allCandidates.length > MAX_VISIBLE_BRANCHES) {
+    const ranked = [...allCandidates].sort((a, b) => {
+      const ea = isErrorBranch(a) ? 1 : 0;
+      const eb = isErrorBranch(b) ? 1 : 0;
+      if (eb !== ea) return eb - ea;
+      if (b.count !== a.count) return b.count - a.count;
+      if (b.errors !== a.errors) return b.errors - a.errors;
+      const da = a.isDisabled ? 1 : 0;
+      const db = b.isDisabled ? 1 : 0;
+      if (da !== db) return da - db;
+      if (b.activeAccounts !== a.activeAccounts) return b.activeAccounts - a.activeAccounts;
+      const wa = typeWeight(a);
+      const wb = typeWeight(b);
+      if (wa !== wb) return wa - wb;
+      return a.id.localeCompare(b.id);
+    });
+
+    visibleCandidates = ranked.slice(0, MAX_VISIBLE_BRANCHES);
+    const hidden = ranked.slice(MAX_VISIBLE_BRANCHES);
+    hiddenBranchesCount = hidden.length;
+
+    const sumCount = hidden.reduce((s, item) => s + (Number(item.count) || 0), 0);
+    const sumErrors = hidden.reduce((s, item) => s + (Number(item.errors) || 0), 0);
+    const sumTokens = hidden.reduce((s, item) => s + (Number(item.tokens) || 0), 0);
+    const sumActive = hidden.reduce((s, item) => s + (Number(item.activeAccounts) || 0), 0);
+    const sumTotal = hidden.reduce((s, item) => s + (Number(item.totalAccounts) || 0), 0);
+
+    overflowBranch = {
+      id: 'overflow:branches',
+      entityType: 'overflow',
+      connectionId: '',
+      providerKey: 'overflow',
+      providerLabel: `+${hidden.length} more routes`,
+      shortProvider: 'overflow',
+      model: `${hidden.length} rolled-up routes`,
+      account: sumTotal > 0 ? `${sumActive}/${sumTotal} active` : `${hidden.length} routes`,
+      strategy: 'Aggregated overflow',
+      count: sumCount,
+      errors: sumErrors,
+      lastStatus: sumErrors > 0 ? `${sumErrors} err` : (sumCount > 0 ? `${sumCount} req` : `${hidden.length} hidden`),
+      hasConfigError: sumErrors > 0,
+      isDisabled: sumCount === 0 && sumErrors === 0,
+      latencySum: 0,
+      latencyCount: 0,
+      tokens: sumTokens,
+      latestEvent: null,
+      isConfiguredOnly: sumCount === 0,
+      activeAccounts: sumActive,
+      totalAccounts: sumTotal,
+      isOverflow: true,
+      visibleLimit: MAX_VISIBLE_BRANCHES,
+      overflowBranches: hidden.map((item) => ({
+        id: item.id,
+        entityType: item.entityType,
+        providerKey: item.providerKey,
+        providerLabel: item.providerLabel,
+        count: item.count,
+        errors: item.errors,
+        activeAccounts: item.activeAccounts,
+        totalAccounts: item.totalAccounts,
+        lastStatus: item.lastStatus,
+      })),
+    };
+  }
+
+  // Deterministic stable ordering on visible branches so filaments NEVER jump around on SSE ticks
+  const sorted = [...visibleCandidates].sort((a, b) => {
     const wa = typeWeight(a);
     const wb = typeWeight(b);
     if (wa !== wb) return wa - wb;
     return a.id.localeCompare(b.id);
   });
+  if (overflowBranch) {
+    sorted.push(overflowBranch);
+  }
 
   const totalReqs = Math.max(1, sorted.reduce((s, b) => s + b.count, 0));
 
   const branches = sorted.map((b, idx) => {
     const hasLiveErr = b.errors > 0 && (b.errors >= b.count / 2 || isErrorStatus(b.lastStatus));
     let kind = 'branch';
-    if (b.isDisabled) kind = 'standby';
+    if (b.isOverflow) kind = (b.errors > 0 ? 'pruned' : b.count > 0 ? 'branch' : 'standby');
+    else if (b.isDisabled) kind = 'standby';
     else if (b.hasConfigError || hasLiveErr) kind = 'pruned';
     else if (b.entityType === 'combo') kind = 'failover';
     else if (idx === 0) kind = 'main';
@@ -851,7 +1078,13 @@ function buildDynamicBranchModel(sources = {}) {
     const avgMs = b.latencyCount ? b.latencySum / b.latencyCount : null;
     const shortStatus = (b.lastStatus === 'ok' || b.lastStatus === 'success') ? '200' : b.lastStatus;
     let meta;
-    if (b.count > 0) {
+    if (b.isOverflow) {
+      meta = b.errors > 0
+        ? `${b.errors} err · inspect`
+        : b.count > 0
+          ? `${b.count} req · inspect`
+          : 'Inspect all';
+    } else if (b.count > 0) {
       meta = `${b.count} req${avgMs ? ` · ${formatMs(avgMs)}` : ` · ${shortStatus}`}`;
     } else if (b.entityType === 'combo') {
       meta = `${b.comboModels?.length || 0} models · ${b.strategy}`;
@@ -877,13 +1110,16 @@ function buildDynamicBranchModel(sources = {}) {
     };
   });
 
-  const nexusBranch = branches.find((b) => b.kind === 'failover' || b.kind === 'pruned') || branches[0] || null;
+  const nexusBranch = branches.find((b) => !b.isOverflow && (b.kind === 'failover' || b.kind === 'pruned')) || branches[0] || null;
   return {
     ingressNodes,
     branches,
     nexusBranch,
     expansionMode: expandAccounts ? 'accounts' : 'providers',
     totalCombos: combos.length,
+    totalBranches: totalBranchCount,
+    hiddenBranchesCount,
+    totalKeys: totalKeysCount,
   };
 }
 
@@ -1045,8 +1281,12 @@ class ThreeMultiverseTimeline {
     this.overlayEl = overlayEl;
     this.hudRateEl = options.hudRateEl || null;
     this.onSelectBranch = options.onSelectBranch || null;
+    this.onSelectIngress = options.onSelectIngress || null;
 
     this.destroyed = false;
+    this.isInViewport = true;
+    this._tagFrameCounter = 0;
+    this._tagsDirty = true;
     this.rafId = null;
     this.lastTime = performance.now();
     this.filter = 'all';
@@ -1090,6 +1330,8 @@ class ThreeMultiverseTimeline {
     this.branchVisuals = [];
     this.lastStructureKey = '';
     this.expansionMode = 'providers';
+    this.totalBranches = 0;
+    this.totalKeys = 0;
     this.ribbonMaterials = [];
     this.cosmosStarMaterials = [];
     this.sparkMaterial = null;
@@ -1115,6 +1357,19 @@ class ThreeMultiverseTimeline {
       ? new ResizeObserver(() => this._handleResize())
       : null;
     this._resizeObserver?.observe(canvas.parentElement || canvas);
+
+    this._intersectionObserver = typeof IntersectionObserver === 'function'
+      ? new IntersectionObserver((entries) => {
+        const entry = entries[entries.length - 1];
+        if (!entry) return;
+        this.isInViewport = entry.isIntersecting;
+        if (this.isInViewport) {
+          this.lastTime = performance.now();
+          this._tagsDirty = true;
+        }
+      }, { threshold: 0.01 })
+      : null;
+    this._intersectionObserver?.observe(canvas.parentElement || canvas);
 
     this._loop(performance.now());
   }
@@ -1626,16 +1881,19 @@ class ThreeMultiverseTimeline {
         this.targetSpherical.theta -= dx * 0.0046;
         this.targetSpherical.phi = Math.max(0.45, Math.min(Math.PI - 0.45, this.targetSpherical.phi - dy * 0.0042));
       }
+      this._tagsDirty = true;
     };
     const onUp = (e) => {
       this.isDragging = false;
       this.isPanning = false;
+      this._tagsDirty = true;
       el.releasePointerCapture?.(e.pointerId);
     };
     const onWheel = (e) => {
       e.preventDefault();
       this.autoDrift = false;
       this.targetSpherical.radius = Math.max(4.8, Math.min(20.5, this.targetSpherical.radius + e.deltaY * 0.0065));
+      this._tagsDirty = true;
     };
     const onContext = (e) => e.preventDefault();
 
@@ -1672,6 +1930,7 @@ class ThreeMultiverseTimeline {
     for (let i = 0; i < this.cosmosStarMaterials.length; i += 1) {
       this.cosmosStarMaterials[i].uniforms.uPixelRatio.value = pr;
     }
+    this._tagsDirty = true;
   }
 
   _clearGroup(group) {
@@ -1694,11 +1953,21 @@ class ThreeMultiverseTimeline {
   }
 
   setData(sources = {}, selectedEvent = null) {
-    const { ingressNodes, branches, nexusBranch, expansionMode } = buildDynamicBranchModel(sources);
+    const {
+      ingressNodes,
+      branches,
+      nexusBranch,
+      expansionMode,
+      totalBranches,
+      hiddenBranchesCount,
+      totalKeys,
+    } = buildDynamicBranchModel(sources);
     this.ingressNodes = ingressNodes;
     this.branches = branches;
     this.nexusBranch = nexusBranch;
     this.expansionMode = expansionMode;
+    this.totalBranches = totalBranches || branches.length;
+    this.totalKeys = totalKeys || ingressNodes.length;
 
     if (selectedEvent) {
       const provKey = String(selectedEvent.provider || selectedEvent.providerRaw || 'Gateway').trim().toLowerCase();
@@ -1738,10 +2007,17 @@ class ThreeMultiverseTimeline {
 
     if (this.hudRateEl) {
       const evCount = Array.isArray(sources.events) ? sources.events.length : 0;
-      const modeTag = expansionMode === 'accounts' ? 'account pool' : 'providers';
-      this.hudRateEl.textContent = `${evCount} req · ${ingressNodes.length} ingress → ${branches.length} ${modeTag}`;
+      const modeTag = expansionMode === 'accounts' ? 'accounts' : 'routes';
+      const keyLabel = this.totalKeys > MAX_VISIBLE_INGRESS
+        ? `${this.totalKeys.toLocaleString()} keys (top ${MAX_VISIBLE_INGRESS})`
+        : `${ingressNodes.length} ingress`;
+      const routeLabel = hiddenBranchesCount > 0
+        ? `${this.totalBranches} ${modeTag} (top ${MAX_VISIBLE_BRANCHES})`
+        : `${branches.length} ${modeTag}`;
+      this.hudRateEl.textContent = `${evCount} req · ${keyLabel} → ${routeLabel}`;
     }
 
+    this._tagsDirty = true;
     this._renderOverlayTags();
   }
 
@@ -1758,56 +2034,63 @@ class ThreeMultiverseTimeline {
     if (!this.branches.length && !this.ingressNodes.length) return;
 
     const total = this.branches.length;
+    const ingTotal = this.ingressNodes.length;
+    const lod = computeTimelineLodBudget(total, ingTotal);
     const sparkSamples = [];
+    const maxIngressSparks = Math.floor(lod.maxTotalSparks * 0.25);
 
     // A. Build Left-Side API Key / Client Ingress Filaments converging into Nexus
-    const ingTotal = this.ingressNodes.length;
     this.ingressNodes.forEach((node, idx) => {
       const ctrl = computeIngress3DCurve(node, idx, ingTotal);
       const spineCurve = new THREE.CatmullRomCurve3(ctrl);
       const isSingleTrunk = ingTotal <= 1;
+      const isOverflowIngress = Boolean(node.isOverflow);
       const materials = [];
-      const pal = BRANCH_PALETTES.main;
+      const pal = isOverflowIngress ? BRANCH_PALETTES.standby : BRANCH_PALETTES.main;
 
-      const auraGeo = new THREE.TubeGeometry(spineCurve, 48, isSingleTrunk ? 0.24 : 0.13, 10, false);
-      const auraMat = createRibbonMaterial({
-        core: pal.mid,
-        mid: pal.outer,
-        outer: pal.accent,
-        opacity: isSingleTrunk ? 0.14 : 0.10,
-        flowSpeed: 1.7,
-        phase: idx * 1.3 + 0.5,
-        waveAmp: 0.016,
-        corePower: 3.4,
-        haloPower: 1.55,
-        fadeStart: 0.08,
-        fadeEnd: 0.05,
-      });
-      this.filamentsGroup.add(new THREE.Mesh(auraGeo, auraMat));
-      materials.push(auraMat);
-      this.ribbonMaterials.push(auraMat);
+      if (!isOverflowIngress) {
+        const auraGeo = new THREE.TubeGeometry(spineCurve, lod.ingressAuraSegments, isSingleTrunk ? 0.24 : 0.13, lod.ingressAuraRadial, false);
+        const auraMat = createRibbonMaterial({
+          core: pal.mid,
+          mid: pal.outer,
+          outer: pal.accent,
+          opacity: isSingleTrunk ? 0.14 : 0.10,
+          flowSpeed: 1.7,
+          phase: idx * 1.3 + 0.5,
+          waveAmp: 0.016,
+          corePower: 3.4,
+          haloPower: 1.55,
+          fadeStart: 0.08,
+          fadeEnd: 0.05,
+        });
+        this.filamentsGroup.add(new THREE.Mesh(auraGeo, auraMat));
+        materials.push(auraMat);
+        this.ribbonMaterials.push(auraMat);
+      }
 
-      const strandCount = isSingleTrunk ? 6 : 3;
+      const strandCount = isOverflowIngress ? 1 : lod.ingressStrands;
+      const strandSegs = isOverflowIngress ? lod.standbySegments : lod.ingressStrandSegments;
+      const strandRad = isOverflowIngress ? 5 : lod.ingressStrandRadial;
       for (let s = 0; s < strandCount; s += 1) {
         const isCoreStrand = s === Math.floor(strandCount / 2);
         const strandCurve = buildHelicalStrandCurve(spineCurve, {
-          segments: 44,
-          baseSpread: isSingleTrunk ? 0.26 : 0.13,
+          segments: strandSegs,
+          baseSpread: isSingleTrunk ? 0.26 : isOverflowIngress ? 0.08 : 0.13,
           phase: s * 1.7 + idx * 1.9,
           freq: 2.6 + (s % 3) * 0.7,
           isMain: isSingleTrunk,
           isPruned: false,
           radialScale: isCoreStrand ? 0.35 : 0.78,
         });
-        const tubeGeo = new THREE.TubeGeometry(strandCurve, 44, isCoreStrand ? 0.026 : 0.013, 8, false);
+        const tubeGeo = new THREE.TubeGeometry(strandCurve, strandSegs, isCoreStrand ? 0.024 : 0.013, strandRad, false);
         const tubeMat = createRibbonMaterial({
           core: pal.core,
           mid: s % 2 === 0 ? pal.mid : pal.accent,
           outer: pal.outer,
-          opacity: isCoreStrand ? 0.36 : 0.20,
-          flowSpeed: 2.1 + (s % 2) * 0.5,
+          opacity: isOverflowIngress ? 0.22 : (isCoreStrand ? 0.36 : 0.20),
+          flowSpeed: isOverflowIngress ? 1.2 : (2.1 + (s % 2) * 0.5),
           phase: s * 1.9 + idx,
-          waveAmp: 0.014,
+          waveAmp: isOverflowIngress ? 0.008 : 0.014,
           corePower: 3.8,
           haloPower: 1.7,
           fadeStart: 0.08,
@@ -1818,11 +2101,15 @@ class ThreeMultiverseTimeline {
         this.ribbonMaterials.push(tubeMat);
       }
 
-      // Sparks along ingress filaments
-      const ingSparks = isSingleTrunk ? 260 : Math.max(55, Math.floor(380 / ingTotal));
+      // Sparks along ingress filaments (strictly budgeted)
+      const ingSparks = isOverflowIngress
+        ? 18
+        : isSingleTrunk
+          ? Math.min(240, maxIngressSparks)
+          : Math.max(24, Math.floor(maxIngressSparks / Math.max(1, ingTotal)));
       const cCore = new THREE.Color(pal.core);
       const cMid = new THREE.Color(pal.mid);
-      for (let k = 0; k < ingSparks; k += 1) {
+      for (let k = 0; k < ingSparks && sparkSamples.length < maxIngressSparks; k += 1) {
         const t = Math.random();
         sparkSamples.push({
           pos: spineCurve.getPoint(t),
@@ -1845,6 +2132,8 @@ class ThreeMultiverseTimeline {
     });
 
     // B. Build Right-Side Stable Infrastructure Branches (Providers / Accounts / Custom Nodes / Combos)
+    const remainingSparkBudget = Math.max(240, lod.maxTotalSparks - sparkSamples.length);
+    const perBranchSparkBase = Math.max(24, Math.floor(remainingSparkBudget / Math.max(1, total)));
 
     this.branches.forEach((branch, idx) => {
       const ctrl = computeDynamic3DCurve(branch, idx, total);
@@ -1853,37 +2142,52 @@ class ThreeMultiverseTimeline {
       const isStandby = branch.kind === 'standby';
       const isPruned = branch.kind === 'pruned';
       const isFailover = branch.kind === 'failover';
+      const isSimplified = isStandby || Boolean(branch.isOverflow);
       const materials = [];
 
-      // 1. Subtle Volumetric Outer Plasma Aura Tube (rich cosmic depth without white clipping)
-      const auraRadius = isMain ? 0.24 : isStandby ? 0.08 : 0.14;
-      const auraGeo = new THREE.TubeGeometry(spineCurve, isMain ? 72 : 48, auraRadius, 12, false);
-      const auraMat = createRibbonMaterial({
-        core: branch.colors.mid,
-        mid: branch.colors.outer,
-        outer: branch.colors.accent,
-        opacity: isMain ? 0.14 : isStandby ? 0.06 : 0.12,
-        flowSpeed: isMain ? 1.8 : 1.4,
-        phase: idx * 1.7,
-        waveAmp: isMain ? 0.024 : 0.014,
-        corePower: 3.4,
-        haloPower: 1.55,
-        fadeStart: isMain ? 0.04 : 0.12,
-        fadeEnd: isPruned ? 0.26 : 0.18,
-      });
-      auraMat.userData = { baseOpacity: auraMat.uniforms.uOpacity.value };
-      this.filamentsGroup.add(new THREE.Mesh(auraGeo, auraMat));
-      materials.push(auraMat);
-      this.ribbonMaterials.push(auraMat);
+      // 1. Subtle Volumetric Outer Plasma Aura Tube (omitted on standby/overflow for LOD savings)
+      if (!isSimplified) {
+        const auraRadius = isMain ? 0.24 : 0.14;
+        const auraSegs = isMain ? lod.auraMainSegments : lod.auraBranchSegments;
+        const auraGeo = new THREE.TubeGeometry(spineCurve, auraSegs, auraRadius, lod.auraRadial, false);
+        const auraMat = createRibbonMaterial({
+          core: branch.colors.mid,
+          mid: branch.colors.outer,
+          outer: branch.colors.accent,
+          opacity: isMain ? 0.14 : 0.12,
+          flowSpeed: isMain ? 1.8 : 1.4,
+          phase: idx * 1.7,
+          waveAmp: isMain ? 0.024 : 0.014,
+          corePower: 3.4,
+          haloPower: 1.55,
+          fadeStart: isMain ? 0.04 : 0.12,
+          fadeEnd: isPruned ? 0.26 : 0.18,
+        });
+        auraMat.userData = { baseOpacity: auraMat.uniforms.uOpacity.value };
+        this.filamentsGroup.add(new THREE.Mesh(auraGeo, auraMat));
+        materials.push(auraMat);
+        this.ribbonMaterials.push(auraMat);
+      }
 
-      // 2. Crisp Braided 3D Silk Ribbons (calibrated additive opacity so each strand stays visible)
-      const strandCount = isMain ? 7 : isStandby ? 2 : isPruned || isFailover ? 4 : 3;
+      // 2. Crisp Braided 3D Silk Ribbons (adaptive LOD when >8 branches)
+      const strandCount = isSimplified
+        ? 1
+        : isMain
+          ? lod.mainStrands
+          : (isPruned || isFailover ? lod.accentStrands : lod.branchStrands);
+      const strandSegs = isSimplified
+        ? lod.standbySegments
+        : isMain
+          ? lod.mainStrandSegments
+          : lod.strandSegments;
+      const strandRad = isSimplified ? 5 : lod.strandRadial;
+
       for (let s = 0; s < strandCount; s += 1) {
         const normS = strandCount === 1 ? 0 : (s / (strandCount - 1)) * 2 - 1;
         const isCoreStrand = Math.abs(normS) < 0.34;
         const strandCurve = buildHelicalStrandCurve(spineCurve, {
-          segments: isMain ? 64 : 44,
-          baseSpread: isMain ? 0.30 : isStandby ? 0.09 : 0.17,
+          segments: strandSegs,
+          baseSpread: isMain ? 0.30 : isSimplified ? 0.07 : 0.17,
           phase: s * 1.62 + idx * 2.1,
           freq: isMain ? (2.8 + (s % 4) * 0.85) : (2.4 + (s % 3) * 0.9),
           isMain,
@@ -1893,19 +2197,19 @@ class ThreeMultiverseTimeline {
 
         const tubeRadius = isMain
           ? (isCoreStrand ? 0.032 : 0.015 + (s % 2) * 0.008)
-          : isStandby
-            ? 0.012
+          : isSimplified
+            ? 0.013
             : (isCoreStrand ? 0.023 : 0.012);
 
-        const tubeGeo = new THREE.TubeGeometry(strandCurve, isMain ? 72 : 44, tubeRadius, 8, false);
+        const tubeGeo = new THREE.TubeGeometry(strandCurve, strandSegs, tubeRadius, strandRad, false);
         const tubeMat = createRibbonMaterial({
           core: branch.colors.core,
           mid: s % 2 === 0 ? branch.colors.mid : branch.colors.accent,
           outer: branch.colors.outer,
-          opacity: isStandby ? 0.16 : isMain ? (isCoreStrand ? 0.38 : 0.22) : (isCoreStrand ? 0.42 : 0.24),
-          flowSpeed: isStandby ? 0.9 : (2.2 + (s % 3) * 0.65),
+          opacity: isSimplified ? 0.22 : isMain ? (isCoreStrand ? 0.38 : 0.22) : (isCoreStrand ? 0.42 : 0.24),
+          flowSpeed: isSimplified ? 1.0 : (2.2 + (s % 3) * 0.65),
           phase: s * 2.13 + idx * 1.4,
-          waveAmp: isMain ? 0.02 : 0.012,
+          waveAmp: isMain ? 0.02 : isSimplified ? 0.008 : 0.012,
           corePower: isCoreStrand ? 3.8 : 4.4,
           haloPower: isCoreStrand ? 1.65 : 2.1,
           fadeStart: isMain ? 0.03 : 0.09,
@@ -1917,9 +2221,14 @@ class ThreeMultiverseTimeline {
         this.ribbonMaterials.push(tubeMat);
       }
 
-      // 3. Organic Recursive Micro-Tendrils peeling off the timeline into the obsidian void
-      //    (gives the iconic Avengers / Loki ethereal multiverse hair & branching wisps)
-      const tendrilCount = isMain ? 10 : isStandby ? 1 : isPruned ? 5 : 3;
+      // 3. Organic Recursive Micro-Tendrils (skipped on standby/overflow, reduced at high density)
+      const tendrilCount = isSimplified
+        ? 0
+        : isMain
+          ? lod.mainTendrils
+          : isPruned
+            ? lod.prunedTendrils
+            : lod.branchTendrils;
       for (let m = 0; m < tendrilCount; m += 1) {
         const startT = isMain
           ? 0.14 + (m / tendrilCount) * 0.72
@@ -1929,12 +2238,12 @@ class ThreeMultiverseTimeline {
         const sideSign = m % 2 === 0 ? 1 : -1;
         const tendrilCurve = buildMicroTendrilCurve(spineCurve, startT, idx * 7 + m * 3.17, sideSign, isPruned);
         const tendrilRadius = isMain ? 0.010 : 0.008;
-        const tendrilGeo = new THREE.TubeGeometry(tendrilCurve, 22, tendrilRadius, 6, false);
+        const tendrilGeo = new THREE.TubeGeometry(tendrilCurve, lod.tendrilSegments, tendrilRadius, lod.tendrilRadial, false);
         const tendrilMat = createRibbonMaterial({
           core: branch.colors.core,
           mid: m % 2 === 0 ? branch.colors.mid : branch.colors.accent,
           outer: branch.colors.outer,
-          opacity: isStandby ? 0.10 : isPruned ? 0.34 : 0.24,
+          opacity: isPruned ? 0.34 : 0.24,
           flowSpeed: 2.8 + (m % 3) * 0.5,
           phase: m * 1.91 + idx,
           waveAmp: 0.018,
@@ -1949,12 +2258,16 @@ class ThreeMultiverseTimeline {
         this.ribbonMaterials.push(tendrilMat);
       }
 
-      // 4. Collect GPU Cosmic River Sparks densely along this branch
-      const sparkQuota = isMain ? 520 : isStandby ? 45 : Math.max(95, Math.floor(1100 / Math.max(3, total)));
+      // 4. Collect GPU Cosmic River Sparks densely along this branch (strictly budgeted)
+      const sparkQuota = isSimplified
+        ? Math.min(20, perBranchSparkBase)
+        : isMain
+          ? Math.min(360, perBranchSparkBase * 2)
+          : perBranchSparkBase;
       const cCore = new THREE.Color(branch.colors.core);
       const cMid = new THREE.Color(branch.colors.mid);
       const cAccent = new THREE.Color(branch.colors.accent);
-      for (let k = 0; k < sparkQuota; k += 1) {
+      for (let k = 0; k < sparkQuota && sparkSamples.length < lod.maxTotalSparks; k += 1) {
         const t = Math.random();
         const pt = spineCurve.getPoint(t);
         const tan = spineCurve.getTangent(t).normalize();
@@ -2204,14 +2517,17 @@ class ThreeMultiverseTimeline {
       );
     }
     if (branchIdx < 0) branchIdx = this.branchVisuals.findIndex((v) => v.branch.providerKey === provKey);
+    if (branchIdx < 0) branchIdx = this.branchVisuals.findIndex((v) => v.branch.isOverflow);
     if (branchIdx < 0) branchIdx = 0;
 
     const ident = String(ev.clientIdentity || ev.apiKeyId || '').trim().toLowerCase();
     let ingressIdx = ident
-      ? this.ingressVisuals.findIndex((iv) =>
-        iv.node.matchTokens.some((tok) => ident.includes(tok) || tok.includes(ident))
-      )
+      ? this.ingressVisuals.findIndex((iv) => !iv.node.isOverflow && tokenMatchesIdentExact(iv.node.matchTokens, ident))
       : -1;
+    if (ingressIdx < 0 && ident) {
+      ingressIdx = this.ingressVisuals.findIndex((iv) => !iv.node.isOverflow && tokenMatchesIdentLoose(iv.node.matchTokens, ident));
+    }
+    if (ingressIdx < 0) ingressIdx = this.ingressVisuals.findIndex((iv) => iv.node.isOverflow);
     if (ingressIdx < 0 && this.ingressVisuals.length) ingressIdx = 0;
     return { ingressIdx, branchIdx };
   }
@@ -2291,11 +2607,12 @@ class ThreeMultiverseTimeline {
 
     if (this.nexusBranch) {
       const nexusTitle = this.expansionMode === 'accounts' ? 'Account Router' : 'Routing Nexus';
+      const routeCount = this.totalBranches || this.branches.length;
       parts.push(`
         <button type="button" class="mv-tag" data-mv-anchor="nexus" data-mv-branch="${esc(this.nexusBranch.id)}">
           <span class="mv-tag-dot" style="background:#d9c8ff"></span>
           <span class="mv-tag-title">${esc(nexusTitle)}</span>
-          <span class="mv-tag-meta">${this.branches.length} routes</span>
+          <span class="mv-tag-meta">${routeCount} routes</span>
         </button>
       `);
     }
@@ -2339,8 +2656,12 @@ class ThreeMultiverseTimeline {
         this.autoDrift = false;
         this.desiredLookTarget.copy(iv.tagAnchor).multiplyScalar(0.5);
         this.targetSpherical.radius = Math.min(this.targetSpherical.radius, 9.2);
+        this._tagsDirty = true;
         if (this.branchVisuals.length) {
           this._spawnPhoton(0, 0xdceeff, 0.82, false, 0, idx);
+        }
+        if (typeof this.onSelectIngress === 'function') {
+          this.onSelectIngress(iv.node);
         }
       });
     });
@@ -2380,11 +2701,18 @@ class ThreeMultiverseTimeline {
     const collidesWithPlaced = (x, y, hw, hh) =>
       placed.some((p) => Math.abs(p.x - x) < (p.hw + hw + 10) && Math.abs(p.y - y) < (p.hh + hh + 6));
 
+    const hideEl = (el) => {
+      if (el._lastDisplay !== 'none') {
+        el.style.display = 'none';
+        el._lastDisplay = 'none';
+      }
+    };
+
     const placeEl = (el, worldVec, priority = false) => {
       if (!el || !worldVec) return;
       const proj = projVec.copy(worldVec).project(this.camera);
       if (proj.z > 1 || proj.z < -1) {
-        if (el.style.display !== 'none') el.style.display = 'none';
+        hideEl(el);
         return;
       }
       let hw = el._tagHw;
@@ -2408,13 +2736,13 @@ class ThreeMultiverseTimeline {
       const sx = (proj.x * 0.5 + 0.5) * w;
       let sy = (-proj.y * 0.5 + 0.5) * h;
       if (sx < minX || sx > maxX || sy < minY || sy > maxY) {
-        if (el.style.display !== 'none') el.style.display = 'none';
+        hideEl(el);
         return;
       }
 
       if (collidesWithPlaced(sx, sy, hw, hh)) {
         if (!priority) {
-          if (el.style.display !== 'none') el.style.display = 'none';
+          hideEl(el);
           return;
         }
         // Nudge priority tag vertically to avoid stacking on top of Core / Nexus
@@ -2428,25 +2756,31 @@ class ThreeMultiverseTimeline {
           }
         }
         if (resolvedY === null) {
-          if (el.style.display !== 'none') el.style.display = 'none';
+          hideEl(el);
           return;
         }
         sy = resolvedY;
       }
 
       placed.push({ x: sx, y: sy, hw, hh });
-      if (el.style.display === 'none') el.style.display = '';
-      el.style.left = `${sx.toFixed(1)}px`;
-      el.style.top = `${sy.toFixed(1)}px`;
+      if (el._lastDisplay !== '') {
+        el.style.display = '';
+        el._lastDisplay = '';
+      }
+      const rx = Math.round(sx * 2) * 0.5;
+      const ry = Math.round(sy * 2) * 0.5;
+      if (el._lastLeft !== rx) {
+        el.style.left = `${rx.toFixed(1)}px`;
+        el._lastLeft = rx;
+      }
+      if (el._lastTop !== ry) {
+        el.style.top = `${ry.toFixed(1)}px`;
+        el._lastTop = ry;
+      }
     };
 
     placeEl(dom.core, coreVec, true);
     placeEl(dom.nexus, nexusVec, true);
-
-    const ingressEls = dom.ingress || [];
-    this.ingressVisuals.forEach((iv, idx) => {
-      placeEl(ingressEls[idx], iv.tagAnchor, false);
-    });
 
     const branchEls = dom.branch || [];
     const selectedIdx = this.branchVisuals.findIndex((v) => v.branch.id === this.selectedId);
@@ -2454,16 +2788,48 @@ class ThreeMultiverseTimeline {
       placeEl(branchEls[selectedIdx], this.branchVisuals[selectedIdx].tagAnchor, true);
     }
 
-    this.branchVisuals.forEach((v, idx) => {
-      if (idx === selectedIdx) return;
-      placeEl(branchEls[idx], v.tagAnchor, false);
-    });
+    // Prioritize error/pruned branches, then active traffic + overflow, then standby
+    const branchOrder = this.branchVisuals
+      .map((v, idx) => ({ v, idx }))
+      .filter(({ idx }) => idx !== selectedIdx)
+      .sort((a, b) => {
+        const score = (br) => (br.kind === 'pruned' ? 4 : br.isOverflow ? 3 : br.count > 0 ? 2 : br.kind === 'standby' ? 0 : 1);
+        const sa = score(a.v.branch);
+        const sb = score(b.v.branch);
+        if (sb !== sa) return sb - sa;
+        return (b.v.branch.count || 0) - (a.v.branch.count || 0);
+      });
+
+    for (const { v, idx } of branchOrder) {
+      const isUrgent = v.branch.kind === 'pruned';
+      if (v.branch.kind !== 'standby' || v.branch.isOverflow) {
+        placeEl(branchEls[idx], v.tagAnchor, isUrgent);
+      }
+    }
+
+    const ingressEls = dom.ingress || [];
+    const ingressOrder = this.ingressVisuals
+      .map((iv, idx) => ({ iv, idx }))
+      .sort((a, b) => {
+        if (a.iv.node.isOverflow !== b.iv.node.isOverflow) return a.iv.node.isOverflow ? -1 : 1;
+        return (b.iv.node.count || 0) - (a.iv.node.count || 0);
+      });
+    for (const { iv, idx } of ingressOrder) {
+      placeEl(ingressEls[idx], iv.tagAnchor, false);
+    }
+
+    // Place standby branch tags last only where screen space remains open
+    for (const { v, idx } of branchOrder) {
+      if (v.branch.kind === 'standby' && !v.branch.isOverflow) {
+        placeEl(branchEls[idx], v.tagAnchor, false);
+      }
+    }
   }
 
   _loop(now) {
     if (this.destroyed) return;
     this.rafId = requestAnimationFrame((t) => this._loop(t));
-    if (document.hidden) return;
+    if (document.hidden || !this.isInViewport) return;
 
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
     this.lastTime = now;
@@ -2585,7 +2951,11 @@ class ThreeMultiverseTimeline {
     }
 
     this.renderer.render(this.scene, this.camera);
-    this._projectOverlayTags();
+    this._tagFrameCounter += 1;
+    if (this._tagsDirty || this.isDragging || (this._tagFrameCounter % 2 === 0)) {
+      this._tagsDirty = false;
+      this._projectOverlayTags();
+    }
   }
 
   destroy() {
@@ -2593,6 +2963,7 @@ class ThreeMultiverseTimeline {
     if (this.rafId) cancelAnimationFrame(this.rafId);
     this._unbind?.();
     this._resizeObserver?.disconnect?.();
+    this._intersectionObserver?.disconnect?.();
     this._clearGroup(this.filamentsGroup);
     this._clearGroup(this.sparksGroup);
     this._clearGroup(this.photonsGroup);
@@ -2607,35 +2978,37 @@ class ThreeMultiverseTimeline {
 
 let activeTimeline = null;
 
-window.zyMultiverseTimeline = {
-  mount(canvas, overlayEl, sources = {}, options = {}) {
-    if (!canvas) return;
-    if (activeTimeline) activeTimeline.destroy();
-    activeTimeline = new ThreeMultiverseTimeline(canvas, overlayEl, options);
-    activeTimeline.setData(sources, options.selectedEvent || null);
-  },
-  update(sources = {}, selectedEvent = null) {
-    activeTimeline?.setData(sources, selectedEvent);
-  },
-  setFilter(filter) {
-    activeTimeline?.setFilter(filter);
-  },
-  selectByEvent(ev) {
-    activeTimeline?.selectByEvent(ev);
-  },
-  pulseRequest(ev) {
-    return activeTimeline?.pulseRequest(ev) || false;
-  },
-  burstTraffic() {
-    activeTimeline?.burstTraffic();
-  },
-  resetCamera() {
-    activeTimeline?.resetCamera();
-  },
-  destroy() {
-    if (activeTimeline) {
-      activeTimeline.destroy();
-      activeTimeline = null;
-    }
-  },
-};
+if (typeof window !== 'undefined') {
+  window.zyMultiverseTimeline = {
+    mount(canvas, overlayEl, sources = {}, options = {}) {
+      if (!canvas) return;
+      if (activeTimeline) activeTimeline.destroy();
+      activeTimeline = new ThreeMultiverseTimeline(canvas, overlayEl, options);
+      activeTimeline.setData(sources, options.selectedEvent || null);
+    },
+    update(sources = {}, selectedEvent = null) {
+      activeTimeline?.setData(sources, selectedEvent);
+    },
+    setFilter(filter) {
+      activeTimeline?.setFilter(filter);
+    },
+    selectByEvent(ev) {
+      activeTimeline?.selectByEvent(ev);
+    },
+    pulseRequest(ev) {
+      return activeTimeline?.pulseRequest(ev) || false;
+    },
+    burstTraffic() {
+      activeTimeline?.burstTraffic();
+    },
+    resetCamera() {
+      activeTimeline?.resetCamera();
+    },
+    destroy() {
+      if (activeTimeline) {
+        activeTimeline.destroy();
+        activeTimeline = null;
+      }
+    },
+  };
+}
