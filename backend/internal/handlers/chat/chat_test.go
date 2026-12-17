@@ -91,7 +91,7 @@ func setupChatTestDB(t *testing.T) (*sql.DB, func()) {
 
 func TestValidateRequestPolicyUsesResolvedConnection(t *testing.T) {
 	restrictions := `{"allowedModels":["fast-model"],"allowedProviders":["conn-1"]}`
-	key := &models.APIKey{IsActive: 1, Restrictions: &restrictions}
+	key := &models.APIKey{IsActive: 1, Restrictions: &restrictions, AccountTypeID: testAdminType()}
 	h := NewChatHandler(nil)
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	req = req.WithContext(context.WithValue(req.Context(), middleware.ApiKeyContextKey, key))
@@ -115,7 +115,7 @@ func TestChatRequestRateLimitReturns429(t *testing.T) {
 		t.Fatal(err)
 	}
 	restrictions := `{"rateLimit":{"requestsPerMinute":1}}`
-	key := &models.APIKey{Key: "limited-key", IsActive: 1, Restrictions: &restrictions}
+	key := &models.APIKey{Key: "limited-key", IsActive: 1, Restrictions: &restrictions, AccountTypeID: testAdminType()}
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"fast-model","messages":[{"role":"user","content":"hello"}]}`))
 	req = req.WithContext(context.WithValue(req.Context(), middleware.ApiKeyContextKey, key))
 	rec := httptest.NewRecorder()
