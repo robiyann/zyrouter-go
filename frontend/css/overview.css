@@ -1,0 +1,942 @@
+/* ==========================================================================
+   Zyrouter Overview Command Center
+   - Full-Width 3D Dot-Matrix Globe Hero Stage with Floating Glass HUDs
+   - Interactive Gradient Area Trend Chart + Provider Health Rail
+   - Model & Provider Proportional Share + Live Gateway Stream
+   ========================================================================== */
+
+/* ---------- 1. Hero Command Stage (Globe Centerpiece) ---------- */
+
+.zy-hero-stage {
+  position: relative;
+  min-height: 390px;
+  border-radius: var(--radius-card);
+  background:
+    radial-gradient(ellipse 56% 74% at 50% 52%, rgba(255, 255, 255, 0.045), transparent 72%),
+    var(--surface-card);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: minmax(256px, 296px) minmax(0, 1fr) minmax(264px, 316px);
+  align-items: center;
+  gap: 16px;
+  padding: 24px;
+}
+
+html[data-theme="light"] .zy-hero-stage {
+  background:
+    radial-gradient(ellipse 58% 76% at 50% 52%, rgba(15, 18, 26, 0.03), transparent 74%),
+    var(--surface-card);
+}
+
+.zy-hero-globe-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: auto;
+}
+
+.zy-hero-globe-layer canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+}
+
+.zy-hero-globe-layer canvas:active {
+  cursor: grabbing;
+}
+
+.zy-hero-globe-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+/* Floating Glass HUD Cards over Globe */
+.zy-hero-hud-card {
+  position: relative;
+  z-index: 2;
+  padding: 20px;
+  border-radius: var(--radius-tile);
+  background: var(--surface-elevated);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-floating);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  pointer-events: auto;
+}
+
+.zy-hero-hud-primary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.zy-hero-slo-val {
+  font-size: var(--text-hero);
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-bright);
+}
+
+.zy-hero-slo-val.is-empty {
+  font-size: 26px;
+  color: var(--muted);
+}
+
+.zy-hero-slo-label {
+  font-size: var(--text-sm);
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.zy-hero-slo-sub {
+  font-size: var(--text-xs);
+  color: var(--dim);
+  margin-top: 2px;
+}
+
+.zy-hero-divider {
+  height: 1px;
+  background: var(--line);
+  margin: 0;
+  border: 0;
+}
+
+.zy-hero-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 12px;
+}
+
+.zy-hero-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.zy-hero-kpi-val {
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-bright);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.zy-hero-kpi-val small {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  margin-left: 2px;
+}
+
+.zy-hero-kpi-label {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.zy-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.zy-hero-actions .secondary-button,
+.zy-hero-actions .solid-button {
+  height: 34px;
+  padding: 0 12px;
+  font-size: 12px;
+  flex: 1 1 auto;
+}
+
+/* Right Floating Live Routes HUD */
+.zy-hero-routes-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.zy-hero-routes-head h2 {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--text-bright);
+  letter-spacing: -0.015em;
+}
+
+.zy-hero-routes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.zy-hero-route-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 6px;
+  border-radius: var(--radius-control);
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: var(--text);
+  border-bottom: 1px solid var(--line-subtle);
+  transition: background var(--dur-fast) var(--ease-out);
+}
+
+.zy-hero-route-row:last-child {
+  border-bottom: none;
+}
+
+.zy-hero-route-row:hover {
+  background: var(--surface-subtle);
+}
+
+.zy-hero-route-model {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.zy-hero-route-model strong {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-bright);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.zy-hero-route-model small {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.zy-hero-route-ms {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.zy-hero-route-code {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--emerald);
+  font-variant-numeric: tabular-nums;
+}
+
+.zy-hero-route-code.is-error {
+  color: var(--danger-text);
+}
+
+.zy-hero-route-code.is-unknown {
+  color: var(--muted);
+}
+
+.zy-hero-routes-empty {
+  padding: 14px 4px;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+.zy-hero-open-topo {
+  width: 100%;
+  height: 36px;
+}
+
+/* Center spacer over globe */
+.zy-hero-center-space {
+  position: relative;
+  z-index: 2;
+  align-self: end;
+  pointer-events: none;
+  min-height: 0;
+  padding-bottom: 2px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.zy-globe-caption {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-modal);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  backdrop-filter: var(--glass-blur-sm);
+  -webkit-backdrop-filter: var(--glass-blur-sm);
+}
+
+/* ---------- 2. Middle Analytics Row (65% Trend / 35% Provider Health) ---------- */
+
+.zy-overview-mid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.72fr) minmax(300px, 1fr);
+  gap: 18px;
+  align-items: stretch;
+}
+
+.zy-panel {
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.zy-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.zy-panel-head h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text-bright);
+}
+
+.zy-panel-sub {
+  margin: 2px 0 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+/* Segmented Pill Toggle (Tokens / Requests) */
+.zy-segment-group {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  gap: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-input);
+  border: 1px solid var(--line);
+}
+
+.zy-segment-btn {
+  height: 30px;
+  padding: 0 13px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+.zy-segment-btn:hover {
+  color: var(--text-bright);
+}
+
+.zy-segment-btn.active {
+  background: var(--glass-active-bg);
+  border-color: var(--glass-active-border);
+  color: var(--text-bright);
+  box-shadow: inset 0 1px 0 var(--glass-specular-top);
+}
+
+/* Interactive Area Trend Chart Surface */
+.zy-trend-summary-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.zy-trend-total {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.zy-trend-total strong {
+  font-size: var(--text-2xl);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  color: var(--text-bright);
+  font-variant-numeric: tabular-nums;
+}
+
+.zy-trend-total span {
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+.zy-trend-range {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.zy-chart-host {
+  position: relative;
+  min-height: 205px;
+  width: 100%;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.zy-area-chart-svg {
+  width: 100%;
+  height: 196px;
+  display: block;
+  overflow: visible;
+}
+
+.zy-area-gridline {
+  stroke: var(--line-subtle);
+  stroke-width: 1;
+}
+
+.zy-area-axis-label {
+  fill: var(--dim);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.zy-area-line {
+  fill: none;
+  stroke: var(--chart-stroke);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.zy-area-crosshair {
+  stroke: var(--line-strong);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.zy-area-crosshair.is-visible {
+  opacity: 1;
+}
+
+.zy-area-dot {
+  fill: var(--bg);
+  stroke: var(--text-bright);
+  stroke-width: 2.2;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.zy-area-dot.is-visible {
+  opacity: 1;
+}
+
+.zy-area-tooltip {
+  position: absolute;
+  top: 8px;
+  left: 0;
+  z-index: 6;
+  pointer-events: none;
+  min-width: 136px;
+  padding: 9px 12px;
+  border-radius: var(--radius-control);
+  background: var(--surface-modal);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-popover);
+  backdrop-filter: var(--glass-blur-sm);
+  -webkit-backdrop-filter: var(--glass-blur-sm);
+  opacity: 0;
+  transform: translate3d(0, 4px, 0);
+  transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+
+.zy-area-tooltip.is-visible {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+.zy-area-tooltip-time {
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 3px;
+}
+
+.zy-area-tooltip-val {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-bright);
+  font-variant-numeric: tabular-nums;
+}
+
+.zy-area-tooltip-meta {
+  font-size: 12px;
+  color: var(--accent-text);
+  margin-top: 2px;
+}
+
+.zy-chart-empty {
+  flex: 1;
+  min-height: 170px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  border-radius: var(--radius-tile);
+  background: var(--surface-subtle);
+  border: 1px dashed var(--line);
+}
+
+/* ---------- Provider Health + Routing Issues Rail ---------- */
+
+.zy-issues-banner {
+  padding: 11px 14px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.zy-issues-banner.has-issues {
+  background: var(--amber-dim);
+  border-color: var(--amber-border);
+}
+
+.zy-issues-banner-top {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--text-bright);
+}
+
+.zy-issues-banner.has-issues .zy-issues-banner-top {
+  color: var(--amber-text);
+}
+
+.zy-issues-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px 0 0;
+  border-top: 1px solid var(--line-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.zy-issues-list[hidden] {
+  display: none !important;
+}
+
+.overview-issue-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.overview-issue-row strong {
+  display: block;
+  color: var(--text-bright);
+  font-weight: 600;
+}
+
+.overview-issue-row small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.zy-health-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bento-health-row {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 0;
+  border-bottom: 1px solid var(--line-subtle);
+  border-radius: var(--radius-control);
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  color: var(--text);
+  transition: background var(--dur-fast) var(--ease-out);
+}
+
+.bento-health-row:last-child {
+  border-bottom: none;
+}
+
+.bento-health-row:hover {
+  background: var(--surface-subtle);
+}
+
+.bento-health-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.bento-health-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  flex-shrink: 0;
+  background: var(--dim);
+}
+
+.bento-health-dot.online { background: var(--emerald); }
+.bento-health-dot.free { background: var(--accent); }
+.bento-health-dot.offline { background: var(--amber); }
+
+.bento-health-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+  background: rgba(14, 21, 35, 0.85);
+}
+
+.bento-health-icon img {
+  width: 15px;
+  height: 15px;
+  object-fit: contain;
+}
+
+.bento-health-name {
+  font-size: var(--text-base);
+  font-weight: 500;
+  color: var(--text-bright);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bento-health-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.bento-health-ratio {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.bento-health-pill {
+  font-size: 12px;
+  font-weight: 600;
+  min-width: 54px;
+  text-align: right;
+}
+
+.bento-health-pill.online { color: var(--emerald); }
+.bento-health-pill.free { color: var(--accent-text); }
+.bento-health-pill.offline { color: var(--amber-text); }
+
+/* ---------- 3. Bottom Row (50% Model Share / 50% Live Stream) ---------- */
+
+.zy-overview-bottom {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  align-items: stretch;
+}
+
+/* Model & Provider Proportional Share */
+.zy-share-bar {
+  width: 100%;
+  height: 12px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+  overflow: hidden;
+  display: flex;
+  gap: 2px;
+  padding: 1px;
+  border: 1px solid var(--line-subtle);
+}
+
+.zy-share-segment {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  transition: opacity var(--dur-fast) var(--ease-out);
+  min-width: 6px;
+}
+
+.zy-share-legend {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 18px;
+}
+
+.zy-share-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: var(--radius-control);
+  transition: background var(--dur-fast) var(--ease-out);
+}
+
+.zy-share-item:hover {
+  background: var(--surface-subtle);
+}
+
+.zy-share-item-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.zy-share-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  flex-shrink: 0;
+}
+
+.zy-share-name {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--text-bright);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.zy-share-vals {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.zy-share-pct {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-bright);
+}
+
+.zy-share-count {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.zy-runtime-strip {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.zy-runtime-metrics {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.zy-runtime-metrics span strong {
+  color: var(--text-bright);
+  font-weight: 600;
+}
+
+/* Live Stream Card */
+.zy-stream-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--emerald);
+}
+
+.zy-stream-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+}
+
+.zy-stream-list .overview-event-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  background: transparent;
+  border: 1px solid transparent;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+
+.zy-stream-list .overview-event-left,
+.zy-stream-list .overview-event-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.zy-stream-list .overview-event-left {
+  flex: 1 1 auto;
+}
+
+.zy-stream-list .overview-event-right {
+  flex-shrink: 0;
+}
+
+.zy-stream-list .overview-event-row:hover {
+  background: var(--surface-subtle);
+  border-color: var(--line-subtle);
+}
+
+.zy-stream-list .overview-event-time {
+  color: var(--dim);
+  white-space: nowrap;
+}
+
+.zy-stream-list .overview-event-model {
+  color: var(--text-bright);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.zy-stream-list .overview-event-tokens {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.zy-stream-list .overview-event-status {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.zy-stream-list .overview-event-status.ok { color: var(--emerald); }
+.zy-stream-list .overview-event-status.err { color: var(--danger-text); }
+
+.zy-panel-footer {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bento-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ---------- Responsive Overview ---------- */
+
+@media (max-width: 1120px) {
+  .zy-hero-stage {
+    grid-template-columns: minmax(230px, 270px) minmax(0, 1fr) minmax(240px, 280px);
+    padding: 18px;
+  }
+  .zy-overview-mid {
+    grid-template-columns: minmax(0, 1.4fr) minmax(280px, 1fr);
+  }
+}
+
+@media (max-width: 960px) {
+  .zy-hero-stage {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+    padding: 16px;
+    gap: 14px;
+  }
+  .zy-hero-globe-layer {
+    position: relative;
+    height: 300px;
+    order: -1;
+    border-radius: var(--radius-tile);
+    overflow: hidden;
+  }
+  .zy-hero-center-space {
+    display: none;
+  }
+  .zy-overview-mid,
+  .zy-overview-bottom {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .zy-share-legend {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

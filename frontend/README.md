@@ -1,26 +1,25 @@
 # Zyrouter Dashboard
 
-The dashboard is served by the Go engine from the same origin as its REST and SSE routes.
+The dashboard is served natively by the Go engine from the same origin as its REST and SSE routes.
+
+## Architecture
+
+- **Entry & Shell:** `index.html`, `styles.css` (modular layers in `css/tokens.css`, `css/views-base.css`, `css/shell.css`, `css/overview.css`, `css/topology.css`, `css/views-polish.css`).
+- **UI Modules:** `ui/nav-shell.js` (HIG floating top bar, segmented sub-tabs, `< Providers` push-detail back bar, mobile floating bottom tab bar & sheet), `ui/telemetry-charts.js` (interactive cubic-Bezier crosshair trend chart, proportional model share bar, floating live routes ticker), `ui/multiverse-timeline.js` (dynamic Three.js WebGL 3D Sacred Timeline multiverse engine auto-discovering live routes, configured providers, custom compatible nodes, combos, and real-time SSE photons).
+- **3D Globe:** `topology-map.js` (60fps Three.js obsidian & silver dot-matrix atmospheric globe mounted in both the Overview Command Stage and Topology).
 
 ## Local fixture run
 
-From `zyrouter/backend` (use the same `DB_PATH` for both commands):
+From `backend/` (use the same `DB_PATH` for both commands):
 
-```powershell
-$env:DB_PATH = [System.IO.Path]::GetFullPath((Join-Path (Get-Location) "..\tests\dashboard_fixture.sqlite"))
-go run ./cmd/seed-dashboard
-$env:PORT = "20128"
-go run ./cmd/zyrouter
+```bash
+DB_PATH="$(pwd)/../tests/dashboard_fixture.sqlite" go run ./cmd/seed-dashboard
+DB_PATH="$(pwd)/../tests/dashboard_fixture.sqlite" PORT=20128 go run ./cmd/zyrouter
 ```
 
-Open `http://127.0.0.1:20128/`, then use the profile control to enter the API key created by the fixture. This is a development-only API-key bootstrap, not a dashboard user login. The browser stores it only in `localStorage` under `zyrouter.apiKey`; all API calls use an Authorization Bearer header.
+Open `http://127.0.0.1:20128/`, then enter the seeded API key or sign in with the dashboard password. Set `FRONTEND_DIR` when static dashboard assets live outside the default `../frontend` path.
 
-When `DB_PATH` is omitted, the 9router-compatible default remains `%APPDATA%\9router\db\data.sqlite`. The fixture path is intentionally isolated under `zyrouter/tests` so sample records never touch the operator database.
+## Topology & Overview Globe
 
-Set `FRONTEND_DIR` when the dashboard assets live outside the default `../frontend` path.
-
-## Route Explorer prototype
-
-Open **Topology Map** in the sidebar. **Route** is the default view: pick a recorded request to inspect its client, selected upstream, outcome, latency, and token counts when available. The request list can be filtered by model or result.
-
-Use **Geo** to see the selected request’s approximate locations. Provider regions are estimates and the dashed arc is not a measured network path. Local and unresolved clients are not assigned pins. Auto-orbit is off on first open, and dragging or focusing a selection stops it. The [basemap](assets/README.md) is bundled with the dashboard.
+- **Overview** opens directly with the full-width **3D Dot-Matrix Globe** command stage, floating Liquid Glass KPI HUD, live routes ticker, interactive crosshair trend chart, provider health rail, proportional model share bar, and live SSE stream.
+- **Topology** provides a panoramic full-width **Spatial Route Inspector**: the dynamic Three.js **3D Sacred Timeline** (with orbit/pan/zoom and auto-discovered standby/live provider branches) plus a 1-click **3D Dot-Matrix Globe** lens, paired above a 2-column Live Request Feed and Selected Request Trace Detail deck.

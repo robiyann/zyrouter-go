@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="en" data-liquid-webgl="fallback" data-liquid-quality="off">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#080b14" />
-    <title>Zyrouter / Control Center</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#060a12" />
+    <title>Zyrouter Control Center</title>
     <script>
       (() => {
         try {
@@ -14,426 +14,399 @@
           document.documentElement.dataset.themeMode = saved;
           document.documentElement.dataset.theme = resolved;
           const meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) meta.setAttribute('content', resolved === 'light' ? '#edf3fc' : '#080b14');
+          if (meta) meta.setAttribute('content', resolved === 'light' ? '#ecf2fa' : '#060a12');
         } catch {}
       })();
     </script>
-    <link id="favicon-link" rel="icon" type="image/svg+xml" data-default-href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230b1222'/%3E%3Cpath d='M18 19h28v6.5L26.5 41H46v6H18v-6.5L37.5 25H18z' fill='%2338bdf8'/%3E%3C/svg%3E" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230b1222'/%3E%3Cpath d='M18 19h28v6.5L26.5 41H46v6H18v-6.5L37.5 25H18z' fill='%2338bdf8'/%3E%3C/svg%3E" />
+    <link
+      id="favicon-link"
+      rel="icon"
+      type="image/svg+xml"
+      data-default-href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23060a12'/%3E%3Cpath d='M18 19h28v6.5L26.5 41H46v6H18v-6.5L37.5 25H18z' fill='%233b9eff'/%3E%3C/svg%3E"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23060a12'/%3E%3Cpath d='M18 19h28v6.5L26.5 41H46v6H18v-6.5L37.5 25H18z' fill='%233b9eff'/%3E%3C/svg%3E"
+    />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/icon?family=Material+Icons" />
-    <link rel="stylesheet" href="./styles.css?v=2.15.50" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,400..600,0..1,0"
+    />
+    <link rel="stylesheet" href="./styles.css?v=3.5.3" />
   </head>
   <body>
-    <canvas id="liquid-glass-canvas" aria-hidden="true"></canvas>
-    <div class="glass-ambient" aria-hidden="true"></div>
-    <svg class="glass-filter-defs" width="0" height="0" aria-hidden="true">
-      <defs>
-        <filter id="zy-glass-rim" x="0%" y="0%" width="100%" height="100%" primitiveUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
-          <feImage x="0%" y="0%" width="100%" height="100%" preserveAspectRatio="none" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAIAAADYYG7QAAABQElEQVR42u3SQa0FMQhA0WemOqoCDShg29ywRQEaUIEOzPzJiJjkJ23uksUJ5bcWeyELXdjiLPgwX8QiF7XoxSx+a7M3stGNbc6GD/NNbHJTm97MfkDCFkRQwYQj8GEuhJBCCS2MPCBlK6KoYspR+DBXQkmllFZGH5CxDTHUMOMYfJgbYaRRRhtjD+iwD3LQgx3OgQ/zQxzyUIc+zHlA73nJu0J7x758DgEJBQ3DBV3QBV3QBV3QBV3QBV3QBV3QBV3QBV3QBV3QBf03kLMdcdQx5/g79VXuhJNOOe2MP6BgBxJoYMGJ1/xVHkSQQQUdTDygZCeSaGLJyXeDX+VJJJlU0snkAyp2IYUWVpx6//OrvIgiiyq6mHpAzW6k0caa0+91fZU30WRTTTfTD2jYgww62HDmvfWv8iGGHGroYYY/2g2AxNn6gyAAAAAASUVORK5CYII=" result="rim"/>
-          <feDisplacementMap in="SourceGraphic" in2="rim" scale="14" xChannelSelector="R" yChannelSelector="G"/>
-        </filter>
-      </defs>
-    </svg>
-    <div class="room-shell" id="room-shell">
-      <script>
-        (() => {
-          try {
-            const shell = document.getElementById('room-shell');
-            if (shell && window.innerWidth >= 1101 && localStorage.getItem('zyrouter.sidebarExpanded') !== '1') {
-              shell.classList.add('sidebar-collapsed');
-            }
-          } catch {}
-        })();
-      </script>
-
-      <!-- MACOS FLOATING LIQUID GLASS SLIM RAIL / SIDEBAR -->
-      <aside class="dock" aria-label="Main navigation">
-        <div class="mac-window-chrome" aria-hidden="true">
-          <span class="mac-dot mac-dot-red"></span>
-          <span class="mac-dot mac-dot-amber"></span>
-          <span class="mac-dot mac-dot-green"></span>
-        </div>
-
-        <div class="sidebar-brand">
-          <a class="logo" href="#overview" aria-label="Zyrouter overview" title="Zyrouter Control Center">
-            <span class="logo-symbol">Z</span>
+    <div class="zy-shell" id="room-shell">
+      <!-- FLOATING LIQUID GLASS TOP NAVIGATION BAR (7 Peer Destinations) -->
+      <div class="zy-topbar-wrap">
+        <header class="zy-topbar" aria-label="Primary navigation">
+          <a class="zy-brand" href="#overview" data-view="overview" aria-label="Zyrouter overview">
+            <span class="zy-brand-mark" aria-hidden="true">Z</span>
+            <span class="zy-brand-meta">
+              <span class="zy-brand-name" id="brand-title-text">Zyrouter</span>
+              <span class="zy-brand-version zyrouter-version-text" id="zyrouter-version-badge">v1.8.4</span>
+            </span>
           </a>
-          <div class="brand-text">
-            <div class="brand-title"><span id="brand-title-text">Zyrouter</span> <span class="brand-badge">CORE</span></div>
-            <div class="brand-sub" id="brand-subtitle">AI Routing Gateway</div>
-          </div>
-          <button type="button" class="sidebar-close-button" id="btn-sidebar-close" aria-label="Close navigation sidebar" title="Close navigation sidebar">
-            <span class="material-symbols-outlined">close</span>
-          </button>
-        </div>
 
-        <div class="sidebar-scroll">
-          <div class="nav-group">
-            <div class="nav-group-title">Gateway</div>
-            <nav class="dock-nav">
-              <button type="button" class="dock-item active" data-view="overview" title="Overview" aria-label="Overview">
-                <span class="material-symbols-outlined nav-icon">space_dashboard</span>
-                <span class="dock-label">Overview</span>
-              </button>
-              <button type="button" class="dock-item" data-view="labs" title="Model Labs" aria-label="Model Labs">
-                <span class="material-symbols-outlined nav-icon">science</span>
-                <span class="dock-label">Model Labs</span>
-              </button>
-              <button type="button" class="dock-item" data-view="providers" title="Providers" aria-label="Providers">
-                <span class="material-symbols-outlined nav-icon">hub</span>
-                <span class="dock-label">Providers</span>
-                <span class="nav-badge" id="nav-badge-providers">--</span>
-              </button>
-              <button type="button" class="dock-item" data-view="orchestrator" title="Combos & Flows" aria-label="Combos and Flows">
-                <span class="material-symbols-outlined nav-icon">alt_route</span>
-                <span class="dock-label">Combos &amp; Flows</span>
-              </button>
-            </nav>
-          </div>
-
-          <div class="nav-group">
-            <div class="nav-group-title">Access</div>
-            <nav class="dock-nav">
-              <button type="button" class="dock-item" data-view="keys" title="API Keys" aria-label="API Keys">
-                <span class="material-symbols-outlined nav-icon">key</span>
-                <span class="dock-label">API Keys</span>
-              </button>
-              <button type="button" class="dock-item" data-view="account-types" title="Account Types" aria-label="Account Types">
-                <span class="material-symbols-outlined nav-icon">badge</span>
-                <span class="dock-label">Account Types</span>
-              </button>
-              <button type="button" class="dock-item" data-view="aliases" title="Model Aliases" aria-label="Model Aliases">
-                <span class="material-symbols-outlined nav-icon">label</span>
-                <span class="dock-label">Model Aliases</span>
-              </button>
-            </nav>
-          </div>
-
-          <div class="nav-group">
-            <div class="nav-group-title">Telemetry</div>
-            <nav class="dock-nav">
-              <button type="button" class="dock-item" data-view="topology" title="Topology Map" aria-label="Topology Map">
-                <span class="material-symbols-outlined nav-icon">public</span>
-                <span class="dock-label">Topology Map</span>
-              </button>
-              <button type="button" class="dock-item" data-view="usage" title="Usage Ledger" aria-label="Usage Ledger">
-                <span class="material-symbols-outlined nav-icon">analytics</span>
-                <span class="dock-label">Usage Ledger</span>
-              </button>
-              <button type="button" class="dock-item" data-view="logs" title="Console Stream" aria-label="Console Stream">
-                <span class="material-symbols-outlined nav-icon">terminal</span>
-                <span class="dock-label">Console Stream</span>
-              </button>
-              <button type="button" class="dock-item" data-view="authlogs" title="Auth Log" aria-label="Auth Log">
-                <span class="material-symbols-outlined nav-icon">security</span>
-                <span class="dock-label">Auth Log</span>
-              </button>
-            </nav>
-          </div>
-
-          <div class="nav-group">
-            <div class="nav-group-title">System</div>
-            <nav class="dock-nav">
-              <button type="button" class="dock-item" data-view="pools" title="Proxy Pools" aria-label="Proxy Pools">
-                <span class="material-symbols-outlined nav-icon">language</span>
-                <span class="dock-label">Proxy Pools</span>
-              </button>
-              <button type="button" class="dock-item" data-view="settings" title="Settings" aria-label="Settings">
-                <span class="material-symbols-outlined nav-icon">settings</span>
-                <span class="dock-label">Settings</span>
-              </button>
-            </nav>
-          </div>
-        </div>
-
-        <div class="sidebar-footer">
-          <div class="engine-status-card">
-            <div class="status-indicator-row">
-              <span class="pulse-ring"></span>
-              <span class="status-label zyrouter-version-text">Zyrouter v1.8.4</span>
-            </div>
-          </div>
-          <span class="rail-status-dot" title="Zyrouter Live" aria-hidden="true"></span>
-          <button type="button" class="avatar" title="Session & sign out" aria-label="Account and sign out">
-            <span class="material-symbols-outlined">admin_panel_settings</span>
-          </button>
-        </div>
-      </aside>
-      <div class="sidebar-scrim" id="sidebar-scrim" aria-hidden="true"></div>
-
-      <!-- MAIN SPATIAL WORKSPACE -->
-      <main class="room-main">
-        <header class="room-header">
-          <div class="header-left">
-            <button type="button" class="command-button sidebar-toggle-button" id="btn-sidebar-toggle" aria-label="Toggle navigation sidebar" title="Expand or collapse sidebar">
-              <span class="material-symbols-outlined">dock_to_left</span>
+          <nav class="zy-nav-peers" aria-label="Dashboard sections">
+            <button type="button" class="zy-nav-tab active" data-nav-group="overview" data-view="overview">
+              <span>Overview</span>
             </button>
-            <div class="header-context">
-              <strong id="breadcrumb">WELCOME, ADMIN</strong>
-              <span class="header-live-date" id="header-live-date"></span>
-            </div>
-          </div>
-
-          <div class="header-center">
-            <button type="button" class="command-button spotlight-pill-trigger" id="btn-command-palette" aria-label="Open Spotlight command menu" title="Quick jump (Cmd/Ctrl+K)">
-              <span class="material-symbols-outlined">search</span>
-              <span class="spotlight-pill-text">Search models, providers, views...</span>
-              <span class="command-kbd">⌘K</span>
+            <button type="button" class="zy-nav-tab" data-nav-group="topology" data-view="topology">
+              <span>Topology</span>
             </button>
-          </div>
+            <button type="button" class="zy-nav-tab" data-nav-group="routing" data-view="providers">
+              <span>Routing</span>
+              <span class="zy-nav-tab-badge" id="nav-badge-providers">--</span>
+            </button>
+            <button type="button" class="zy-nav-tab" data-nav-group="access" data-view="keys">
+              <span>Access</span>
+            </button>
+            <button type="button" class="zy-nav-tab" data-nav-group="telemetry" data-view="usage">
+              <span>Telemetry</span>
+            </button>
+            <button type="button" class="zy-nav-tab" data-nav-group="labs" data-view="labs">
+              <span>Labs</span>
+            </button>
+            <button type="button" class="zy-nav-tab" data-nav-group="system" data-view="pools">
+              <span>System</span>
+            </button>
+          </nav>
 
-          <div class="header-tools">
-            <button type="button" class="command-button theme-toggle-button" id="btn-theme-toggle" aria-label="Switch theme appearance" title="Switch appearance (Auto / Dark / Light)">
+          <div class="zy-topbar-tools">
+            <button
+              type="button"
+              class="zy-tool-btn"
+              id="btn-command-palette"
+              aria-label="Open command search"
+              title="Search views, models, providers (Cmd/Ctrl+K)"
+            >
+              <span class="material-symbols-outlined" aria-hidden="true">search</span>
+              <span class="zy-kbd-chip">⌘K</span>
+            </button>
+
+            <div class="zy-live-pill" id="topbar-live-pill" title="Observed gateway throughput">
+              <span class="pulse-dot emerald" aria-hidden="true"></span>
+              <span><b id="topbar-tok-rate">0</b> tok/s</span>
+            </div>
+
+            <button
+              type="button"
+              class="zy-tool-btn is-icon-only zy-theme-btn"
+              id="btn-theme-toggle"
+              aria-label="Switch theme appearance"
+              title="Switch appearance (Auto / Dark / Light)"
+            >
               <span class="theme-glyph-pair" aria-hidden="true">
                 <span class="material-symbols-outlined theme-glyph-sun">light_mode</span>
                 <span class="material-symbols-outlined theme-glyph-moon">dark_mode</span>
               </span>
               <span class="material-symbols-outlined theme-mode-icon-fallback" id="theme-toggle-icon" aria-hidden="true">contrast</span>
-              <span id="theme-toggle-label">Auto</span>
+              <span class="bento-sr-only" id="theme-toggle-label">Auto</span>
             </button>
-            <button type="button" class="secondary-button header-sync-pill" id="refresh-button" title="Refresh overview metrics" aria-label="Refresh overview metrics">
-              <span class="material-symbols-outlined">refresh</span>
-              <span>Sync</span>
+
+            <button
+              type="button"
+              class="zy-tool-btn"
+              id="refresh-button"
+              title="Sync live gateway telemetry"
+              aria-label="Sync live gateway telemetry"
+            >
+              <span class="material-symbols-outlined" aria-hidden="true">refresh</span>
+              <span class="zy-tool-label zy-hide-compact">Sync</span>
             </button>
-            <button type="button" class="avatar header-avatar" title="Session & sign out" aria-label="Account and sign out">
-              <span class="material-symbols-outlined">admin_panel_settings</span>
+
+            <button
+              type="button"
+              class="zy-tool-btn is-icon-only avatar"
+              title="Session and sign out"
+              aria-label="Account and sign out"
+            >
+              <span class="material-symbols-outlined" aria-hidden="true">account_circle</span>
             </button>
           </div>
         </header>
+      </div>
 
-        <!-- VIEW 1: OVERVIEW (ASYMMETRIC 3-ROW LIQUID GLASS BENTO) -->
-        <section class="view" id="view-overview">
-          <!-- BENTO ROW 1: HERO GATEWAY STATUS + SMOOTH AREA TREND CHART -->
-          <div class="bento-top-row">
-            <article class="card bento-hero-card">
-              <div class="bento-hero-top" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-                <span class="overview-hero-pill">
-                  <span class="pulse-dot emerald"></span>
-                  <span id="zyrouter-version-badge" class="zyrouter-version-text">Zyrouter v1.8.4</span>
-                </span>
+      <!-- Hidden compatibility nodes retained for status updates without visual clutter -->
+      <span class="bento-sr-only" id="breadcrumb">Overview</span>
+      <span class="bento-sr-only" id="header-live-date"></span>
+      <span class="bento-sr-only" id="brand-subtitle">AI Routing Gateway</span>
+
+      <!-- MAIN FULL-WIDTH WORKSPACE -->
+      <main class="zy-workspace">
+        <!-- VIEW 1: OVERVIEW COMMAND CENTER -->
+        <section class="view" id="view-overview" aria-label="Gateway overview">
+          <!-- HERO STAGE: 3D DOT-MATRIX GLOBE + FLOATING GLASS HUDS -->
+          <section class="zy-hero-stage" aria-label="Global traffic topology and gateway telemetry">
+            <div class="zy-hero-globe-layer">
+              <canvas id="overview-globe-canvas" aria-label="Live global gateway traffic globe"></canvas>
+              <div id="overview-globe-overlay" class="zy-hero-globe-overlay" aria-hidden="true"></div>
+            </div>
+
+            <!-- Left Floating Glass Telemetry HUD -->
+            <article class="zy-hero-hud-card" aria-label="Gateway routing metrics">
+              <div class="zy-hero-hud-primary">
+                <span class="zy-hero-slo-val is-empty" id="slo-rate-value">--</span>
+                <span class="zy-hero-slo-label" id="hero-slo-label">Routing success</span>
+                <span class="zy-hero-slo-sub" id="hero-slo-breakdown">Reading recent requests</span>
               </div>
 
-              <div class="bento-hero-body">
-                <div class="bento-hero-metrics">
-                  <span class="kicker" id="hero-slo-label">Routing success rate</span>
-                  <div class="bento-hero-primary">
-                    <span class="bento-hero-slo is-empty" id="slo-rate-value">Loading</span>
-                    <span id="hero-slo-breakdown">Reading recent requests…</span>
-                  </div>
-                  <div class="bento-hero-subline">
-                    <span class="bento-metric-chip">
-                      <span class="pulse-dot emerald"></span>
-                      <b id="realtime-tok-rate">0</b> tok/s
-                    </span>
-                    <span class="bento-metric-chip" id="slo-avg-latency" hidden></span>
-                    <span class="bento-metric-chip" id="slo-total-reqs" hidden></span>
-                    <span class="bento-sr-only" id="slo-total-sub"></span>
-                  </div>
-                </div>
+              <hr class="zy-hero-divider" />
 
-                <div class="bento-hero-stat-grid">
-                  <div class="bento-hero-stat-tile">
-                    <span class="bento-hero-stat-label">Fabric Nodes</span>
-                    <strong class="bento-hero-stat-val" id="hero-stat-providers">--</strong>
-                  </div>
-                  <div class="bento-hero-stat-tile">
-                    <span class="bento-hero-stat-label">Total Tokens</span>
-                    <strong class="bento-hero-stat-val" id="hero-stat-tokens">--</strong>
-                  </div>
-                  <div class="bento-hero-stat-tile">
-                    <span class="bento-hero-stat-label">Active Keys</span>
-                    <strong class="bento-hero-stat-val" id="hero-stat-keys">--</strong>
-                  </div>
-                  <div class="bento-hero-stat-tile">
-                    <span class="bento-hero-stat-label">Latest Route</span>
-                    <strong class="bento-hero-stat-val" id="hero-stat-last">Idle</strong>
-                  </div>
+              <div class="zy-hero-kpi-grid">
+                <div class="zy-hero-kpi">
+                  <span class="zy-hero-kpi-val"><b id="realtime-tok-rate">0</b><small>tok/s</small></span>
+                  <span class="zy-hero-kpi-label">Throughput</span>
+                </div>
+                <div class="zy-hero-kpi">
+                  <span class="zy-hero-kpi-val" id="system-latency-p95">--</span>
+                  <span class="zy-hero-kpi-label">Latency p95</span>
+                </div>
+                <div class="zy-hero-kpi">
+                  <span class="zy-hero-kpi-val" id="cost-saved-value">0</span>
+                  <span class="zy-hero-kpi-label" id="tokens-in-out-ratio">Total tokens</span>
+                </div>
+                <div class="zy-hero-kpi">
+                  <span class="zy-hero-kpi-val" id="providers-count-v2">0/0</span>
+                  <span class="zy-hero-kpi-label">Active nodes</span>
                 </div>
               </div>
 
-              <div class="hero-actions bento-hero-actions">
+              <div class="zy-hero-actions">
                 <button type="button" class="solid-button" data-view="providers">
-                  <span class="material-symbols-outlined">add</span>
-                  <span>Add Provider</span>
-                </button>
-                <button type="button" class="secondary-button" data-view="orchestrator">
-                  <span class="material-symbols-outlined">alt_route</span>
-                  <span>Combos</span>
+                  <span class="material-symbols-outlined" aria-hidden="true">add</span>
+                  <span>Add provider</span>
                 </button>
                 <button type="button" class="secondary-button" data-view="keys">
-                  <span class="material-symbols-outlined">vpn_key</span>
+                  <span class="material-symbols-outlined" aria-hidden="true">vpn_key</span>
                   <span>Issue Gateway API Key</span>
                 </button>
               </div>
+
+              <!-- Screen-reader & compatibility hooks (single source, no visual duplication) -->
+              <span class="bento-sr-only" id="slo-avg-latency"></span>
+              <span class="bento-sr-only" id="slo-total-reqs"></span>
+              <span class="bento-sr-only" id="slo-total-sub"></span>
+              <span class="bento-sr-only" id="hero-stat-providers">--</span>
+              <span class="bento-sr-only" id="hero-stat-tokens">--</span>
+              <span class="bento-sr-only" id="hero-stat-keys">--</span>
+              <span class="bento-sr-only" id="hero-stat-last">Idle</span>
+              <span class="bento-sr-only" id="active-accounts-txt">0 Active Account(s)</span>
+              <span class="bento-sr-only" id="cooldown-nodes-txt">0 in Cooldown</span>
             </article>
 
-            <article class="card bento-trend-card">
-              <div class="bento-card-head">
-                <div class="bento-card-head-copy">
-                  <h2>Traffic &amp; Token Trend</h2>
+            <!-- Center open viewing window over the globe -->
+            <div class="zy-hero-center-space">
+              <span class="zy-globe-caption">Drag globe to inspect · Approximate provider regions</span>
+            </div>
+
+            <!-- Right Floating Glass Live Routes HUD -->
+            <article class="zy-hero-hud-card" aria-label="Live routed requests">
+              <div class="zy-hero-routes-head">
+                <h2>Live routes</h2>
+                <span class="pulse-dot emerald" aria-hidden="true"></span>
+              </div>
+
+              <div id="overview-live-routes" class="zy-hero-routes-list">
+                <div class="zy-hero-routes-empty">Waiting for recent requests</div>
+              </div>
+
+              <button type="button" class="secondary-button zy-hero-open-topo" data-view="topology">
+                <span>Open Topology</span>
+              </button>
+            </article>
+          </section>
+
+          <!-- MIDDLE ROW: INTERACTIVE TREND CHART (65%) + PROVIDER HEALTH & ISSUES (35%) -->
+          <div class="zy-overview-mid">
+            <article class="card zy-panel">
+              <div class="zy-panel-head">
+                <div>
+                  <h2>Traffic &amp; token trend</h2>
+                  <p class="zy-panel-sub" id="overview-trend-range">No data yet</p>
                 </div>
-                <div class="bento-trend-controls">
-                  <div class="bento-segment-pill" id="overview-trend-toggle" role="tablist" aria-label="Trend chart metric">
-                    <button type="button" class="bento-segment-btn active" data-trend-metric="tokens" role="tab" aria-selected="true">Tokens</button>
-                    <button type="button" class="bento-segment-btn" data-trend-metric="requests" role="tab" aria-selected="false">Requests</button>
-                  </div>
+                <div class="zy-segment-group" id="overview-trend-toggle" role="tablist" aria-label="Trend chart metric">
+                  <button type="button" class="zy-segment-btn active" data-trend-metric="tokens" role="tab" aria-selected="true">Tokens</button>
+                  <button type="button" class="zy-segment-btn" data-trend-metric="requests" role="tab" aria-selected="false">Requests</button>
                 </div>
               </div>
-              <div class="bento-trend-stats">
-                <div class="bento-trend-total">
+
+              <div class="zy-trend-summary-row">
+                <div class="zy-trend-total">
                   <strong id="overview-trend-summary">—</strong>
                   <span id="overview-trend-unit">tokens</span>
                 </div>
-                <small id="overview-trend-range">No data yet</small>
               </div>
-              <div id="overview-trend-chart" class="bento-trend-chart" aria-label="Traffic and token trend chart">
-                <div class="bento-empty-hint">No traffic yet</div>
+
+              <div id="overview-trend-chart" class="zy-chart-host" aria-label="Traffic and token trend chart">
+                <div class="zy-chart-empty">Traffic will appear here after the first request.</div>
               </div>
             </article>
-          </div>
 
-          <!-- BENTO ROWS 2-3: LEFT 2x2 ASYMMETRIC STACK + RIGHT TALL TOPOLOGY & HEALTH PANEL -->
-          <div class="bento-lower-grid">
-            <div class="bento-left-stack">
-              <!-- ROW 2: ACTIVE PROVIDERS STRIP + TOKEN & RUNTIME STACK -->
-              <div class="bento-mid-row">
-                <article class="card bento-providers-card">
-                  <div class="bento-card-head">
-                    <div class="bento-card-head-copy">
-                      <h2>Active Providers</h2>
-                    </div>
-                    <div class="stat-chip-pill purple">
-                      <span id="providers-count-v2">0/0</span>
-                      <span>Active</span>
-                    </div>
-                    <span class="bento-sr-only" id="active-accounts-txt">0 Active Account(s)</span>
-                    <span class="bento-sr-only" id="cooldown-nodes-txt">0 in Cooldown</span>
-                  </div>
-                  <div id="overview-provider-strip" class="bento-provider-strip">
-                    <div class="bento-empty-hint">No providers connected</div>
-                  </div>
-                </article>
-
-                <article class="card bento-stack-card">
-                  <div class="bento-subtile">
-                    <div class="bento-subtile-head">
-                      <span class="material-symbols-outlined bento-subtile-icon emerald">token</span>
-                      <span class="bento-subtile-label">Total Tokens</span>
-                    </div>
-                    <div class="bento-subtile-main">
-                      <strong class="bento-subtile-val bento-total-tokens" id="cost-saved-value">0</strong>
-                    </div>
-                    <small class="bento-subtile-sub bento-tokens-ratio" id="tokens-in-out-ratio">0 tokens</small>
-                  </div>
-
-                  <div class="bento-subtile bento-runtime-tile">
-                    <div class="bento-subtile-head">
-                      <span class="material-symbols-outlined bento-subtile-icon cyan">schedule</span>
-                      <span class="bento-subtile-label">Runtime &amp; Uptime</span>
-                    </div>
-                    <button type="button" class="bento-mini-refresh" id="btn-system-overview-refresh" title="Refresh runtime metrics" aria-label="Refresh runtime metrics">
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M20 11a8 8 0 1 0-2.2 6.5M20 5v6h-6"/>
-                      </svg>
-                    </button>
-                    <div class="bento-subtile-main">
-                      <strong class="bento-subtile-val bento-mirror-uptime" id="system-uptime-value">--</strong>
-                    </div>
-                    <small class="bento-subtile-sub">
-                      <span id="system-memory-value">--</span> RAM · <span id="system-latency-p95">--</span> p95 · <span id="system-proxy-value">--</span> Proxy
-                    </small>
-                  </div>
-                </article>
+            <aside class="card zy-panel" aria-label="Provider health and routing issues">
+              <div class="zy-panel-head">
+                <h2>Provider health</h2>
+                <button type="button" class="text-link" data-view="providers">Manage</button>
               </div>
 
-              <!-- ROW 3: VERTICAL CAPSULE BAR CHART + LIVE STREAM -->
-              <div class="bento-bottom-row">
-                <article class="card bento-bars-card">
-                  <div class="bento-card-head">
-                    <div class="bento-card-head-copy">
-                      <h2 id="overview-bar-title">Daily Requests</h2>
-                    </div>
-                    <button type="button" class="text-link" data-view="usage">Ledger &rarr;</button>
-                  </div>
-                  <div id="overview-bar-chart" class="bento-bar-chart is-empty">
-                    <div class="bento-empty-hint">No volume yet</div>
-                  </div>
-                </article>
-
-                <article class="card activity-matrix-card">
-                  <div class="card-top activity-card-head">
-                    <div>
-                      <h2>Live Stream</h2>
-                    </div>
-                    <button type="button" class="text-link" data-view="logs">Full Stream &rarr;</button>
-                  </div>
-
-                  <div id="overview-recent-stream-box" class="overview-stream-list">
-                    <div class="console-log-row overview-event-row overview-event-placeholder">
-                      <span class="console-log-time">[LIVE]</span>
-                      <span>Listening to gateway stream...</span>
-                    </div>
-                  </div>
-
-                  <div class="activity-card-footer">
-                    <span id="overview-stream-status-pill" class="stream-pill">
-                      <span class="pulse-dot emerald"></span> SSE Connected
-                    </span>
-                    <button type="button" class="text-link" data-view="usage">Usage &rarr;</button>
-                  </div>
-                </article>
-              </div>
-            </div>
-
-            <!-- Overview shows incidents; the geographic map lives under Telemetry. -->
-            <aside class="card bento-right-tall" aria-label="Routing issues and provider health">
-              <section class="overview-issues-section" id="overview-routing-issues" aria-labelledby="overview-issues-title">
-                <div class="bento-card-head">
-                  <h2 id="overview-issues-title">Routing issues</h2>
-                  <button type="button" class="text-link" data-view="usage">Usage Ledger &rarr;</button>
+              <section class="zy-issues-banner" id="overview-routing-issues" aria-labelledby="overview-issues-title">
+                <span class="bento-sr-only" id="overview-issues-title">Routing issues</span>
+                <div class="zy-issues-banner-top">
+                  <span class="pulse-dot emerald" id="overview-issues-dot" aria-hidden="true"></span>
+                  <span id="overview-issues-summary" aria-live="polite">Checking recent requests</span>
                 </div>
-                <p class="overview-issues-summary" id="overview-issues-summary" aria-live="polite">Loading recent requests…</p>
-                <ul class="overview-issues-list" id="overview-issues-list" hidden></ul>
+                <ul class="zy-issues-list" id="overview-issues-list" hidden></ul>
               </section>
 
-              <div class="bento-right-divider" role="separator"></div>
-
-              <div class="bento-health-section">
-                <div class="bento-card-head">
-                  <div class="bento-card-head-copy">
-                    <h2>Provider Health</h2>
-                  </div>
-                  <button type="button" class="text-link" data-view="providers">All Nodes &rarr;</button>
-                </div>
-                <div id="overview-provider-health-table" class="bento-health-list">
-                  <div class="bento-empty-hint">No providers configured</div>
-                </div>
+              <div id="overview-provider-health-table" class="zy-health-list">
+                <div class="zy-chart-empty">No providers configured</div>
               </div>
             </aside>
           </div>
+
+          <!-- BOTTOM ROW: MODEL & PROVIDER SHARE (50%) + LIVE GATEWAY STREAM (50%) -->
+          <div class="zy-overview-bottom">
+            <article class="card zy-panel">
+              <div class="zy-panel-head">
+                <h2 id="overview-bar-title">Model &amp; provider share</h2>
+                <button type="button" class="text-link" data-view="usage">Usage ledger</button>
+              </div>
+
+              <div id="overview-bar-chart" class="zy-share-host">
+                <div class="zy-chart-empty">Model volume will appear after traffic arrives.</div>
+              </div>
+
+              <div class="zy-runtime-strip" aria-label="Gateway runtime metrics">
+                <div class="zy-runtime-metrics">
+                  <span>Uptime <strong id="system-uptime-value">--</strong></span>
+                  <span>RAM <strong id="system-memory-value">--</strong></span>
+                  <span>Proxies <strong id="system-proxy-value">--</strong></span>
+                </div>
+                <button type="button" class="text-link" id="btn-system-overview-refresh" aria-label="Refresh runtime metrics">
+                  Refresh runtime
+                </button>
+              </div>
+            </article>
+
+            <article class="card zy-panel">
+              <div class="zy-panel-head">
+                <h2>Live stream</h2>
+                <span id="overview-stream-status-pill" class="zy-stream-status">
+                  <span class="pulse-dot emerald" aria-hidden="true"></span>
+                  <span>SSE connected</span>
+                </span>
+              </div>
+
+              <div id="overview-recent-stream-box" class="zy-stream-list">
+                <div class="overview-event-row overview-event-placeholder">
+                  <span class="overview-event-time">Live</span>
+                  <span class="overview-event-model">Listening for gateway requests…</span>
+                  <span></span>
+                  <span></span>
+                </div>
+              </div>
+
+              <div class="zy-panel-footer">
+                <button type="button" class="text-link" data-view="logs">Open console stream</button>
+                <button type="button" class="text-link" data-view="orchestrator">Combos</button>
+              </div>
+            </article>
+          </div>
         </section>
 
-        <!-- VIEW 2: GENERIC SURFACE -->
-        <section class="view hidden" id="view-generic">
-          <div class="card generic-head">
-            <div>
-              <h1 id="generic-title">Provider nodes</h1>
-              <p id="generic-subtitle">Manage live connections to your routing fabric.</p>
+        <!-- VIEW 2: UNIFIED SECTION SURFACE (Sub-Tabs + Push Back Bar + Feature Content) -->
+        <section class="view hidden" id="view-generic" aria-live="polite">
+          <div class="zy-section-bar" id="zy-section-bar">
+            <div class="zy-section-bar-left">
+              <div class="zy-section-title-row">
+                <button type="button" class="zy-back-btn" id="zy-back-btn" hidden>
+                  <span class="material-symbols-outlined" aria-hidden="true">chevron_left</span>
+                  <span id="zy-back-label">Providers</span>
+                </button>
+                <h1 id="generic-title">Providers</h1>
+              </div>
+              <p id="generic-subtitle">Manage upstream connections and account quotas.</p>
             </div>
-            <button type="button" class="solid-button" id="generic-action-button">
-              <span class="material-symbols-outlined">add</span>
-              <span id="generic-action">Add connection</span>
-            </button>
+
+            <div class="zy-section-bar-right">
+              <nav class="zy-subtabs" id="zy-subtabs" aria-label="Section views" hidden></nav>
+              <button type="button" class="solid-button" id="generic-action-button">
+                <span class="material-symbols-outlined" aria-hidden="true">add</span>
+                <span id="generic-action">Add connection</span>
+              </button>
+            </div>
           </div>
+
           <div id="generic-content"></div>
         </section>
       </main>
+
+      <!-- MOBILE HIG FLOATING GLASS BOTTOM TAB BAR (< 960px) -->
+      <nav class="zy-mobile-tabbar" aria-label="Mobile navigation">
+        <button type="button" class="zy-mobile-tab active" data-nav-group="overview" data-view="overview">
+          <span class="material-symbols-outlined" aria-hidden="true">space_dashboard</span>
+          <span>Overview</span>
+        </button>
+        <button type="button" class="zy-mobile-tab" data-nav-group="topology" data-view="topology">
+          <span class="material-symbols-outlined" aria-hidden="true">public</span>
+          <span>Topology</span>
+        </button>
+        <button type="button" class="zy-mobile-tab" data-nav-group="routing" data-view="providers">
+          <span class="material-symbols-outlined" aria-hidden="true">hub</span>
+          <span>Routing</span>
+        </button>
+        <button type="button" class="zy-mobile-tab" data-nav-group="telemetry" data-view="usage">
+          <span class="material-symbols-outlined" aria-hidden="true">analytics</span>
+          <span>Telemetry</span>
+        </button>
+        <button type="button" class="zy-mobile-tab" id="btn-mobile-more" aria-expanded="false" aria-controls="zy-mobile-sheet">
+          <span class="material-symbols-outlined" aria-hidden="true">apps</span>
+          <span>More</span>
+        </button>
+      </nav>
+
+      <!-- MOBILE MORE SHEET (Access, Labs, System — All 13 Views Reachable in 2 Taps) -->
+      <div class="zy-mobile-sheet-backdrop" id="zy-mobile-sheet" hidden>
+        <div class="zy-mobile-sheet" role="dialog" aria-modal="true" aria-label="More destinations">
+          <div class="zy-mobile-sheet-handle" aria-hidden="true"></div>
+          <h2 class="zy-mobile-sheet-title">More destinations</h2>
+          <div class="zy-mobile-sheet-grid">
+            <button type="button" class="zy-mobile-sheet-item" data-view="keys">
+              <span class="material-symbols-outlined" aria-hidden="true">key</span>
+              <span>API Keys</span>
+            </button>
+            <button type="button" class="zy-mobile-sheet-item" data-view="account-types">
+              <span class="material-symbols-outlined" aria-hidden="true">badge</span>
+              <span>Account Types</span>
+            </button>
+            <button type="button" class="zy-mobile-sheet-item" data-view="authlogs">
+              <span class="material-symbols-outlined" aria-hidden="true">security</span>
+              <span>Auth Log</span>
+            </button>
+            <button type="button" class="zy-mobile-sheet-item" data-view="labs">
+              <span class="material-symbols-outlined" aria-hidden="true">science</span>
+              <span>Model Labs</span>
+            </button>
+            <button type="button" class="zy-mobile-sheet-item" data-view="pools">
+              <span class="material-symbols-outlined" aria-hidden="true">language</span>
+              <span>Proxy Pools</span>
+            </button>
+            <button type="button" class="zy-mobile-sheet-item" data-view="settings">
+              <span class="material-symbols-outlined" aria-hidden="true">settings</span>
+              <span>Settings</span>
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
-    <script type="module" src="./liquid-scene.js?v=2.15.25"></script>
-    <script type="module" src="./topology-map.js?v=2.15.29"></script>
-    <script src="./app.js?v=2.15.39"></script>
+
+    <script type="module" src="./ui/nav-shell.js?v=3.3.0"></script>
+    <script type="module" src="./ui/telemetry-charts.js?v=3.3.0"></script>
+    <script type="module" src="./ui/multiverse-timeline.js?v=3.7.1"></script>
+    <script type="module" src="./topology-map.js?v=2.19.0"></script>
+    <script src="./app.js?v=2.21.1"></script>
   </body>
 </html>
