@@ -433,3 +433,34 @@ func TestRequestClientIP_TrustedProxyHeaders(t *testing.T) {
 		t.Fatalf("expected 198.51.100.26 via configured TRUSTED_PROXIES, got %q", got)
 	}
 }
+
+func TestDetectClientSource(t *testing.T) {
+	cases := []struct {
+		name  string
+		ua    string
+		title string
+		want  string
+	}{
+		{"x-title takes priority", "node-fetch/3.0", "Hermes Agent", "Hermes Agent"},
+		{"hermes user-agent", "hermes/2.1.0 (linux)", "", "Hermes"},
+		{"openai node sdk", "OpenAI/JS 4.72.0", "", "Node.js (OpenAI)"},
+		{"generic nodejs", "undici", "", "Node.js"},
+		{"claude code", "claude-cli/1.0.4 (external, cli)", "", "Claude Code"},
+		{"curl", "curl/8.7.1", "", "curl"},
+		{"custom agent token", "MyCustomBot/0.4.1", "", "MyCustomBot"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			if tc.ua != "" {
+				req.Header.Set("User-Agent", tc.ua)
+			}
+			if tc.title != "" {
+				req.Header.Set("X-Title", tc.title)
+			}
+			if got := detectClientSource(req, ""); got != tc.want {
+				t.Fatalf("detectClientSource() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

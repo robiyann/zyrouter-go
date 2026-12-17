@@ -106,12 +106,16 @@ func (h *ChatHandler) logUsage(info *UsageLogInfo, usage *translator.OpenAIUsage
 	metaBytes, _ := json.Marshal(map[string]any{
 		"provider": info.Provider, "model": info.Model, "connectionId": info.ConnectionID,
 		"publicModel": publicModel, "requestId": clientRequestID, "latencyMs": latencyMs,
-		"clientIdentity": info.ClientIdentity, "clientIp": info.ClientIP, "apiKeyId": info.APIKeyID,
+		"clientIdentity": info.ClientIdentity, "clientIp": info.ClientIP, "clientSource": info.ClientSource, "apiKeyId": info.APIKeyID,
 		"proxy": proxyLabel, "strategy": stratLabel, "account": accountLabel,
 	})
 	metaJSON := string(metaBytes)
 	providerLabel := h.displayProviderLabel(info.Provider)
 	modelLabel := h.displayModelLabel(info.Provider, info.Model)
+	displayModel := modelLabel
+	if publicModel != "" && publicModel != "unknown" {
+		displayModel = publicModel
+	}
 
 	cachedTokens := usage.GetCachedTokens()
 	cacheCreationTokens := usage.CacheCreationInputTokens
@@ -132,6 +136,7 @@ func (h *ChatHandler) logUsage(info *UsageLogInfo, usage *translator.OpenAIUsage
 		"client": map[string]string{
 			"identity": info.ClientIdentity,
 			"ip":       info.ClientIP,
+			"source":   info.ClientSource,
 			"apiKeyId": info.APIKeyID,
 		},
 		"latency": map[string]int64{"ttft": ttftMs, "total": latencyMs},
@@ -156,7 +161,7 @@ func (h *ChatHandler) logUsage(info *UsageLogInfo, usage *translator.OpenAIUsage
 	usagetracker.GetTracker().PushRecent(usagetracker.RecentRequest{
 		ID:               clientRequestID,
 		Timestamp:        now.Format(time.RFC3339),
-		Model:            modelLabel,
+		Model:            displayModel,
 		Provider:         providerLabel,
 		Account:          accountLabel,
 		Proxy:            proxyLabel,
@@ -171,6 +176,7 @@ func (h *ChatHandler) logUsage(info *UsageLogInfo, usage *translator.OpenAIUsage
 		PublicModel:      publicModel,
 		ClientIdentity:   info.ClientIdentity,
 		ClientIP:         info.ClientIP,
+		ClientSource:     info.ClientSource,
 		APIKeyID:         info.APIKeyID,
 	}, h.Repo)
 }

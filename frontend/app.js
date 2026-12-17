@@ -8393,18 +8393,20 @@ function renderUsage(payload) {
                 const accName = item.account || item.connectionId || '--';
                 const proxyName = item.proxy || 'Direct';
                 const isRelay = proxyName !== 'Direct' && proxyName !== '--';
-                const clientIdentity = item.clientIdentity || '--';
-                const clientIP = item.clientIp || '--';
-                const apiKeyRef = item.apiKeyId ? `key ${item.apiKeyId}` : '';
+                const displayModel = (item.publicModel && item.publicModel !== 'unknown') ? item.publicModel : (item.model || '--');
+                const clientIdentity = item.clientIdentity || 'Unknown Client';
+                const clientIP = item.clientIp || '';
+                const clientSource = item.clientSource || '';
+                const clientMeta = [clientIP, clientSource].filter(Boolean).join(' · ') || '--';
                 return `
-                  <tr data-request-key="${escapeHtml(item.id || `${item.timestamp}|${item.provider}|${item.model}|${item.account || ''}`)}">
+                  <tr data-request-key="${escapeHtml(item.id || `${item.timestamp}|${item.provider}|${displayModel}|${item.account || ''}`)}">
                     <td>
                       <div style="font-family:var(--mono); line-height:1.2;">
                         <span style="font-size:10px; color:var(--text-bright); font-weight:500;">${escapeHtml(timeStr)}</span>
                         <small style="display:block; font-size:8px; color:var(--muted);">${escapeHtml(dateStr)}</small>
                       </div>
                     </td>
-                    <td><code class="model-id-code" style="font-size:10.5px;">${escapeHtml(item.publicModel || item.model || '--')}</code></td>
+                    <td><code class="model-id-code" style="font-size:10.5px;">${escapeHtml(displayModel)}</code></td>
                     <td>
                       <div style="line-height:1.25;">
                         <strong style="color:var(--text-bright); font-size:11px;">${escapeHtml(pName)}</strong>
@@ -8418,9 +8420,9 @@ function renderUsage(payload) {
                       </div>
                     </td>
                     <td>
-                      <div style="line-height:1.25; max-width:190px;">
-                        <strong style="display:block; color:var(--text-bright); font-size:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(clientIdentity)}">${escapeHtml(clientIdentity)}</strong>
-                        <small style="display:block; font-size:8px; font-family:var(--mono); color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(`${clientIP}${apiKeyRef ? ` · ${apiKeyRef}` : ''}`)}">${escapeHtml(clientIP)}${apiKeyRef ? ` · ${escapeHtml(apiKeyRef)}` : ''}</small>
+                      <div style="line-height:1.25; max-width:210px;">
+                        <strong style="display:block; color:var(--text-bright); font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(clientIdentity)}">${escapeHtml(clientIdentity)}</strong>
+                        <small style="display:block; font-size:10px; font-family:var(--mono); color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(clientMeta)}">${escapeHtml(clientMeta)}</small>
                       </div>
                     </td>
                     <td><span class="table-cell-mono" style="font-size:10px; color:var(--text);">${toks > 0 ? `${toks.toLocaleString()}t` : '--'}</span></td>
@@ -9034,6 +9036,7 @@ function routeExplorerDetail(ev) {
   if (!ev) return `<div class="route-explorer-empty"><span class="material-symbols-outlined" aria-hidden="true">alt_route</span><h3>No request selected</h3><p>Send a request through Zyrouter, or adjust your filters.</p></div>`;
   const geo = topologyGeography(ev);
   const client = ev.clientIdentity || ev.clientIp || 'Client not recorded';
+  const clientSub = [ev.clientIp, ev.clientSource, geo.originLabel].filter(Boolean).join(' · ');
   const upstream = ev.provider || ev.providerRaw || 'Provider not recorded';
   const time = ev.timestamp ? formatWIBTime(ev.timestamp) : 'Time not recorded';
   const count = (n) => n != null && Number.isFinite(Number(n)) ? Number(n).toLocaleString() : '—';
@@ -9044,7 +9047,7 @@ function routeExplorerDetail(ev) {
       <div><span>Output tokens</span><strong>${count(ev.completionTokens)}</strong></div>
     </div>
     <ol class="route-explorer-chain" aria-label="Recorded routing path">
-      <li><span class="material-symbols-outlined" aria-hidden="true">devices</span><div><span>Client</span><strong>${escapeHtml(client)}</strong><small>${escapeHtml(geo.originLabel)}</small></div></li>
+      <li><span class="material-symbols-outlined" aria-hidden="true">devices</span><div><span>Client</span><strong>${escapeHtml(client)}</strong><small>${escapeHtml(clientSub || geo.originLabel)}</small></div></li>
       <li><span class="material-symbols-outlined" aria-hidden="true">hub</span><div><span>Gateway</span><strong>Zyrouter</strong><small>Request handled by this instance</small></div></li>
       <li><span class="material-symbols-outlined" aria-hidden="true">cloud</span><div><span>Upstream</span><strong>${escapeHtml(upstream)}</strong><small>${escapeHtml(geo.destinationLabel)}</small></div></li>
     </ol>
@@ -13905,11 +13908,12 @@ function buildOverviewEventRow(req = {}) {
   row.setAttribute('role', 'button');
   row.setAttribute('tabindex', '0');
   row.setAttribute('title', `Inspect trace: ${req.model || 'model'} (${statusCode})`);
+  const displayModel = (req.publicModel && req.publicModel !== 'unknown') ? req.publicModel : (req.model || 'model');
   row.innerHTML = `
     <div class="overview-event-main">
       <span class="overview-event-status" style="color:${statusColor};">● ${escapeHtml(String(statusCode))}</span>
       <span class="method-tag post">POST</span>
-      <strong class="overview-event-model">${escapeHtml(req.model || 'model')}</strong>
+      <strong class="overview-event-model">${escapeHtml(displayModel)}</strong>
     </div>
     <div class="overview-event-meta">
       <span class="prov-pill overview-event-provider ${escapeHtml(cleanP)}">${escapeHtml(cleanP)}</span>
@@ -14517,19 +14521,21 @@ startStream('/api/usage/stream', (payload) => {
         const toks = pToks + cToks;
         const isErr = topReq.status === 'error' || String(topReq.status).startsWith('4') || String(topReq.status).startsWith('5');
         const displayStatus = (topReq.status === 'ok' || topReq.status === 'success') ? '200' : String(topReq.status || 200);
+        const displayModel = (topReq.publicModel && topReq.publicModel !== 'unknown') ? topReq.publicModel : (topReq.model || '--');
         const proxyName = topReq.proxy || 'Direct';
-        const clientIdentity = topReq.clientIdentity || '--';
-        const clientIP = topReq.clientIp || '--';
-        const apiKeyRef = topReq.apiKeyId ? `key ${topReq.apiKeyId}` : '';
+        const clientIdentity = topReq.clientIdentity || 'Unknown Client';
+        const clientIP = topReq.clientIp || '';
+        const clientSource = topReq.clientSource || '';
+        const clientMeta = [clientIP, clientSource].filter(Boolean).join(' · ') || '--';
         const tr = document.createElement('tr');
         tr.dataset.requestKey = requestKey;
         tr.className = `live-stream-row ${isErr ? 'live-row-err' : 'live-row-ok'}`;
         tr.innerHTML = `
           <td><div style="font-family:var(--mono); line-height:1.2;"><span style="font-size:10px; color:var(--text-bright); font-weight:500;">${escapeHtml(timeStr)}</span><small style="display:block; font-size:8px; color:var(--muted);">${escapeHtml(dateStr)}</small></div></td>
-          <td><code class="model-id-code" style="font-size:10.5px;">${escapeHtml(topReq.model || '--')}</code></td>
+          <td><code class="model-id-code" style="font-size:10.5px;">${escapeHtml(displayModel)}</code></td>
           <td><div style="line-height:1.25;"><strong style="color:var(--text-bright); font-size:11px;">${escapeHtml(topReq.provider || '--')}</strong><small style="display:block; font-size:8.5px; font-family:var(--mono); color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:180px;">${escapeHtml(topReq.account || topReq.connectionId || '--')}</small></div></td>
           <td><div style="line-height:1.25;"><span class="table-badge ${proxyName !== 'Direct' && proxyName !== '--' ? 'purple' : ''}" style="font-size:9px; padding:1px 5px;">${escapeHtml(proxyName)}</span>${topReq.strategy ? `<small class="ui-mono-muted" style="display:block; font-size:9px; text-transform:uppercase; margin-top:2px;">${escapeHtml(topReq.strategy)}</small>` : ''}</div></td>
-          <td><div style="line-height:1.25; max-width:190px;"><strong style="display:block; color:var(--text-bright); font-size:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(clientIdentity)}">${escapeHtml(clientIdentity)}</strong><small style="display:block; font-size:8px; font-family:var(--mono); color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(`${clientIP}${apiKeyRef ? ` · ${apiKeyRef}` : ''}`)}">${escapeHtml(clientIP)}${apiKeyRef ? ` · ${escapeHtml(apiKeyRef)}` : ''}</small></div></td>
+          <td><div style="line-height:1.25; max-width:210px;"><strong style="display:block; color:var(--text-bright); font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(clientIdentity)}">${escapeHtml(clientIdentity)}</strong><small style="display:block; font-size:10px; font-family:var(--mono); color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(clientMeta)}">${escapeHtml(clientMeta)}</small></div></td>
           <td><span class="table-cell-mono" style="font-size:10px; color:var(--text);">${toks > 0 ? `${toks.toLocaleString()}t` : '--'}</span></td>
           <td style="text-align:right;"><span class="table-badge ${isErr ? 'inactive' : 'active'} live-badge-ping" style="font-size:7.5px;">${escapeHtml(displayStatus)}</span></td>
         `;

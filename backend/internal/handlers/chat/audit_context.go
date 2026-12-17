@@ -16,6 +16,7 @@ type auditRequestMetadata struct {
 	APIKeyID       string
 	ClientIdentity string
 	ClientIP       string
+	ClientSource   string
 }
 
 // auditMetadataFromContext returns the inbound request identity from the
@@ -23,18 +24,24 @@ type auditRequestMetadata struct {
 func auditMetadataFromContext(ctx context.Context) auditRequestMetadata {
 	key := middleware.GetAuthenticatedApiKeyFromContext(ctx)
 	if key == nil {
-		return auditRequestMetadata{ClientIP: middleware.GetClientIPFromContext(ctx)}
+		return auditRequestMetadata{
+			ClientIP:     middleware.GetClientIPFromContext(ctx),
+			ClientSource: middleware.GetClientSourceFromContext(ctx),
+		}
 	}
 
 	metadata := auditRequestMetadata{
 		ClientAPIKey: strings.TrimSpace(key.Key),
 		APIKeyID:     strings.TrimSpace(key.ID),
 		ClientIP:     middleware.GetClientIPFromContext(ctx),
+		ClientSource: middleware.GetClientSourceFromContext(ctx),
 	}
 	if key.ID == "session-admin" {
 		metadata.ClientIdentity = "Dashboard Admin"
 	} else if key.ID == "local-loopback" {
 		metadata.ClientIdentity = "Local Loopback Client"
+	} else if key.Name != nil && strings.TrimSpace(*key.Name) != "" {
+		metadata.ClientIdentity = strings.TrimSpace(*key.Name)
 	} else {
 		metadata.ClientIdentity = handlerutil.SanitizeClientIdentity(metadata.ClientAPIKey, metadata.APIKeyID)
 	}

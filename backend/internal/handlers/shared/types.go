@@ -48,6 +48,7 @@ type UsageLogInfo struct {
 	APIKeyID       string
 	ClientIdentity string
 	ClientIP       string
+	ClientSource   string
 	Endpoint       string
 }
 
