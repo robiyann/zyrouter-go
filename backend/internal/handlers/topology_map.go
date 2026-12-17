@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"zyrouter/backend/internal/db"
 	"zyrouter/backend/internal/geoip"
@@ -117,26 +118,17 @@ func HandleTopologyMap(repo *db.Repo) http.HandlerFunc {
 
 		providerMap := make(map[string]*ProviderGeo)
 		if repo != nil {
-			if conns, err := repo.GetProviderConnections("", false); err == nil {
-				for _, conn := range conns {
-					if conn == nil {
-						continue
-					}
-					pid := strings.ToLower(strings.TrimSpace(conn.Provider))
+			if statsMap, err := repo.GetProviderConnectionStats("", false); err == nil {
+				for rawProvider, st := range statsMap {
+					pid := strings.ToLower(strings.TrimSpace(rawProvider))
 					if pid == "" || !providers.IsProviderEnabled(pid) {
 						continue
 					}
-					entry, exists := providerMap[pid]
-					if !exists {
-						pg := resolveProviderGeo(pid, origin)
-						pg.Name = labels.Provider(repo, conn.Provider)
-						providerMap[pid] = &pg
-						entry = &pg
-					}
-					entry.Total++
-					if conn.IsActive == 1 {
-						entry.Active++
-					}
+					pg := resolveProviderGeo(pid, origin)
+					pg.Name = labels.Provider(repo, rawProvider)
+					pg.Active = st["active"]
+					pg.Total = st["total"]
+					providerMap[pid] = &pg
 				}
 			}
 		}
@@ -229,7 +221,14 @@ func HandleTopologyMap(repo *db.Repo) http.HandlerFunc {
 			})
 		}
 
-		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+		var activitySummary *db.TopologyActivitySummary
+		if repo != nil {
+			if summary, sErr := repo.GetTopologyActivitySummary(15*time.Minute, 7); sErr == nil {
+				activitySummary = summary
+			}
+		}
+
+		resp := map[string]any{
 			"satellite": map[string]any{
 				"name":          "Zyrouter Orbital Core",
 				"orbitLat":      30.0,
@@ -249,6 +248,11 @@ func HandleTopologyMap(repo *db.Repo) http.HandlerFunc {
 				"privateIPCount":  privateCount,
 				"resolvedIPCount": resolvedCount,
 			},
-		})
+		}
+		if activitySummary != nil {
+			resp["ingressSummary"] = activitySummary.Ingress
+			resp["providerActivity"] = activitySummary.ProviderActivity
+		}
+		handlerutil.WriteJSON(w, http.StatusOK, resp)
 	}
 }

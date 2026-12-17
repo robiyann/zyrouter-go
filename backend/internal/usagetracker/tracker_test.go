@@ -205,3 +205,60 @@ func TestTracker_LiveTokPerSec_WindowAndDecay(t *testing.T) {
 		t.Fatalf("expected expired window live TPS 0, got %d", decayed)
 	}
 }
+
+func TestTracker_BroadcastSendsDeltaOnlyNotFullRing(t *testing.T) {
+	tr := NewTracker()
+	ts := time.Now().UTC().Format(time.RFC3339)
+	// Seed 30 historical requests BEFORE subscribing
+	for i := 0; i < 30; i++ {
+		tr.PushRecent(RecentRequest{
+			ID:        "old-req",
+			Timestamp: ts,
+			Model:     "devstral",
+			Provider:  "mistral",
+			Status:    "200",
+		}, nil)
+	}
+
+	ch, unsub := tr.Subscribe()
+	defer unsub()
+
+	// 1. TrackPending alone must broadcast 0 recentRequests (not 30 old items!)
+	tr.TrackPending("devstral", "mistral", "conn-1", true, false)
+	select {
+	case raw := <-ch:
+		var p StreamPayload
+		if err := json.Unmarshal(raw, &p); err != nil {
+			t.Fatalf("unmarshal pending delta: %v", err)
+		}
+		if len(p.RecentRequests) != 0 {
+			t.Fatalf("expected 0 recentRequests in pending delta broadcast, got %d (full ring leak)", len(p.RecentRequests))
+		}
+		if len(p.ActiveRequests) != 1 {
+			t.Fatalf("expected 1 active request, got %d", len(p.ActiveRequests))
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("timed out waiting for pending delta broadcast")
+	}
+
+	// 2. Pushing 1 new completed request must broadcast ONLY that 1 delta item
+	tr.PushRecent(RecentRequest{
+		ID:        "delta-req-new",
+		Timestamp: time.Now().UTC().Format(time.RFC3339),
+		Model:     "devstral",
+		Provider:  "mistral",
+		Status:    "200",
+	}, nil)
+	select {
+	case raw := <-ch:
+		var p StreamPayload
+		if err := json.Unmarshal(raw, &p); err != nil {
+			t.Fatalf("unmarshal recent delta: %v", err)
+		}
+		if len(p.RecentRequests) != 1 || p.RecentRequests[0].ID != "delta-req-new" {
+			t.Fatalf("expected exactly 1 delta recent request 'delta-req-new', got %d items", len(p.RecentRequests))
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("timed out waiting for recent delta broadcast")
+	}
+}

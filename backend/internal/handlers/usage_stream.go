@@ -272,7 +272,7 @@ func readUsageStats(repo *db.Repo, r *http.Request, includeRecent bool) (usageSt
 		var args []any
 
 		if !since.IsZero() {
-			where = append(where, "julianday(timestamp) >= julianday(?)")
+			where = append(where, "datetime(timestamp) >= datetime(?)")
 			args = append(args, since.UTC().Format(time.RFC3339Nano))
 		} else if daysLimit > 0 {
 			cutoff := time.Now().UTC().AddDate(0, 0, -daysLimit).Format("2006-01-02")
@@ -299,16 +299,26 @@ func readUsageStats(repo *db.Repo, r *http.Request, includeRecent bool) (usageSt
 		}
 		clause := strings.Join(where, " AND ")
 
-		// Sum tokens directly from indexed numeric columns
+		// Sum tokens directly from indexed numeric columns.
+		// When the requested window fits inside the 90-day daily grouping (e.g. 24h, 7d, 30d),
+		// derive grand totals from the daily query so we only scan the index ONCE.
 		promptSql := "COALESCE(SUM(promptTokens), 0)"
 		compSql := "COALESCE(SUM(completionTokens), 0)"
-		query := fmt.Sprintf("SELECT COUNT(*), %s, %s, COALESCE(SUM(cost), 0) FROM usageHistory WHERE %s", promptSql, compSql, clause)
-
-		if err := repo.RawDB().QueryRow(query, args...).Scan(&stats.TotalRequests, &stats.PromptTokens, &stats.CompletionTokens, &stats.TotalCost); err != nil {
-			return stats, fmt.Errorf("read usage totals: %w", err)
+		fitsInDailyWindow := (!since.IsZero() && time.Since(since) <= 89*24*time.Hour) || (since.IsZero() && daysLimit > 0 && daysLimit <= 89)
+		if !fitsInDailyWindow {
+			query := fmt.Sprintf("SELECT COUNT(*), %s, %s, COALESCE(SUM(cost), 0) FROM usageHistory WHERE %s", promptSql, compSql, clause)
+			if err := repo.RawDB().QueryRow(query, args...).Scan(&stats.TotalRequests, &stats.PromptTokens, &stats.CompletionTokens, &stats.TotalCost); err != nil {
+				return stats, fmt.Errorf("read usage totals: %w", err)
+			}
 		}
 
-		dailyQuery := fmt.Sprintf("SELECT substr(timestamp, 1, 10), COUNT(*), %s, %s, COALESCE(SUM(cost), 0) FROM usageHistory WHERE %s GROUP BY substr(timestamp, 1, 10) ORDER BY substr(timestamp, 1, 10) DESC LIMIT 90", promptSql, compSql, clause)
+		dayExpr := "substr(timestamp, 1, 10)"
+		if !since.IsZero() {
+			// Using substr(datetime(timestamp), 1, 10) keeps SQLite on the
+			// idx_uh_datetime_stats range SEARCH instead of scanning all history via idx_uh_date_stats.
+			dayExpr = "substr(datetime(timestamp), 1, 10)"
+		}
+		dailyQuery := fmt.Sprintf("SELECT %s, COUNT(*), %s, %s, COALESCE(SUM(cost), 0) FROM usageHistory WHERE %s GROUP BY %s ORDER BY 1 DESC LIMIT 90", dayExpr, promptSql, compSql, clause, dayExpr)
 		rows, err := repo.RawDB().Query(dailyQuery, args...)
 		if err != nil {
 			return stats, fmt.Errorf("read daily usage: %w", err)
@@ -319,6 +329,12 @@ func readUsageStats(repo *db.Repo, r *http.Request, includeRecent bool) (usageSt
 			var requests, prompt, completion int
 			var cost float64
 			if err := rows.Scan(&date, &requests, &prompt, &completion, &cost); err == nil {
+				if fitsInDailyWindow {
+					stats.TotalRequests += requests
+					stats.PromptTokens += prompt
+					stats.CompletionTokens += completion
+					stats.TotalCost += cost
+				}
 				stats.Daily = append(stats.Daily, map[string]any{
 					"date":             date,
 					"requests":         requests,

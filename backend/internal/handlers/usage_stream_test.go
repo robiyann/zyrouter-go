@@ -186,3 +186,80 @@ func TestHandleUsageStatsIncludesPersistedErrorRequests(t *testing.T) {
 		t.Fatalf("expected persisted error request err-1 in recentRequests, got %+v", payload.RecentRequests)
 	}
 }
+
+func TestHandleUsageStats24hUsesCoveringIndex(t *testing.T) {
+	tmpFile, err := os.CreateTemp("", "usage-24h-index-*.sqlite")
+	if err != nil {
+		t.Fatalf("create temp database: %v", err)
+	}
+	path := tmpFile.Name()
+	_ = tmpFile.Close()
+	defer os.Remove(path)
+
+	database, err := db.OpenDatabase(path)
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	defer database.Close()
+
+	// Seed 20,000 rows: 19,800 old rows + 200 rows in the last 24h
+	tx, err := database.Begin()
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	stmt, err := tx.Prepare(`INSERT INTO usageHistory (timestamp, provider, model, promptTokens, completionTokens, cost, status) VALUES (?, 'mistral', 'devstral', 1000, 500, 0.01, '200')`)
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	now := time.Now().UTC()
+	for i := 0; i < 19800; i++ {
+		ts := now.Add(-time.Duration(48+(i%720)) * time.Hour).Format(time.RFC3339)
+		if _, err := stmt.Exec(ts); err != nil {
+			t.Fatalf("insert old: %v", err)
+		}
+	}
+	for i := 0; i < 200; i++ {
+		ts := now.Add(-time.Duration(i) * time.Minute).Format(time.RFC3339)
+		if _, err := stmt.Exec(ts); err != nil {
+			t.Fatalf("insert recent: %v", err)
+		}
+	}
+	stmt.Close()
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+
+	since := now.Add(-24 * time.Hour).Format(time.RFC3339Nano)
+	// Verify SQLite uses a range SEARCH on idx_uh_datetime_stats instead of scanning all history
+	var id, parent, notused int
+	var detail string
+	if err := database.QueryRow(`EXPLAIN QUERY PLAN SELECT substr(datetime(timestamp), 1, 10), COUNT(*), COALESCE(SUM(promptTokens), 0), COALESCE(SUM(completionTokens), 0), COALESCE(SUM(cost), 0) FROM usageHistory WHERE datetime(timestamp) >= datetime(?) GROUP BY substr(datetime(timestamp), 1, 10) ORDER BY 1 DESC LIMIT 90`, since).Scan(&id, &parent, &notused, &detail); err != nil {
+		t.Fatalf("explain plan: %v", err)
+	}
+	if !strings.Contains(detail, "SEARCH") || !strings.Contains(detail, "idx_uh_datetime_stats") {
+		t.Fatalf("expected SEARCH on idx_uh_datetime_stats, got plan: %s", detail)
+	}
+
+	repo := db.NewRepo(database)
+	start := time.Now()
+	req := httptest.NewRequest(http.MethodGet, "/api/usage/stats?days=all&strict=1&includeRecent=0&since="+since, nil)
+	rec := httptest.NewRecorder()
+	HandleUsageStats(repo)(rec, req)
+	elapsed := time.Since(start)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var payload struct {
+		TotalRequests    int `json:"totalRequests"`
+		PromptTokens     int `json:"promptTokens"`
+		CompletionTokens int `json:"completionTokens"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if payload.TotalRequests != 200 || payload.PromptTokens != 200000 || payload.CompletionTokens != 100000 {
+		t.Fatalf("unexpected 24h totals: %+v", payload)
+	}
+	t.Logf("24h window over 20,000 rows answered via %s in %v", detail, elapsed)
+}

@@ -47,7 +47,7 @@ func (r *Repo) GetAdminUsageHistoryCursor(limit int, rawCursor, providerFilter, 
 		where := "1=1"
 		args := make([]any, 0, 6)
 		if len(since) > 0 && !since[0].IsZero() {
-			where += " AND julianday(timestamp) >= julianday(?)"
+			where += " AND datetime(timestamp) >= datetime(?)"
 			args = append(args, since[0].UTC().Format(time.RFC3339Nano))
 		}
 		if providerFilter != "" {
@@ -135,7 +135,7 @@ func (r *Repo) GetAdminUsageHistoryCursor(limit int, rawCursor, providerFilter, 
 	}
 	defer rows.Close()
 	type adminUsageRow struct {
-		dbID, prompt, completion, latency                                                                                                  int
+		dbID, prompt, completion, latency                                                                                                        int
 		timestamp, provider, model, publicModel, status, identity, clientUser, ip, source, apiKeyID, connectionID, proxy, strategy, errorMessage string
 	}
 	result := make([]adminUsageRow, 0, limit+1)
@@ -156,21 +156,37 @@ func (r *Repo) GetAdminUsageHistoryCursor(limit int, rawCursor, providerFilter, 
 
 	type keyOwnerInfo struct{ name, user string }
 	keyInfo := make(map[string]keyOwnerInfo)
-	if keyRows, kErr := r.db.Query(`
-		SELECT k.id, COALESCE(k.name, ''), COALESCE(u.displayName, ''), COALESCE(u.telegramUsername, '')
-		FROM apiKeys k LEFT JOIN users u ON k.userId = u.id`); kErr == nil {
-		defer keyRows.Close()
-		for keyRows.Next() {
-			var kid, kname, disp, uname string
-			if keyRows.Scan(&kid, &kname, &disp, &uname) == nil {
-				uLabel := strings.TrimSpace(disp)
-				un := strings.TrimSpace(strings.TrimPrefix(uname, "@"))
-				if uLabel != "" && un != "" {
-					uLabel = uLabel + " (@" + un + ")"
-				} else if un != "" {
-					uLabel = "@" + un
+	seenKeyIDs := make(map[string]struct{})
+	keyArgs := make([]any, 0, len(result))
+	for _, item := range result {
+		kid := strings.TrimSpace(item.apiKeyID)
+		if kid == "" {
+			continue
+		}
+		if _, exists := seenKeyIDs[kid]; !exists {
+			seenKeyIDs[kid] = struct{}{}
+			keyArgs = append(keyArgs, kid)
+		}
+	}
+	if len(keyArgs) > 0 {
+		placeholders := strings.TrimRight(strings.Repeat("?,", len(keyArgs)), ",")
+		if keyRows, kErr := r.db.Query(`
+			SELECT k.id, COALESCE(k.name, ''), COALESCE(u.displayName, ''), COALESCE(u.telegramUsername, '')
+			FROM apiKeys k LEFT JOIN users u ON k.userId = u.id
+			WHERE k.id IN (`+placeholders+`)`, keyArgs...); kErr == nil {
+			defer keyRows.Close()
+			for keyRows.Next() {
+				var kid, kname, disp, uname string
+				if keyRows.Scan(&kid, &kname, &disp, &uname) == nil {
+					uLabel := strings.TrimSpace(disp)
+					un := strings.TrimSpace(strings.TrimPrefix(uname, "@"))
+					if uLabel != "" && un != "" {
+						uLabel = uLabel + " (@" + un + ")"
+					} else if un != "" {
+						uLabel = "@" + un
+					}
+					keyInfo[kid] = keyOwnerInfo{name: strings.TrimSpace(kname), user: uLabel}
 				}
-				keyInfo[kid] = keyOwnerInfo{name: strings.TrimSpace(kname), user: uLabel}
 			}
 		}
 	}
