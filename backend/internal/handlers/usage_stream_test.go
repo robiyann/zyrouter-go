@@ -11,7 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"zyrouter/backend/internal/auth"
 	"zyrouter/backend/internal/db"
+	"zyrouter/backend/internal/middleware"
+	"zyrouter/backend/internal/models"
 	"zyrouter/backend/internal/usagetracker"
 )
 
@@ -262,4 +265,54 @@ func TestHandleUsageStats24hUsesCoveringIndex(t *testing.T) {
 		t.Fatalf("unexpected 24h totals: %+v", payload)
 	}
 	t.Logf("24h window over 20,000 rows answered via %s in %v", detail, elapsed)
+}
+
+func TestHandleUsageStreamTerminatesWhenSessionRevoked(t *testing.T) {
+	tracker := usagetracker.GetTracker()
+	token := auth.CreateSession()
+	if token == "" {
+		t.Fatal("failed to create dashboard session")
+	}
+	defer auth.InvalidateSession(token)
+
+	adminTier := "administrator"
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), middleware.ApiKeyContextKey, &models.APIKey{
+			ID:            "session-admin",
+			Key:           token,
+			IsActive:      1,
+			AccountTypeID: &adminTier,
+		})
+		HandleUsageStream(nil)(w, r.WithContext(ctx))
+	})
+	server := httptest.NewServer(handler)
+	defer server.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/api/usage/stream", nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("connect stream: %v", err)
+	}
+	defer resp.Body.Close()
+
+	reader := bufio.NewReader(resp.Body)
+	if _, err := reader.ReadString('\n'); err != nil {
+		t.Fatalf("read initial data: %v", err)
+	}
+	_, _ = reader.ReadString('\n')
+
+	// Revoke session mid-stream, then trigger a tracker event.
+	auth.InvalidateSession(token)
+	tracker.TrackPending("test-model", "mistral", "conn-revoke", true, false)
+	defer tracker.TrackPending("test-model", "mistral", "conn-revoke", false, false)
+
+	line, err := reader.ReadString('\n')
+	if err != nil {
+		t.Fatalf("read auth.expired event: %v", err)
+	}
+	if !strings.Contains(line, "event: auth.expired") {
+		t.Fatalf("expected event: auth.expired after session revocation, got %q", line)
+	}
 }

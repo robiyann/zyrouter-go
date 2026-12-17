@@ -170,7 +170,7 @@ func HandleAuthLogin(repo *db.Repo) http.HandlerFunc {
 			Value:    token,
 			Path:     "/",
 			HttpOnly: true,
-			Secure:   r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
+			Secure:   requestUsesHTTPS(r),
 			SameSite: http.SameSiteLaxMode,
 			MaxAge:   int(auth.SessionDuration.Seconds()),
 		})
@@ -180,6 +180,17 @@ func HandleAuthLogin(repo *db.Repo) http.HandlerFunc {
 			"message": "Authenticated successfully",
 		})
 	}
+}
+
+func requestUsesHTTPS(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	if middleware.IsTrustedProxy(r.RemoteAddr) {
+		first, _, _ := strings.Cut(r.Header.Get("X-Forwarded-Proto"), ",")
+		return strings.EqualFold(strings.TrimSpace(first), "https")
+	}
+	return false
 }
 
 func recordAuthEvent(r *http.Request, event string, status int, detail string) {
@@ -200,7 +211,7 @@ func HandleAuthLogout() http.HandlerFunc {
 			Value:    "",
 			Path:     "/",
 			HttpOnly: true,
-			Secure:   r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
+			Secure:   requestUsesHTTPS(r),
 			MaxAge:   -1,
 			SameSite: http.SameSiteLaxMode,
 		})

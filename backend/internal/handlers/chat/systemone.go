@@ -32,14 +32,8 @@ func (h *ChatHandler) HandleSystemOne(w http.ResponseWriter, r *http.Request) {
 
 	modelInfo, err := h.resolveClientModel(rawModel)
 	if err != nil {
-		if fallbackInfo, fErr := h.resolveModel(rawModel); fErr == nil && fallbackInfo != nil {
-			modelInfo = fallbackInfo
-		} else if strings.Contains(strings.ToLower(rawModel), "jev") {
-			modelInfo = &ModelInfo{Provider: "opencode", Model: "jev-1.13-free"}
-		} else {
-			handlerutil.WriteJSONError(w, modelResolutionStatus(err), err.Error())
-			return
-		}
+		handlerutil.WriteJSONError(w, modelResolutionStatus(err), err.Error())
+		return
 	}
 
 	if len(modelInfo.ComboModels) > 0 {
