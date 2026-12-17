@@ -43,12 +43,6 @@ func NewChatHandler(repo *db.Repo, ts ...*shared.TokenSaverConfig) *ChatHandler 
 	}
 }
 
-// ResolveModel resolves a model string through aliases, combos, and provider/model parsing.
-// Exported so other handlers (media, responses, etc.) can resolve model names.
-func (h *ChatHandler) ResolveModel(modelStr string) (*ModelInfo, error) {
-	return h.resolveModel(modelStr)
-}
-
 // resolveClientModel is the resolver used for public client requests.
 // Provider/model strings remain an internal routing representation, never a
 // public model namespace. Every public model ID must be an admin-created alias.
@@ -105,34 +99,6 @@ func (h *ChatHandler) resolveAliasProvider(value string) string {
 		return value
 	}
 	return h.resolveProviderPrefix(value)
-}
-
-// GetActiveProviderPrefix returns the single active prefix for a given provider.
-// Precedence:
-// 1. Custom prefix in kv table (scope 'providerPrefixes')
-// 2. Connection data prefix (if provided)
-// 3. Default provider alias from CanonicalDefaultAliasMap or canonical provider ID.
-func (h *ChatHandler) GetActiveProviderPrefix(provider string, connData map[string]any) string {
-	provLower := strings.ToLower(strings.TrimSpace(provider))
-	if connData != nil {
-		if p, ok := connData["prefix"].(string); ok && strings.TrimSpace(p) != "" {
-			return strings.TrimSpace(strings.ToLower(p))
-		}
-	}
-	if h.Repo != nil {
-		if prefixes, err := h.Repo.GetProviderPrefixes(); err == nil {
-			if customPref, ok := prefixes[provLower]; ok && strings.TrimSpace(customPref) != "" {
-				return strings.TrimSpace(strings.ToLower(customPref))
-			}
-		}
-		// Custom provider nodes store their active client prefix in node data.
-		// Without this lookup, policy validation sees the long node ID as the
-		// prefix and rejects valid requests with HTTP 403.
-		if _, nodeData, err := h.Repo.GetProviderNodeByID(provLower); err == nil && nodeData != nil && strings.TrimSpace(nodeData.Prefix) != "" {
-			return strings.TrimSpace(strings.ToLower(nodeData.Prefix))
-		}
-	}
-	return providers.GetDefaultProviderAlias(provLower)
 }
 
 // resolveProviderPrefix resolves a user-supplied prefix string to its canonical provider ID.

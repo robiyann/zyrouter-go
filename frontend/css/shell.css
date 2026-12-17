@@ -879,3 +879,13 @@ html[data-theme="light"] .zy-theme-btn .theme-glyph-sun { display: inline-flex; 
     padding: 0 10px;
   }
 }
+
+/* Fixed viewport overlay for cursor smoke trail (prevents extra 100vh flow height) */
+#zy-smoke-trail {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 9998;
+}

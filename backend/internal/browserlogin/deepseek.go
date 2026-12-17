@@ -1,4 +1,4 @@
-﻿// Package browserlogin captures a DeepSeek web session from an isolated
+// Package browserlogin captures a DeepSeek web session from an isolated
 // browser.
 //
 // The problem it solves is the same one the Google flow solves, with a

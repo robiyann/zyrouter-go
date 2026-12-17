@@ -98,6 +98,7 @@ func (h *ChatHandler) handleStreamResponse(ctx context.Context, w http.ResponseW
 			if metrics.TTFT == 0 {
 				metrics.TTFT = time.Since(startTime).Milliseconds()
 			}
+			internalproxy.CaptureSSEUsage(ctx, chunk)
 			metrics.ResponseBuf.Write(chunk)
 		})
 	}

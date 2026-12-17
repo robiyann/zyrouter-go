@@ -542,3 +542,102 @@ func TestHandleAccountFallback_CircuitBreakerOnConsecutive429(t *testing.T) {
 		t.Error("expected conn-cb3 to not be locked, but it is locked")
 	}
 }
+
+func TestHandleAccountFallback_SkipsLockedConnectionsWithoutFalseCircuitBreaker(t *testing.T) {
+	var seenMu sync.Mutex
+	var seenKeys []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		seenMu.Lock()
+		seenKeys = append(seenKeys, key)
+		seenMu.Unlock()
+		if key == "sk-healthy-ok" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"id":"ok","choices":[{"message":{"content":"recovered"}}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":{"message":"rate limit exceeded"}}`))
+	}))
+	defer srv.Close()
+
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	if _, err := database.Exec(`DELETE FROM providerConnections WHERE provider = 'deepseek'`); err != nil {
+		t.Fatalf("clear deepseek connections: %v", err)
+	}
+	seedConnDB(t, database, "deepseek", "conn-locked-1", "sk-already-locked", srv.URL)
+	seedConnDB(t, database, "deepseek", "conn-429-2", "sk-429", srv.URL)
+	seedConnDB(t, database, "deepseek", "conn-ok-3", "sk-healthy-ok", srv.URL)
+
+	repo := db.NewRepo(database)
+	// Lock conn-locked-1 before the request starts (simulating an account already in cooldown).
+	if err := repo.LockConnectionModel("conn-locked-1", "deepseek-chat", 300, 1); err != nil {
+		t.Fatalf("lock conn-locked-1: %v", err)
+	}
+
+	h := NewChatHandler(repo)
+	body := []byte(`{"model":"deepseek-chat","messages":[{"role":"user","content":"hi"}]}`)
+	rec := httptest.NewRecorder()
+	if err := h.handleAccountFallback(context.Background(), rec, "deepseek", "deepseek-chat", "", body, false, false, "/v1/chat/completions"); err != nil {
+		t.Fatalf("expected failover to succeed on conn-ok-3 without hitting locked conn-locked-1, got error: %v", err)
+	}
+
+	seenMu.Lock()
+	defer seenMu.Unlock()
+	for _, k := range seenKeys {
+		if k == "sk-already-locked" {
+			t.Fatalf("locked connection must never be contacted during failover, saw %v", seenKeys)
+		}
+	}
+	if len(seenKeys) != 2 || seenKeys[0] != "sk-429" || seenKeys[1] != "sk-healthy-ok" {
+		t.Fatalf("expected failover sequence [sk-429 sk-healthy-ok], got %v", seenKeys)
+	}
+}
+
+func TestGetBestConnection_RoundRobinNoModuloSkewWhenLocked(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	if _, err := database.Exec(`DELETE FROM providerConnections WHERE provider = 'deepseek'`); err != nil {
+		t.Fatalf("clear deepseek connections: %v", err)
+	}
+	seedConnDB(t, database, "deepseek", "acc-a", "sk-a", "https://upstream.example.com")
+	seedConnDB(t, database, "deepseek", "acc-b", "sk-b", "https://upstream.example.com")
+	seedConnDB(t, database, "deepseek", "acc-c", "sk-c", "https://upstream.example.com")
+
+	repo := db.NewRepo(database)
+	settings, _ := json.Marshal(map[string]any{"providerStrategies": map[string]any{
+		"deepseek": map[string]any{"fallbackStrategy": "round-robin", "stickyRoundRobinLimit": 1},
+	}})
+	if err := repo.SaveSettings(&models.Setting{ID: 1, Data: string(settings)}); err != nil {
+		t.Fatalf("save settings: %v", err)
+	}
+
+	h := NewChatHandler(repo)
+	// First pick selects acc-a, then acc-a is locked on 429.
+	first, _, err := h.GetBestConnection("deepseek", "", nil, "deepseek-chat")
+	if err != nil || first.ID != "acc-a" {
+		t.Fatalf("expected first pick acc-a, got %v (err=%v)", first, err)
+	}
+	if err := repo.LockConnectionModel("acc-a", "deepseek-chat", 300, 1); err != nil {
+		t.Fatalf("lock acc-a: %v", err)
+	}
+
+	// Next 4 picks must alternate evenly [acc-b, acc-c, acc-b, acc-c] without skipping acc-b or double-hitting acc-b.
+	var got []string
+	for i := 0; i < 4; i++ {
+		c, _, err := h.GetBestConnection("deepseek", "", nil, "deepseek-chat")
+		if err != nil {
+			t.Fatalf("pick %d failed: %v", i+1, err)
+		}
+		got = append(got, c.ID)
+	}
+	want := []string{"acc-b", "acc-c", "acc-b", "acc-c"}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("round-robin skewed while acc-a locked: got %v, want %v", got, want)
+		}
+	}
+}

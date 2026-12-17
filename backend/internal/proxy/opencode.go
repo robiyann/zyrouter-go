@@ -2,9 +2,9 @@ package proxy
 
 import (
 	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"encoding/hex"
 	"regexp"
 	"strconv"
 	"strings"
@@ -240,7 +240,6 @@ func BuildOpenCodeHeaders(rawHeaders map[string]string, sessionID string, isStre
 	}
 	return res
 }
-
 
 var OpenCodeFingerprintTools = []string{"bash", "glob", "grep", "read"}
 

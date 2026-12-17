@@ -23,7 +23,13 @@ func ForwardZCodePass(w http.ResponseWriter, req *Request) error {
 
 // ForwardOpenAI sends an OpenAI-format request and writes the response.
 func ForwardOpenAI(w http.ResponseWriter, req *Request) error {
-	resp, err := proxy.ForwardOpenAI(req.Ctx, req.Client, req.Config, req.APIKey, req.Body, req.IsStream)
+	body := req.Body
+	if req.Config != nil && req.Config.IsGeminiOpenAICompat() {
+		if sanitized, err := translator.SanitizeOpenAITools(body); err == nil {
+			body = sanitized
+		}
+	}
+	resp, err := proxy.ForwardOpenAI(req.Ctx, req.Client, req.Config, req.APIKey, body, req.IsStream)
 	if err != nil {
 		return fmt.Errorf("ForwardOpenAI upstream: %w", err)
 	}
@@ -60,6 +66,7 @@ func sseStream(w http.ResponseWriter, upstream io.Reader, translate, anthropicSS
 			if ttft != nil && *ttft == 0 {
 				*ttft = time.Since(startTime).Milliseconds()
 			}
+			proxy.CaptureSSEUsage(ctx, chunk)
 			if buf != nil {
 				buf.Write(chunk)
 			}

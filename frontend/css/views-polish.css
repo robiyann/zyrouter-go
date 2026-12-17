@@ -11,10 +11,8 @@
 /* 1. Eliminate ALL-CAPS eyebrow & table header tells */
 .kicker,
 .stat-kicker,
-.stat-card-kicker,
 .usage-metric-kicker,
 .data-table th,
-.os-table th,
 .mlab-step-caption,
 .mlab-bench-prompt-head,
 .mlab-model-badge-provider,
@@ -29,7 +27,6 @@
 
 /* 2. Enforce 12px typography legibility floor & clean tabular numerals */
 .data-table td,
-.os-table td,
 .table-cell-mono,
 .conn-main-info small,
 .ui-mono-muted,
@@ -48,15 +45,15 @@
 }
 
 /* 3. Unify Surfaces, Radii & Glass Restraint across inner views */
-.provider-card,
-.combo-card,
-.tier-card,
+.provider-cat-card,
+.connection-row-card,
+.account-tier-card,
 .usage-metric-card,
-.settings-group-card,
-.alias-deck-card,
+.alias-section-card,
+.alias-item-card,
 .data-table-container,
-.mlab-workspace,
-.os-stream-card {
+.mlab-shell,
+.ow-ls-shell {
   border-radius: var(--radius-card) !important;
   background: var(--surface-card) !important;
   border: 1px solid var(--line) !important;
@@ -65,9 +62,9 @@
   -webkit-backdrop-filter: var(--glass-blur-sm);
 }
 
-.provider-card:hover,
-.combo-card:hover,
-.tier-card:hover {
+.provider-cat-card:hover,
+.connection-row-card:hover,
+.account-tier-card:hover {
   border-color: var(--line-strong) !important;
   background: var(--surface-card-hover) !important;
   transform: none !important;
@@ -150,7 +147,6 @@ select:focus {
 /* 6. Status Pills & Filter Chips */
 .table-badge,
 .status-pill,
-.live-chip,
 .alias-filter-chip {
   border-radius: var(--radius-pill) !important;
   font-size: var(--text-xs) !important;
@@ -177,17 +173,20 @@ select:focus {
 }
 
 /* 7. Modals, Spotlight Command Palette & Lock Screen (VisionOS Liquid Glass) */
-.modal-backdrop,
-.spotlight-overlay,
+.cyber-modal-backdrop,
+.zy-modal-backdrop,
+.mlab-modal-backdrop,
+.spotlight-backdrop,
 #full-login-overlay {
   background: var(--surface-backdrop) !important;
   backdrop-filter: blur(12px) saturate(130%) !important;
   -webkit-backdrop-filter: blur(12px) saturate(130%) !important;
 }
 
-.modal-card,
-.modal-dialog,
-.spotlight-modal,
+.cyber-modal-card,
+.zy-modal-card,
+.mlab-modal,
+.spotlight-dialog,
 .login-gate-card {
   border-radius: var(--radius-card) !important;
   background: var(--surface-modal) !important;
@@ -197,22 +196,22 @@ select:focus {
   -webkit-backdrop-filter: var(--glass-blur) !important;
 }
 
-.modal-header {
+.cyber-modal-header,
+.zy-modal-head,
+.mlab-modal-head {
   border-bottom: 1px solid var(--line-subtle) !important;
   background: var(--surface-modal-head) !important;
 }
 
 /* 8. Provider Logo Wells (Crisp contrast in both Dark & Light mode) */
-.provider-icon-well,
-.provider-card-icon,
-.conn-provider-icon {
+.provider-brand-icon-wrapper {
   border-radius: var(--radius-control) !important;
   background: rgba(14, 21, 35, 0.88) !important;
   border: 1px solid rgba(188, 214, 250, 0.14) !important;
 }
 
 /* 9. Toast Notifications */
-.toast {
+.cyber-toast {
   border-radius: var(--radius-tile) !important;
   background: var(--surface-modal) !important;
   border: 1px solid var(--line-strong) !important;
@@ -221,25 +220,20 @@ select:focus {
   font-size: var(--text-sm) !important;
 }
 
-/* 10. Clean Legacy Generic Header (hidden — superseded by .zy-section-bar) */
-.generic-head {
-  display: none !important;
-}
-
-/* 11. Labs Mode Full-Height Polish */
+/* 10. Labs Mode Full-Height Polish */
 #view-generic.labs-mode #generic-content {
   min-height: calc(100dvh - 190px);
 }
 
-/* 12. Consistent Inner View Mobile Reflow */
+/* 11. Consistent Inner View Mobile Reflow */
 @media (max-width: 780px) {
-  .usage-metrics-grid,
-  .providers-grid,
-  .combos-grid {
+  .usage-summary,
+  .category-card-grid {
     grid-template-columns: minmax(0, 1fr) !important;
   }
-  .modal-card,
-  .modal-dialog {
+  .cyber-modal-card,
+  .zy-modal-card,
+  .mlab-modal {
     width: calc(100vw - 24px) !important;
     max-height: calc(100dvh - 32px) !important;
   }

@@ -454,15 +454,15 @@ func ForwardOpencode(w http.ResponseWriter, req *Request) error {
 
 func aggregateOpencodeSSEToJSON(ctx context.Context, w http.ResponseWriter, upstream io.Reader, defaultModel string, translate bool, buf io.Writer) error {
 	var (
-		fullID        string
-		created       int64 = time.Now().Unix()
-		modelName     = defaultModel
-		finishReason  = "stop"
-		contentBuf    strings.Builder
-		reasoningBuf  strings.Builder
-		promptTokens  int
-		compTokens    int
-		totalTokens   int
+		fullID       string
+		created      int64 = time.Now().Unix()
+		modelName          = defaultModel
+		finishReason       = "stop"
+		contentBuf   strings.Builder
+		reasoningBuf strings.Builder
+		promptTokens int
+		compTokens   int
+		totalTokens  int
 	)
 
 	scanner := bufio.NewScanner(upstream)

@@ -63,12 +63,3 @@ func ValidateKeyPolicy(key *models.APIKey, targetModel string, targetProvider st
 
 	return nil
 }
-
-// CleanModelName strips provider prefixes (e.g. "openai/gpt-4o" -> "gpt-4o") for normalization if needed.
-func CleanModelName(model string) string {
-	parts := strings.SplitN(model, "/", 2)
-	if len(parts) == 2 {
-		return parts[1]
-	}
-	return model
-}

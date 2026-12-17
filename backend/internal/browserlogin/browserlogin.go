@@ -1,4 +1,4 @@
-﻿// Package browserlogin captures a Google session from an isolated browser.
+// Package browserlogin captures a Google session from an isolated browser.
 //
 // The problem it solves: Google rotates the session timestamp cookie
 // (`__Secure-1PSIDTS`) every few minutes, and the session is bound to that

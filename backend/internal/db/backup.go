@@ -477,6 +477,7 @@ func (r *Repo) ImportDB(backup *DatabaseBackup) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	r.InvalidateSettingsCache()
 	if err := migrateModelAliasesFromKV(r.db); err != nil {
 		return fmt.Errorf("migrate imported model aliases: %w", err)
 	}

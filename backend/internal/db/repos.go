@@ -91,11 +91,6 @@ func (r *Repo) GetApiKeyByID(id string) (*models.APIKey, error) {
 	return &apiKey, nil
 }
 
-// GetApiKeysPage returns masked-key metadata for the admin table.
-func (r *Repo) GetApiKeysPage(page, pageSize int) ([]*models.APIKey, int, error) {
-	return r.GetApiKeysPageFiltered(page, pageSize, "", "", "", "")
-}
-
 // GetApiKeysPageFiltered returns masked API-key metadata with server-side
 // account-type and creation-date filters.
 func (r *Repo) GetApiKeysPageFiltered(page, pageSize int, scope, accountType, createdFrom, createdTo string) ([]*models.APIKey, int, error) {

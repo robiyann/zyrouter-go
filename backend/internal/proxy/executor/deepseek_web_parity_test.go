@@ -1,4 +1,4 @@
-﻿package executor
+package executor
 
 // Parity tests against upstream decolua/9router (open-sse/executors/deepseek-web
 // and open-sse/translator/deepseekWebToolBinding.js). Each test names the

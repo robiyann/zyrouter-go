@@ -437,4 +437,3 @@ func TestOption3_CustomPrefix_AllowsCustom_RejectsOthers(t *testing.T) {
 		t.Fatalf("expected openai/gpt-4o to be rejected when active prefix is 'oa'")
 	}
 }
-

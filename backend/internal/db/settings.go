@@ -1,14 +1,65 @@
 package db
 
 import (
+	"database/sql"
 	"encoding/json"
 	"strings"
+	"sync"
 
 	"zyrouter/backend/internal/handlerutil"
 	"zyrouter/backend/internal/models"
 	"zyrouter/backend/internal/providers"
 	"zyrouter/backend/internal/tokensaver"
 )
+
+var (
+	settingsCacheMu   sync.RWMutex
+	settingsCacheByDB = make(map[*sql.DB]*SettingsData)
+)
+
+func cloneSettingsData(src *SettingsData) *SettingsData {
+	if src == nil {
+		return nil
+	}
+	cp := *src
+	if src.Password != nil {
+		pwd := *src.Password
+		cp.Password = &pwd
+	}
+	if src.RequireLogin != nil {
+		rl := *src.RequireLogin
+		cp.RequireLogin = &rl
+	}
+	if src.ProviderStrategies != nil {
+		cp.ProviderStrategies = make(map[string]ProviderStrategy, len(src.ProviderStrategies))
+		for k, v := range src.ProviderStrategies {
+			if v.FallbackStrategy != nil {
+				fb := *v.FallbackStrategy
+				v.FallbackStrategy = &fb
+			}
+			cp.ProviderStrategies[k] = v
+		}
+	}
+	if src.ProviderErrorRules != nil {
+		cp.ProviderErrorRules = make(map[string][]providers.ProviderErrorRule, len(src.ProviderErrorRules))
+		for k, rules := range src.ProviderErrorRules {
+			rc := make([]providers.ProviderErrorRule, len(rules))
+			copy(rc, rules)
+			cp.ProviderErrorRules[k] = rc
+		}
+	}
+	return &cp
+}
+
+// InvalidateSettingsCache evicts the cached SettingsData for this repository's database.
+func (r *Repo) InvalidateSettingsCache() {
+	if r == nil || r.db == nil {
+		return
+	}
+	settingsCacheMu.Lock()
+	delete(settingsCacheByDB, r.db)
+	settingsCacheMu.Unlock()
+}
 
 // ProviderStrategy defines routing, fallback strategy, and proxy pool options for a specific provider.
 type ProviderStrategy struct {
@@ -20,29 +71,26 @@ type ProviderStrategy struct {
 
 // SettingsData represents token saver and general settings stored in the settings table.
 type SettingsData struct {
-	RTKEnabled          bool                        `json:"rtkEnabled"`
-	CavemanEnabled      bool                        `json:"cavemanEnabled"`
-	CavemanLevel        string                      `json:"cavemanLevel"`
-	PonytailEnabled     bool                        `json:"ponytailEnabled"`
-	PonytailLevel       string                      `json:"ponytailLevel"`
-	HeadroomUrl         string                      `json:"headroomUrl"`
-	HeadroomCodeAware   bool                        `json:"headroomCodeAware"`
-	HeadroomKompress    bool                        `json:"headroomKompress"`
-	ProviderStrategies  map[string]ProviderStrategy             `json:"providerStrategies,omitempty"`
+	RTKEnabled          bool                                     `json:"rtkEnabled"`
+	CavemanEnabled      bool                                     `json:"cavemanEnabled"`
+	CavemanLevel        string                                   `json:"cavemanLevel"`
+	PonytailEnabled     bool                                     `json:"ponytailEnabled"`
+	PonytailLevel       string                                   `json:"ponytailLevel"`
+	ProviderStrategies  map[string]ProviderStrategy              `json:"providerStrategies,omitempty"`
 	ProviderErrorRules  map[string][]providers.ProviderErrorRule `json:"providerErrorRules,omitempty"`
-	BackgroundImage     string                      `json:"backgroundImage,omitempty"`
-	BackgroundOpacity   float64                     `json:"backgroundOpacity"`
-	BackgroundBlur      int                         `json:"backgroundBlur"`
-	GlassEnabled        bool                        `json:"glassEnabled"`
-	GlassDepth          string                      `json:"glassDepth"`
-	GlassSurfaceColor   string                      `json:"glassSurfaceColor"`
-	GlassSurfaceOpacity float64                     `json:"glassSurfaceOpacity"`
-	BrandName           string                      `json:"brandName"`
-	BrandSubtitle       string                      `json:"brandSubtitle"`
-	BrandIcon           string                      `json:"brandIcon,omitempty"`
-	Favicon             string                      `json:"favicon,omitempty"`
-	Password            *string                     `json:"password,omitempty"`
-	RequireLogin        *bool                       `json:"requireLogin,omitempty"`
+	BackgroundImage     string                                   `json:"backgroundImage,omitempty"`
+	BackgroundOpacity   float64                                  `json:"backgroundOpacity"`
+	BackgroundBlur      int                                      `json:"backgroundBlur"`
+	GlassEnabled        bool                                     `json:"glassEnabled"`
+	GlassDepth          string                                   `json:"glassDepth"`
+	GlassSurfaceColor   string                                   `json:"glassSurfaceColor"`
+	GlassSurfaceOpacity float64                                  `json:"glassSurfaceOpacity"`
+	BrandName           string                                   `json:"brandName"`
+	BrandSubtitle       string                                   `json:"brandSubtitle"`
+	BrandIcon           string                                   `json:"brandIcon,omitempty"`
+	Favicon             string                                   `json:"favicon,omitempty"`
+	Password            *string                                  `json:"password,omitempty"`
+	RequireLogin        *bool                                    `json:"requireLogin,omitempty"`
 }
 
 // DefaultSettings returns fallback settings.
@@ -53,8 +101,6 @@ func DefaultSettings() *SettingsData {
 		CavemanLevel:      "full",
 		PonytailEnabled:   false,
 		PonytailLevel:     "full",
-		HeadroomUrl:       "http://localhost:8787",
-		HeadroomKompress:  true,
 		BackgroundOpacity: 0.28,
 		BackgroundBlur:    8,
 		GlassEnabled:      true,
@@ -65,8 +111,18 @@ func DefaultSettings() *SettingsData {
 	}
 }
 
-// GetSettings reads settings row id = 1 from SQLite settings table.
+// GetSettings reads settings row id = 1 from SQLite settings table, returning
+// a mutation-safe copy from the in-memory cache when available.
 func (r *Repo) GetSettings() (*SettingsData, error) {
+	if r != nil && r.db != nil {
+		settingsCacheMu.RLock()
+		cached, ok := settingsCacheByDB[r.db]
+		settingsCacheMu.RUnlock()
+		if ok && cached != nil {
+			return cloneSettingsData(cached), nil
+		}
+	}
+
 	var rawData string
 	err := r.db.QueryRow(`SELECT data FROM settings WHERE id = 1`).Scan(&rawData)
 	if err != nil {
@@ -93,15 +149,6 @@ func (r *Repo) GetSettings() (*SettingsData, error) {
 	}
 	if lvl := handlerutil.GetString(raw, "ponytailLevel"); lvl != "" {
 		s.PonytailLevel = tokensaver.NormalizePonytailLevel(lvl)
-	}
-	if v := handlerutil.GetString(raw, "headroomUrl"); v != "" {
-		s.HeadroomUrl = v
-	}
-	if v, ok := raw["headroomCodeAware"].(bool); ok {
-		s.HeadroomCodeAware = v
-	}
-	if v, ok := raw["headroomKompress"].(bool); ok {
-		s.HeadroomKompress = v
 	}
 	if v := getBoundedString(raw, "backgroundImage", 4<<20); v != "" {
 		s.BackgroundImage = v
@@ -169,6 +216,15 @@ func (r *Repo) GetSettings() (*SettingsData, error) {
 		}
 	}
 
+	if r != nil && r.db != nil {
+		settingsCacheMu.Lock()
+		if len(settingsCacheByDB) > 64 {
+			clear(settingsCacheByDB)
+		}
+		settingsCacheByDB[r.db] = cloneSettingsData(s)
+		settingsCacheMu.Unlock()
+	}
+
 	return s, nil
 }
 
@@ -225,5 +281,6 @@ func (r *Repo) UpdateSettingsData(s *SettingsData) error {
 func (r *Repo) SaveSettings(setting *models.Setting) error {
 	_, err := r.db.Exec(`INSERT INTO settings (id, data) VALUES (1, ?)
 		ON CONFLICT(id) DO UPDATE SET data = excluded.data`, setting.Data)
+	r.InvalidateSettingsCache()
 	return err
 }

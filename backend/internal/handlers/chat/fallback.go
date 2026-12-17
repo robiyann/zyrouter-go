@@ -16,7 +16,6 @@ import (
 
 	"zyrouter/backend/internal/auth"
 	"zyrouter/backend/internal/middleware"
-	"zyrouter/backend/internal/models"
 	"zyrouter/backend/internal/providers"
 	"zyrouter/backend/internal/proxy/executor"
 	"zyrouter/backend/internal/tokensaver"
@@ -59,8 +58,8 @@ func (h *ChatHandler) handleAccountFallback(
 		return fmt.Errorf("provider %s/%s is unhealthy", provider, model)
 	}
 
-	allConns, err := h.Repo.GetProviderConnections(provider, true)
-	if err != nil || len(allConns) == 0 {
+	orderedConns, noAuthConn, noAuthData, selErr := h.selectOrderedConnections(provider, nil, model)
+	if selErr != nil || (len(orderedConns) == 0 && noAuthConn == nil) {
 		if cfg, ok := providers.KnownProviders[provider]; ok && (cfg.NoAuth || cfg.DefaultAPIKey != "") {
 			var lastNoAuthErr error
 			for attempt := 0; attempt < 8; attempt++ {
@@ -81,7 +80,11 @@ func (h *ChatHandler) handleAccountFallback(
 						h.Repo.RecordProxyFailure(connData.ProxyPoolID, fmt.Sprintf("HTTP %d", ue.StatusCode))
 					}
 					log.Warn("fallback", "no-auth proxy failed, retrying next proxy", "provider", provider, "model", model, "status", ue.StatusCode, "attempt", attempt+1)
-					time.Sleep(100 * time.Millisecond)
+					select {
+					case <-ctx.Done():
+						return ctx.Err()
+					case <-time.After(100 * time.Millisecond):
+					}
 					continue
 				}
 				return lastNoAuthErr
@@ -89,13 +92,52 @@ func (h *ChatHandler) handleAccountFallback(
 			if lastNoAuthErr != nil {
 				return lastNoAuthErr
 			}
-			apiKey := cfg.DefaultAPIKey
-			if apiKey == "" {
-				apiKey = "public"
+			defaultKey := cfg.DefaultAPIKey
+			if defaultKey == "" {
+				defaultKey = "public"
 			}
-			return h.tryForwardWithConnection(ctx, w, provider, model, "default", &ConnectionData{APIKey: apiKey}, body, isStream, translateResponse, endpoint)
+			return h.tryForwardWithConnection(ctx, w, provider, model, "default", &ConnectionData{APIKey: defaultKey}, body, isStream, translateResponse, endpoint)
+		}
+		if selErr != nil {
+			return selErr
 		}
 		return fmt.Errorf("no active connections for provider: %s", provider)
+	}
+	if noAuthConn != nil && len(orderedConns) == 0 {
+		// Virtual no-auth connection with multi-proxy retry support
+		var lastNoAuthErr error
+		for attempt := 0; attempt < 8; attempt++ {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			connObj, connData := noAuthConn, noAuthData
+			if attempt > 0 {
+				var gErr error
+				connObj, connData, gErr = h.getBestConnection(provider, "", nil, model)
+				if gErr != nil || connObj == nil || connData == nil {
+					break
+				}
+			}
+			lastNoAuthErr = h.tryForwardWithConnection(ctx, w, provider, model, connObj.ID, connData, body, isStream, translateResponse, endpoint)
+			if lastNoAuthErr == nil {
+				return nil
+			}
+			var ue *upstreamError
+			if errors.As(lastNoAuthErr, &ue) && ue != nil && (ue.StatusCode == 403 || ue.StatusCode == 429 || ue.StatusCode >= 500) {
+				if connData != nil && connData.ProxyPoolID != "" {
+					h.Repo.RecordProxyFailure(connData.ProxyPoolID, fmt.Sprintf("HTTP %d", ue.StatusCode))
+				}
+				log.Warn("fallback", "no-auth proxy failed, retrying next proxy", "provider", provider, "model", model, "status", ue.StatusCode, "attempt", attempt+1)
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(100 * time.Millisecond):
+				}
+				continue
+			}
+			return lastNoAuthErr
+		}
+		return lastNoAuthErr
 	}
 
 	var excludeIDs []string
@@ -103,25 +145,6 @@ func (h *ChatHandler) handleAccountFallback(
 	attempts := 0
 	var consecutive429Count int
 	var first429ConnID string
-	// Resolve the account once through the normal selector. This is important
-	// for provider-level round-robin: the old loop pinned every attempt to the
-	// priority-ordered account list, so successful requests stayed on account 1.
-	orderedConns := allConns
-	var preferredID string
-	var preferredData *ConnectionData
-	if selected, selectedData, selectErr := h.getBestConnection(provider, "", nil, model); selectErr == nil && selected != nil && selectedData != nil {
-		if apiKey == nil || apiKey.IsProviderAllowed(selected.ID) {
-			preferredID = selected.ID
-			preferredData = selectedData
-			orderedConns = make([]*models.ProviderConnection, 0, len(allConns))
-			orderedConns = append(orderedConns, selected)
-			for _, c := range allConns {
-				if c.ID != selected.ID {
-					orderedConns = append(orderedConns, c)
-				}
-			}
-		}
-	}
 
 	for _, c := range orderedConns {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -140,23 +163,15 @@ func (h *ChatHandler) handleAccountFallback(
 			continue
 		}
 		connObj := c
-		var connData *ConnectionData
-		var err error
-		if c.ID == preferredID {
-			connData = preferredData
-		} else {
-			connObj, connData, err = h.getBestConnection(provider, c.ID, nil, model)
-		}
+		connData, err := h.parseConnectionData(provider, c)
 		if err != nil || connObj == nil {
 			continue
 		}
 		attempts++
-		apiKey := extractAPIKey(connData)
-		if apiKey == "" {
+		upstreamKey := extractAPIKey(connData)
+		if upstreamKey == "" {
 			providerCfg, pErr := h.getProviderConfig(provider, connData)
-			if pErr == nil && providerCfg.DefaultAPIKey != "" {
-				apiKey = providerCfg.DefaultAPIKey
-			} else {
+			if pErr != nil || providerCfg.DefaultAPIKey == "" {
 				continue
 			}
 		}
@@ -354,11 +369,6 @@ func (h *ChatHandler) tryForwardWithConnection(
 	providerLabel := h.displayProviderLabel(provider)
 	modelLabel := h.displayModelLabel(provider, model)
 	accountLabel := h.displayAccountLabel(connectionID)
-	if connectionID != "" && h.Repo != nil {
-		if c, err := h.Repo.GetProviderConnectionByID(connectionID); err == nil && c != nil {
-			accountLabel = h.displayAccountLabel(connectionID)
-		}
-	}
 
 	proxyLabel := "Direct"
 	if connData != nil && connData.ProxyPoolID != "" && connData.ProxyPoolID != "__none__" {
@@ -448,13 +458,7 @@ func (h *ChatHandler) tryForwardWithConnection(
 		if rErr == nil && refreshedKey != "" && refreshedKey != apiKey {
 			log.Info("fallback", "reactive 401 token refresh success, retrying request", "conn", connectionID)
 			apiKey = refreshedKey
-			if exec := executor.Get(provider); exec != nil {
-				fwdErr = exec(w, buildExecReq(apiKey, pipedBody))
-			} else if providerCfg.IsGeminiNative() {
-				fwdErr = h.forwardGeminiNativeRequest(ctx, w, provider, providerCfg, apiKey, connectionID, pipedBody, isStream, translateResponse, httpClient, metrics)
-			} else {
-				fwdErr = h.forwardRequest(ctx, w, providerCfg, apiKey, pipedBody, isStream, translateResponse, metrics)
-			}
+			fwdErr = forward(pipedBody)
 		}
 	}
 
@@ -464,8 +468,7 @@ func (h *ChatHandler) tryForwardWithConnection(
 	// any trailing read error or context cancellation caused by the client closing
 	// the connection after receiving the final chunk must not mark the request as failed.
 	if fwdErr != nil && isStream && metrics != nil {
-		bufBytes := metrics.ResponseBuf.Bytes()
-		if (bytes.Contains(bufBytes, []byte("[DONE]")) || bytes.Contains(bufBytes, []byte("message_stop"))) && !bytes.Contains(bufBytes, []byte("upstream_unavailable")) {
+		if metrics.ResponseBuf.SawTerminalSentinel() {
 			log.Info("fallback", "treating stream as successful completion (terminal sentinel was delivered)", "provider", provider, "model", model, "trailingError", fwdErr)
 			fwdErr = nil
 		}
@@ -518,7 +521,8 @@ func (h *ChatHandler) tryForwardWithConnection(
 		logInfo.ClientIP = auditMetadata.ClientIP
 		h.logUsage(logInfo, usage, latencyMs, body, metrics)
 	} else {
-		if proxyPoolID != "" && proxyPoolID != "__none__" {
+		clientCanceled := errors.Is(fwdErr, context.Canceled) || errors.Is(ctx.Err(), context.Canceled)
+		if !clientCanceled && proxyPoolID != "" && proxyPoolID != "__none__" {
 			h.Repo.RecordProxyFailure(proxyPoolID, fwdErr.Error())
 		}
 		var ue *upstreamError
@@ -660,13 +664,6 @@ func (h *ChatHandler) applyTokenSaversForContextWithFormat(ctx context.Context, 
 	)
 }
 
-func valueOrEmpty(value *string) string {
-	if value == nil {
-		return ""
-	}
-	return *value
-}
-
 func (h *ChatHandler) applyTokenSaversWithFlags(body []byte, format string, rtk, caveman bool, cavemanLevel string, ponytail bool, ponytailLevel string) []byte {
 	// Prompt-injection guard: tag (never block) flagged user content. Early
 	// detection here means operators can see abuse before it reaches upstream.
@@ -765,35 +762,4 @@ func extractRetryAfter(body []byte) string {
 		return parsed.Error.RetryAfter
 	}
 	return ""
-}
-
-// formatRetryAfter formats an ISO timestamp into a human-readable "reset after Xm Ys" string.
-// Returns "" when the timestamp is empty, unparseable, or in the past.
-func formatRetryAfter(isoTimestamp string) string {
-	if isoTimestamp == "" {
-		return ""
-	}
-	parsed, err := time.Parse(time.RFC3339, isoTimestamp)
-	if err != nil {
-		return ""
-	}
-	diffMs := time.Until(parsed)
-	if diffMs <= 0 {
-		return "reset after 0s"
-	}
-	totalSec := int((diffMs + 999) / 1000) // ceil
-	h := totalSec / 3600
-	m := (totalSec % 3600) / 60
-	s := totalSec % 60
-	var parts []string
-	if h > 0 {
-		parts = append(parts, fmt.Sprintf("%dh", h))
-	}
-	if m > 0 {
-		parts = append(parts, fmt.Sprintf("%dm", m))
-	}
-	if s > 0 || len(parts) == 0 {
-		parts = append(parts, fmt.Sprintf("%ds", s))
-	}
-	return "reset after " + strings.Join(parts, " ")
 }

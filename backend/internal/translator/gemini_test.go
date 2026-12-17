@@ -1,8 +1,8 @@
 package translator
 
 import (
-	"os"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 )

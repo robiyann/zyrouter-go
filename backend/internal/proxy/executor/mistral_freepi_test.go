@@ -296,6 +296,7 @@ func TestForwardMistral_VibeMetadataAndEffortNormalization(t *testing.T) {
 }
 
 func TestForwardMistral_APIKeyStripsMetadataAndNormalizes422(t *testing.T) {
+	resetMistralPoolCooldowns()
 	var gotBody map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&gotBody)
@@ -311,10 +312,11 @@ func TestForwardMistral_APIKeyStripsMetadataAndNormalizes422(t *testing.T) {
 		Config:    &providers.ProviderConfig{BaseURL: srv.URL, AuthHeader: "Authorization", AuthScheme: "bearer"},
 		APIKey:    "mistral-key",
 		ModelName: "zai-glm-5-3-flash",
+		ConnData:  map[string]any{"poolMode": "apikey"},
 		Body:      []byte(`{"model":"zai-glm-5-3-flash","messages":[{"role":"user","content":"hi"}],"metadata":{"bad":1}}`),
 	})
 	if _, ok := gotBody["metadata"]; ok {
-		t.Errorf("expected client metadata stripped in apikey mode, got %v", gotBody["metadata"])
+		t.Errorf("expected client metadata stripped in explicit apikey mode, got %v", gotBody["metadata"])
 	}
 	if _, ok := gotBody["reasoning_effort"]; ok {
 		t.Errorf("expected zai-glm-5-3-flash with empty default to omit reasoning_effort, got %v", gotBody["reasoning_effort"])
@@ -322,5 +324,142 @@ func TestForwardMistral_APIKeyStripsMetadataAndNormalizes422(t *testing.T) {
 	var ue *proxy.UpstreamError
 	if !errors.As(err, &ue) || ue.StatusCode != http.StatusBadRequest {
 		t.Fatalf("expected 422 normalized to 400 UpstreamError, got %v", err)
+	}
+}
+
+func TestForwardMistral_DefaultsToVibe314WithPersistentSessionAndDualPoolFailover(t *testing.T) {
+	resetMistralPoolCooldowns()
+
+	var calls []map[string]any
+	failVibe := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		calls = append(calls, body)
+		_, hasVibeMeta := body["metadata"].(map[string]any)
+		if failVibe && hasVibeMeta {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"message":"Monthly allowance exceeded for Vibe & Studio"}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"m-ok","model":"zai-glm-5-3-flash","choices":[{"message":{"role":"assistant","content":"ok"}}]}`))
+	}))
+	defer srv.Close()
+
+	cfg := &providers.ProviderConfig{BaseURL: srv.URL, AuthHeader: "Authorization", AuthScheme: "bearer"}
+
+	// 1. Default connection (ConnData == nil) MUST inject Vibe 3.1.4 metadata so $300 Vibe quota is billed, NOT $30 Studio/API.
+	rec1 := httptest.NewRecorder()
+	if err := ForwardMistral(rec1, &Request{
+		Ctx:          context.Background(),
+		Client:       srv.Client(),
+		Config:       cfg,
+		APIKey:       "mstrl_default_acc",
+		ConnectionID: "conn-mistral-vibe-test",
+		ModelName:    "glm-5-3-flash",
+		PublicModel:  "glm-flash",
+		Body:         []byte(`{"model":"glm-5-3-flash","messages":[{"role":"user","content":"ping 1"}]}`),
+	}); err != nil {
+		t.Fatalf("call 1 failed: %v", err)
+	}
+	if len(calls) != 1 {
+		t.Fatalf("expected 1 upstream call, got %d", len(calls))
+	}
+	meta1, ok := calls[0]["metadata"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected default Mistral request to inject Vibe metadata, got %#v", calls[0]["metadata"])
+	}
+	if meta1["call_source"] != "vibe_code" || meta1["version"] != "3.1.4" || meta1["os"] != "windows" || meta1["arch"] != "amd64" {
+		t.Fatalf("unexpected Vibe metadata fields: %#v", meta1)
+	}
+	sid1, _ := meta1["session_id"].(string)
+	if sid1 == "" {
+		t.Fatal("expected non-empty session_id")
+	}
+
+	// 2. Second call on same ConnectionID MUST reuse the exact same persistent session_id.
+	rec2 := httptest.NewRecorder()
+	if err := ForwardMistral(rec2, &Request{
+		Ctx:          context.Background(),
+		Client:       srv.Client(),
+		Config:       cfg,
+		APIKey:       "mstrl_default_acc",
+		ConnectionID: "conn-mistral-vibe-test",
+		ModelName:    "glm",
+		PublicModel:  "glm-flash",
+		Body:         []byte(`{"model":"glm","messages":[{"role":"user","content":"ping 2"}]}`),
+	}); err != nil {
+		t.Fatalf("call 2 failed: %v", err)
+	}
+	meta2, _ := calls[1]["metadata"].(map[string]any)
+	if meta2["session_id"] != sid1 {
+		t.Fatalf("expected persistent session_id %q across requests, got %q", sid1, meta2["session_id"])
+	}
+
+	// 3. When $300 Vibe allowance is exhausted (429 quota error), default vibe,apikey mode
+	// automatically fails over to $30 apikey pool AND cools down vibe for 900s.
+	calls = nil
+	failVibe = true
+	rec3 := httptest.NewRecorder()
+	if err := ForwardMistral(rec3, &Request{
+		Ctx:          context.Background(),
+		Client:       srv.Client(),
+		Config:       cfg,
+		APIKey:       "mstrl_default_acc",
+		ConnectionID: "conn-mistral-vibe-test",
+		ModelName:    "zai-glm-5-3-flash",
+		Body:         []byte(`{"model":"zai-glm-5-3-flash","messages":[{"role":"user","content":"ping 3"}]}`),
+	}); err != nil {
+		t.Fatalf("expected dual-pool failover vibe -> apikey to succeed, got %v", err)
+	}
+	if len(calls) != 2 {
+		t.Fatalf("expected 2 upstream attempts (vibe 429 -> apikey 200), got %d", len(calls))
+	}
+	if _, hasMeta := calls[0]["metadata"]; !hasMeta {
+		t.Fatal("attempt 1 should have tried vibe pool with metadata")
+	}
+	if _, hasMeta := calls[1]["metadata"]; hasMeta {
+		t.Fatal("attempt 2 should have fallen back to apikey pool without metadata")
+	}
+
+	// 4. Subsequent request while vibe is in 900s quota cooldown skips vibe directly to apikey (1 upstream call).
+	calls = nil
+	rec4 := httptest.NewRecorder()
+	if err := ForwardMistral(rec4, &Request{
+		Ctx:          context.Background(),
+		Client:       srv.Client(),
+		Config:       cfg,
+		APIKey:       "mstrl_default_acc",
+		ConnectionID: "conn-mistral-vibe-test",
+		ModelName:    "zai-glm-5-3-flash",
+		Body:         []byte(`{"model":"zai-glm-5-3-flash","messages":[{"role":"user","content":"ping 4"}]}`),
+	}); err != nil {
+		t.Fatalf("call 4 during vibe cooldown failed: %v", err)
+	}
+	if len(calls) != 1 {
+		t.Fatalf("expected vibe cooldown to skip straight to apikey in 1 call, got %d", len(calls))
+	}
+	if _, hasMeta := calls[0]["metadata"]; hasMeta {
+		t.Fatal("expected apikey pool (no metadata) while vibe pool is in cooldown")
+	}
+
+	// 5. Strict poolMode="vibe" NEVER falls back to $30 Studio/API quota even when Vibe returns 429.
+	resetMistralPoolCooldowns()
+	calls = nil
+	rec5 := httptest.NewRecorder()
+	err := ForwardMistral(rec5, &Request{
+		Ctx:          context.Background(),
+		Client:       srv.Client(),
+		Config:       cfg,
+		APIKey:       "mstrl_strict_vibe",
+		ConnectionID: "conn-mistral-strict-vibe",
+		ConnData:     map[string]any{"poolMode": "vibe"},
+		ModelName:    "zai-glm-5-3-flash",
+		Body:         []byte(`{"model":"zai-glm-5-3-flash","messages":[{"role":"user","content":"ping 5"}]}`),
+	})
+	if err == nil || len(calls) != 1 {
+		t.Fatalf("expected strict vibe mode to fail in 1 call without touching apikey pool, err=%v calls=%d", err, len(calls))
 	}
 }

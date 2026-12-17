@@ -81,6 +81,7 @@ type Tracker struct {
 	recentRing        []RecentRequest
 	subscribers       map[chan []byte]struct{}
 	broadcastDebounce *time.Timer
+	lastBroadcastRepo *db.Repo
 }
 
 type trackerSnapshot struct {
@@ -471,16 +472,31 @@ func (t *Tracker) Subscribe() (chan []byte, func()) {
 }
 
 func (t *Tracker) scheduleBroadcastLocked(repo *db.Repo) {
+	if repo != nil {
+		t.lastBroadcastRepo = repo
+	}
+	if len(t.subscribers) == 0 {
+		if t.broadcastDebounce != nil {
+			t.broadcastDebounce.Stop()
+			t.broadcastDebounce = nil
+		}
+		return
+	}
 	if t.broadcastDebounce != nil {
 		t.broadcastDebounce.Stop()
 	}
+	activeRepo := t.lastBroadcastRepo
 
 	t.broadcastDebounce = time.AfterFunc(12*time.Millisecond, func() {
 		t.mu.RLock()
+		if len(t.subscribers) == 0 {
+			t.mu.RUnlock()
+			return
+		}
 		snapshot := t.snapshotLocked()
 		t.mu.RUnlock()
 
-		payload := t.buildPayload(repo, snapshot)
+		payload := t.buildPayload(activeRepo, snapshot)
 		b, err := json.Marshal(payload)
 		if err != nil {
 			return

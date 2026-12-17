@@ -16,7 +16,6 @@ const views = {
 
 const overview = document.querySelector('#view-overview');
 const generic = document.querySelector('#view-generic');
-const nav = document.querySelector('#nav-list');
 const breadcrumb = document.querySelector('#breadcrumb');
 const content = document.querySelector('#generic-content');
 const apiBase = window.ZYROUTER_API_BASE || '';
@@ -49,7 +48,6 @@ function updateHeaderLiveDate() {
   }
 }
 updateHeaderLiveDate();
-let activeStream = null;
 let dashboardAuthenticated = false;
 const providerAccountPages = new Map();
 const providerFetchedModelsCache = new Map();
@@ -98,8 +96,13 @@ async function copyText(value) {
   if (!copied) throw new Error('Clipboard is unavailable in this browser');
 }
 
-const apiKey = getAuthToken();
-const headers = getHeaders();
+// Dynamic headers proxy so raw fetch(..., { headers }) or { ...headers } always
+// reflects the current authenticated token instead of freezing pre-login state.
+const headers = new Proxy({}, {
+  ownKeys: () => Reflect.ownKeys(getHeaders()),
+  getOwnPropertyDescriptor: (_, key) => Object.getOwnPropertyDescriptor(getHeaders(), key),
+  get: (_, key) => getHeaders()[key],
+});
 
 const request = (path, options = {}) => fetch(`${apiBase}${path}`, {
   ...options,
@@ -177,7 +180,7 @@ function applyDashboardCustomization(payload = {}) {
   if (brandSubtitle) brandSubtitle.textContent = appearance.brandSubtitle;
   document.title = `${appearance.brandName} / Control Center`;
 
-  const logo = document.querySelector('.logo-symbol');
+  const logo = document.querySelector('.zy-brand-mark');
   if (logo) {
     logo.replaceChildren();
     if (appearance.brandIcon) {
@@ -185,6 +188,7 @@ function applyDashboardCustomization(payload = {}) {
       image.src = appearance.brandIcon;
       image.alt = `${appearance.brandName} logo`;
       image.loading = 'eager';
+      image.style.cssText = 'width:100%;height:100%;object-fit:cover;border-radius:inherit;';
       logo.appendChild(image);
       logo.classList.add('has-image');
     } else {
@@ -602,12 +606,9 @@ function renderFullLoginGate() {
       const settings = await request('/api/settings').catch(() => null);
       if (settings) applyDashboardCustomization(settings);
 
-      // Reload view with fresh credentials
+      // Reload view with fresh credentials (setView already calls loadOverview when on overview)
       const currentView = window.location.hash.slice(1) || 'overview';
       setView(currentView);
-      if (currentView === 'overview') {
-        loadOverview();
-      }
     } catch (err) {
       const attempts = Number(err?.attemptsRemaining);
       const retryAfter = Number(err?.retryAfter);
@@ -2275,7 +2276,6 @@ function getProviderStats(providerId, connections = []) {
 
 let providerCurrentPage = 1;
 const providerPageSize = 25;
-let lastViewedProvider = 'zcode';
 
 // ─────────────────────────────────────────────────────────────
 // 1. MAIN PROVIDERS CATALOG VIEW (#providers)
@@ -2412,13 +2412,11 @@ function renderProviders(payload) {
 // 2. PROVIDER DETAIL VIEW (#provider/<id>)
 // ─────────────────────────────────────────────────────────────
 async function renderProviderDetail(provId) {
-  lastViewedProvider = provId;
   content.innerHTML = '<div class="card generic-empty"><span class="loading-line"></span><p>Loading provider node details...</p></div>';
   
   try {
-    const [connPayload, modelPayload, poolPayload, settingsPayload, customPayload, prefixPayload, nodesPayload, aliasPayload, cachedInvPayload] = await Promise.all([
+    const [connPayload, poolPayload, settingsPayload, customPayload, prefixPayload, nodesPayload, aliasPayload, cachedInvPayload] = await Promise.all([
       request(`/api/providers?provider=${encodeURIComponent(provId)}&limit=100&offset=0`).catch(() => ({ connections: [] })),
-      request('/models').catch(() => ({ data: [] })),
       request('/api/proxy-pools').catch(() => ({ proxyPools: [] })),
       request('/api/settings').catch(() => ({})),
       request('/api/custom-models').catch(() => ({ customModels: [] })),
@@ -3281,7 +3279,13 @@ function bindProviderDetailActions(provId, conns, meta, activePrefix = '', accou
       const delBtn = banner.querySelector('#btn-delete-unhealthy-conns');
       if (delBtn) {
         delBtn.onclick = async () => {
-          const ok = await showConfirmModal(`Hapus ${unhealthyIds.length} key yang terkonfirmasi bermasalah dari ${meta.name}?`, 'Hapus Key Bermasalah');
+          const ok = await showConfirmModal({
+            title: 'Hapus Key Bermasalah',
+            kicker: 'PROVIDER HEALTH',
+            message: `Hapus ${unhealthyIds.length} key yang terkonfirmasi bermasalah dari ${meta.name}?`,
+            confirmText: 'Hapus Key',
+            danger: true
+          });
           if (!ok) return;
           delBtn.disabled = true;
           delBtn.textContent = 'Menghapus...';
@@ -3570,8 +3574,6 @@ function bindProviderDetailActions(provId, conns, meta, activePrefix = '', accou
         }
         showToast('Connection deleted successfully', 'success');
         await renderProviderDetail(provId);
-        // Force the next Overview hydration to reconcile the mesh immediately.
-        meshProviderSignature = '';
         if (window.location.hash === '#overview') await loadOverview();
       } catch (err) {
         showToast(`Delete failed: ${err.message}`, 'error');
@@ -4044,9 +4046,7 @@ function bindProviderDetailActions(provId, conns, meta, activePrefix = '', accou
         });
         if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
         showToast(`Provider node "${meta.name}" deleted`, 'info');
-        meshProviderSignature = '';
-        window.location.hash = 'providers';
-        await renderView('providers');
+        setView('providers');
       } catch (err) {
         showToast(`Failed to delete node: ${err.message}`, 'error');
         deleteNodeBtn.disabled = false;
@@ -4792,10 +4792,11 @@ function providerConnectionModal(presetProviderId = 'antigravity', customNodeMet
               ${meta.id === 'mistral' ? `
                 <div class="prov-modal-grid-2">
                   <label>
-                    Mistral Pool Mode
+                    Mistral Quota Pool Mode
                     <select name="poolMode">
-                      <option value="apikey" selected>API Key (Standard)</option>
-                      <option value="vibe">Vibe Code (Inject Metadata)</option>
+                      <option value="vibe,apikey" selected>Vibe $300 → API $30 Fallback (Recommended)</option>
+                      <option value="vibe">Vibe $300 Only (Never Use Studio/API)</option>
+                      <option value="apikey">API / Studio $30 Only (Standard)</option>
                     </select>
                   </label>
                   <label>
@@ -4871,19 +4872,19 @@ async function openProviderModal(provId = 'antigravity') {
 
   const backdrop = document.createElement('div');
   backdrop.id = 'provider-modal-overlay';
-  backdrop.className = 'modal-backdrop';
+  backdrop.className = 'zy-modal-backdrop modal-backdrop';
   backdrop.innerHTML = providerConnectionModal(provId, customNodeMeta);
   document.body.appendChild(backdrop);
 
   const form = backdrop.querySelector('#provider-account-form');
   if (!form) return;
-  lastViewedProvider = provId;
 
   let modalDisposed = false;
   const cleanupCallbacks = [];
   let isSavingProvider = false;
 
   const closeModal = () => {
+    if (modalDisposed) return;
     modalDisposed = true;
     cleanupCallbacks.forEach((fn) => {
       try { fn(); } catch {}
@@ -4891,6 +4892,7 @@ async function openProviderModal(provId = 'antigravity') {
     document.removeEventListener('keydown', onEscKey);
     backdrop.remove();
   };
+  backdrop.__modalClose = closeModal;
 
   const onEscKey = (e) => {
     if (e.key === 'Escape' && !isSavingProvider) {
@@ -5921,6 +5923,10 @@ async function openProviderModal(provId = 'antigravity') {
             name = parts[0].trim();
             key = parts[1].trim();
           }
+          const bulkData = { apiKey: key };
+          if (selectedProv === 'mistral') {
+            bulkData.providerSpecificData = { poolMode: values.poolMode || 'vibe,apikey' };
+          }
           await fetch(`${apiBase}/api/providers`, {
             method: 'POST',
             headers: { ...getHeaders(), 'Content-Type': 'application/json' },
@@ -5929,7 +5935,7 @@ async function openProviderModal(provId = 'antigravity') {
               name,
               authType: 'apikey',
               priority: values.priority ? Number(values.priority) : undefined,
-              data: JSON.stringify({ apiKey: key })
+              data: JSON.stringify(bulkData)
             })
           });
         }
@@ -6051,7 +6057,7 @@ async function openProviderModal(provId = 'antigravity') {
       dataObj.apiKey = values.apiKey;
       if (values.baseUrl) dataObj.baseUrl = values.baseUrl;
       const psd = {};
-      if (values.poolMode && values.poolMode !== 'apikey') psd.poolMode = values.poolMode;
+      if (values.poolMode) psd.poolMode = values.poolMode;
       if (values.clientVersion && values.clientVersion.trim()) psd.clientVersion = values.clientVersion.trim();
       if (Object.keys(psd).length > 0) {
         dataObj.providerSpecificData = psd;
@@ -6102,8 +6108,14 @@ function bindProviderGroupActions() {
   document.querySelectorAll('[data-open-provider]').forEach((card) => {
     card.onclick = () => {
       const provId = card.dataset.openProvider;
-      window.location.hash = `provider/${provId}`;
-      renderProviderDetail(provId);
+      if (provId) setView(`provider/${provId}`);
+    };
+  });
+
+  document.querySelectorAll('[data-provider-page]').forEach((button) => {
+    button.onclick = async () => {
+      providerCurrentPage = Math.max(1, Number(button.dataset.providerPage) || 1);
+      await renderView('providers');
     };
   });
 }
@@ -6874,13 +6886,6 @@ function bindAccountTypeActions(payload) {
       openManageTierModelsModal(tierId, tierName, payload.modelAliases || []);
     };
   });
-
-  document.querySelectorAll('[data-provider-page]').forEach((button) => {
-    button.onclick = async () => {
-      providerCurrentPage = Math.max(1, Number(button.dataset.providerPage) || 1);
-      await renderView('providers');
-    };
-  });
 }
 
 
@@ -6946,24 +6951,6 @@ function renderSettings(payload) {
             <button type="button" class="ponytail-level-btn ${currentThemeMode === 'auto' ? 'active' : ''}" data-theme-choice="auto">Auto</button>
             <button type="button" class="ponytail-level-btn ${currentThemeMode === 'dark' ? 'active' : ''}" data-theme-choice="dark">Dark</button>
             <button type="button" class="ponytail-level-btn ${currentThemeMode === 'light' ? 'active' : ''}" data-theme-choice="light">Light</button>
-          </div>
-        </div>
-        <div class="ponytail-level-panel" style="margin-top:0; margin-bottom:14px;">
-          <div class="ponytail-level-meta">
-            <strong>Workspace background</strong>
-            <span>Static is the default. Enable the animated backdrop if you prefer it. This does not affect the Geo globe.</span>
-          </div>
-          <div class="ponytail-level-pills" role="group" aria-label="Workspace background">
-            ${(() => {
-              const currentSceneQ = window.zyLiquidScene?.getQuality?.() || localStorage.getItem('zyrouter.sceneQuality') || 'off';
-              return [
-                ['off', 'Static'],
-                ['auto', 'Animated · Auto'],
-                ['high', 'High'],
-                ['balanced', 'Balanced'],
-                ['eco', 'Eco']
-              ].map(([id, label]) => `<button type="button" class="ponytail-level-btn ${currentSceneQ === id ? 'active' : ''}" data-scene-quality="${id}">${label}</button>`).join('');
-            })()}
           </div>
         </div>
         <section class="appearance-panel">
@@ -8957,18 +8944,6 @@ let cachedTopologyNodes = [];
 let cachedTopologyKeys = [];
 let lastTopologyCatalogFetchAt = 0;
 let topologyTimelineFilter = 'all';
-let topologyGeoObserver;
-function fitTopologyGeoViewport() {
-  const panel = document.querySelector('#route-explorer-geo-panel:not([hidden])');
-  if (!panel) return;
-  const grid = panel.querySelector('.topo3d-grid');
-  if (!grid) return;
-  const top = grid.getBoundingClientRect().top + window.scrollY;
-  const space = Math.floor(window.innerHeight - top - 16);
-  const height = Math.max(170, space) + 'px';
-  if (panel.style.getPropertyValue('--topo-available') !== height) panel.style.setProperty('--topo-available', height);
-}
-window.addEventListener('resize', fitTopologyGeoViewport);
 let topologySelectedKey = '';
 let topologyRouteStatusFilter = 'all';
 
@@ -9238,7 +9213,10 @@ function mountExplorerTimeline(payload = latestTopologyMapPayload) {
           detail.innerHTML = html;
           detail._routeMarkup = html;
           const btn = detail.querySelector('[data-open-standby-provider]');
-          if (btn) btn.onclick = () => { window.location.hash = '#' + btn.dataset.openStandbyProvider; };
+          if (btn) btn.onclick = () => {
+            const targetView = btn.dataset.openStandbyProvider;
+            if (targetView) setView(targetView);
+          };
         }
       }
     }
@@ -9408,121 +9386,9 @@ function renderTopologyMap(payload = {}) {
 }
 
 
-function renderTopologyGeo(payload = {}) {
-  latestTopologyMapPayload = payload;
-  const { events, providers, stats, models, rowsHtml } = computeTopologyViewData(payload);
-
-  return `
-    <div class="topo3d-stats-strip">
-      <article class="card topo3d-stat-card">
-        <span class="stat-kicker">Recent requests</span>
-        <strong class="topo3d-stat-val" id="topo3d-stat-requests">${events.length}</strong>
-      </article>
-      <article class="card topo3d-stat-card">
-        <span class="stat-kicker">Active requests</span>
-        <strong class="topo3d-stat-val" id="topo3d-stat-active">${Number(stats.activeCount || 0)}</strong>
-        <small class="ui-mono-muted" id="topo3d-sub-active">${providers.filter((p) => p.active > 0).length}/${providers.length} providers active</small>
-      </article>
-      <article class="card topo3d-stat-card">
-        <span class="stat-kicker">Client IPs</span>
-        <strong class="topo3d-stat-val" id="topo3d-stat-ips">${Number(stats.uniqueIPs || 0)}</strong>
-        <small class="ui-mono-muted" id="topo3d-sub-ips">${Number(stats.resolvedIPCount || 0)} public · ${Number(stats.privateIPCount || 0)} local origin</small>
-      </article>
-      <article class="card topo3d-stat-card">
-        <span class="stat-kicker">Models</span>
-        <strong class="topo3d-stat-val" id="topo3d-stat-models">${models.length}</strong>
-        <small class="ui-mono-muted" id="topo3d-sub-models">${events.length} recent requests</small>
-      </article>
-    </div>
-
-    <div class="topo3d-grid">
-      <section class="card topo3d-stage-card">
-        <div class="topo3d-toolbar">
-          <div class="topo3d-legend">
-            <span class="topo3d-legend-item"><i class="dot-up"></i> Approximate locations</span>
-            <span class="topo3d-legend-item"><i class="dot-down"></i> Estimated route</span>
-          </div>
-          <div class="topo3d-controls">
-            <select id="topo3d-model-filter" class="topo3d-select" aria-label="Filter geographic routes by model">
-              <option value="all" ${topologyModelFilter === 'all' ? 'selected' : ''}>All models (${models.length})</option>
-              ${models.map((m) => `<option value="${escapeHtml(m)}" ${topologyModelFilter === m ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('')}
-            </select>
-            <button type="button" class="secondary-button ${topologyAutoOrbit ? 'active' : ''}" id="btn-topo3d-orbit" aria-pressed="${topologyAutoOrbit}">
-              <span class="material-symbols-outlined">360</span>
-              <span>${topologyAutoOrbit ? 'Orbit on' : 'Orbit off'}</span>
-            </button>
-            <button type="button" class="secondary-button" id="btn-topo3d-replay">
-              <span class="material-symbols-outlined">bolt</span>
-              <span>Replay request</span>
-            </button>
-            <button type="button" class="secondary-button" id="btn-topo3d-reset">
-              <span class="material-symbols-outlined">center_focus_strong</span>
-              <span>Reset</span>
-            </button>
-          </div>
-        </div>
-
-        <div class="topo3d-viewport">
-          <canvas id="topology-map-canvas" aria-label="Approximate locations of routed requests"></canvas>
-          <div id="topology-map-overlay" class="topo3d-overlay" aria-hidden="true"></div>
-          <div id="topo3d-live-hud" class="topo3d-live-hud"></div>
-          <div id="topo3d-request-effect" class="topo3d-request-effect" role="status" hidden></div>
-          <div class="topo3d-space-hud" aria-hidden="true">Drag to turn · Scroll to zoom</div>
-        </div>
-      </section>
-
-      <section class="card topo3d-ledger-card">
-        <div class="card-top">
-          <div>
-            <span class="kicker">Requests</span>
-            <h2>Request locations</h2>
-          </div>
-          <span class="live-chip active">Approximate</span>
-        </div>
-        <div class="data-table-container topo3d-table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Model</th>
-                <th>Client</th>
-                <th>Provider region</th>
-                <th style="text-align:right;">Status</th>
-              </tr>
-            </thead>
-            <tbody id="topo3d-ledger-tbody">
-              ${rowsHtml}
-            </tbody>
-          </table>
-        </div>
-      </section>
-    </div>
-  `;
-}
-
-function bindTopologyLedgerRows() {
-  document.querySelectorAll('.topo3d-route-row').forEach((row) => {
-    const select = () => {
-      const index = Number(row.dataset.topoIdx);
-      const ev = latestTopologyMapPayload?.events?.[index];
-      if (!ev) return;
-      topologySelectedKey = topologyEventKey(ev);
-      topologyRouteStatusFilter = 'all';
-      const statusFilter = document.querySelector('#route-explorer-status');
-      if (statusFilter) statusFilter.value = 'all';
-      setTopologyOrbit(false);
-      syncRouteExplorer();
-      window.zyTopologyMap?.setSelectedRoute?.(topologyGeography(ev), true);
-    };
-    row.onclick = select;
-    row.onkeydown = (e) => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); }
-    };
-  });
-}
-
 function syncTopologyMapInPlace(payload = {}) {
   latestTopologyMapPayload = payload;
-  const { events, providers, stats, models, rowsHtml } = computeTopologyViewData(payload);
+  const { events, providers, stats, models } = computeTopologyViewData(payload);
 
   const setTxt = (sel, val) => {
     const el = document.querySelector(sel);
@@ -9535,21 +9401,6 @@ function syncTopologyMapInPlace(payload = {}) {
   setTxt('#topo3d-sub-ips', `${Number(stats.resolvedIPCount || 0)} public · ${Number(stats.privateIPCount || 0)} local origin`);
   setTxt('#topo3d-stat-models', String(models.length));
   setTxt('#topo3d-sub-models', `${events.length} recent requests`);
-
-  const filterSelect = document.querySelector('#topo3d-model-filter');
-  if (filterSelect) {
-    if (topologyModelFilter !== 'all' && !models.includes(topologyModelFilter)) {
-      topologyModelFilter = 'all';
-    }
-    filterSelect.innerHTML = `<option value="all" ${topologyModelFilter === 'all' ? 'selected' : ''}>All models (${models.length})</option>` +
-      models.map((m) => `<option value="${escapeHtml(m)}" ${topologyModelFilter === m ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('');
-  }
-
-  const tbody = document.querySelector('#topo3d-ledger-tbody');
-  if (tbody) {
-    tbody.innerHTML = rowsHtml;
-    bindTopologyLedgerRows();
-  }
 
   window.zyTopologyMap?.update?.(payload, topologyModelFilter);
   window.zyMultiverseTimeline?.update?.(
@@ -9638,7 +9489,6 @@ function bindTopologyMap(payload = {}) {
       showTopologyRequestEffect(selected, true);
     }
   };
-  bindTopologyLedgerRows();
   setTopologyExplorerMode(topologyExplorerMode, payload);
 }
 
@@ -10129,7 +9979,7 @@ function mountModalBackdrop(overlayId, html, canClose = () => true) {
   return { backdrop, close };
 }
 
-function keyPolicyForm(item, isNew = false, availableProviders = [], availableModels = [], providerNodes = [], customModels = [], accountTypes = []) {
+function keyPolicyForm(item, isNew = false, accountTypes = []) {
   const current = parseRestrictionsObject(item.restrictions);
   // Model & provider routing restrictions are governed at the system & tier level.
   current.allowedModels = [];
@@ -10342,22 +10192,14 @@ function bindKeyPolicyEditors(currentPayload = {}) {
   document.querySelectorAll('[data-edit-key]').forEach((button) => {
     button.onclick = async () => {
       try {
-        const [provPayload, modelPayload, nodesPayload, customPayload, typesPayload] = await Promise.all([
-          request('/api/providers?summary=1').catch(() => ({ connections: [] })),
-          request('/models').catch(() => ({ data: [] })),
-          request('/api/provider-nodes').catch(() => ({ nodes: [] })),
-          request('/api/custom-models').catch(() => ({ customModels: [] })),
-          request('/api/admin/account-types').catch(() => ({ accountTypes: [] }))
-        ]);
+        const typesPayload = await request('/api/admin/account-types').catch(() => ({ accountTypes: [] }));
         const item = (currentPayload.keys || []).find((k) => k.id === button.dataset.editKey);
         if (!item) throw new Error('API key not found');
-        const connections = provPayload.connections || [];
-        const models = modelPayload.data || [];
 
         let isSaving = false;
         const { close } = mountModalBackdrop(
           'key-policy-modal-overlay',
-          keyPolicyForm(item, false, connections, models, nodesPayload.nodes || [], customPayload.customModels || [], typesPayload.accountTypes || []),
+          keyPolicyForm(item, false, typesPayload.accountTypes || []),
           () => !isSaving
         );
         setupPolicyBuilderInteractions(item, false, close, (busy) => { isSaving = busy; });
@@ -10644,12 +10486,19 @@ function bindCreateForm(name) {
       return;
     }
     if (name === 'topology') {
-      if (document.querySelector('#topo3d-ledger-tbody')) {
-        refreshTopologyMapInPlace();
-      } else {
-        renderView('topology');
-      }
+      refreshTopologyMapInPlace();
       return;
+    }
+    if (name === 'authlogs') {
+      renderView('authlogs');
+      return;
+    }
+    if (name === 'pools') {
+      const customDeployBtn = document.querySelector('[data-deploy="custom"]');
+      if (customDeployBtn) {
+        customDeployBtn.click();
+        return;
+      }
     }
     let isSaving = false;
     const html = createForm(name);
@@ -12099,24 +11948,18 @@ function bindAliasDeckActions() {
   });
 }
 function openCreateKeyModal() {
-  Promise.all([
-    request('/api/providers?summary=1').catch(() => ({ connections: [] })),
-    request('/models').catch(() => ({ data: [] })),
-    request('/api/provider-nodes').catch(() => ({ nodes: [] })),
-    request('/api/custom-models').catch(() => ({ customModels: [] })),
-    request('/api/admin/account-types').catch(() => ({ accountTypes: [] }))
-  ]).then(([provPayload, modelPayload, nodesPayload, customPayload, typesPayload]) => {
-    const providers = provPayload.connections || [];
-    const models = modelPayload.data || [];
-    const newItem = { name: '', isActive: 1, accountTypeId: 'administrator', restrictions: '{}' };
-    let isSaving = false;
-    const { close } = mountModalBackdrop(
-      'key-policy-modal-overlay',
-      keyPolicyForm(newItem, true, providers, models, nodesPayload.nodes || [], customPayload.customModels || [], typesPayload.accountTypes || []),
-      () => !isSaving
-    );
-    setupPolicyBuilderInteractions(newItem, true, close, (busy) => { isSaving = busy; });
-  });
+  request('/api/admin/account-types')
+    .catch(() => ({ accountTypes: [] }))
+    .then((typesPayload) => {
+      const newItem = { name: '', isActive: 1, accountTypeId: 'administrator', restrictions: '{}' };
+      let isSaving = false;
+      const { close } = mountModalBackdrop(
+        'key-policy-modal-overlay',
+        keyPolicyForm(newItem, true, typesPayload.accountTypes || []),
+        () => !isSaving
+      );
+      setupPolicyBuilderInteractions(newItem, true, close, (busy) => { isSaving = busy; });
+    });
 }
 
 async function waitForVercelDeployJob(jobId, statusContainer) {
@@ -13072,7 +12915,6 @@ function bindSettings() {
   const ponytailDesc = document.querySelector('#ponytail-level-desc');
   const ponytailButtons = document.querySelectorAll('[data-ponytail-level]');
   const themeChoiceButtons = document.querySelectorAll('[data-theme-choice]');
-  const sceneQualityButtons = document.querySelectorAll('[data-scene-quality]');
 
   themeChoiceButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -13080,23 +12922,6 @@ function bindSettings() {
       setThemeMode(choice);
       themeChoiceButtons.forEach((item) => item.classList.toggle('active', item.dataset.themeChoice === choice));
       showToast(`Window appearance set to ${choice}`, 'info');
-    });
-  });
-
-  sceneQualityButtons.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const quality = btn.dataset.sceneQuality || 'off';
-      try {
-        localStorage.setItem('zyrouter.sceneQuality', quality);
-      } catch {}
-      const effective = window.zyLiquidScene?.setQuality?.(quality) || quality;
-      sceneQualityButtons.forEach((item) => item.classList.toggle('active', item.dataset.sceneQuality === quality));
-      showToast(
-        quality === 'off'
-          ? 'Static workspace background on'
-          : `3D backdrop quality: ${quality}${quality === 'auto' ? ` (${effective})` : ''}`,
-        'info'
-      );
     });
   });
 
@@ -13184,7 +13009,6 @@ function bindSettings() {
 }
 
 let consoleIsPaused = false;
-let consoleAutoScroll = true;
 let activeLogStreamCleanup = null;
 function bindLogStream() {
   consoleIsPaused = false;
@@ -13556,57 +13380,78 @@ function closeTransientModals() {
     'manage-tier-models-modal',
     'payload-drawer-overlay',
     'reveal-key-modal-overlay',
+    'batch-alias-modal',
+    'error-rules-modal',
+    'compatible-node-modal',
+    'spotlight-overlay',
   ].forEach((id) => {
     const el = document.getElementById(id);
     if (!el) return;
     if (typeof el.__modalClose === 'function') el.__modalClose();
     else el.remove();
   });
+  document.querySelectorAll('.zy-select-portal-menu').forEach((el) => el.remove());
   if (window.__zyLabsEscHandler) {
     document.removeEventListener('keydown', window.__zyLabsEscHandler);
     window.__zyLabsEscHandler = null;
   }
 }
 
+let isApplyingView = false;
 function setView(name) {
-  closeTransientModals();
-  window.scrollTo({ top: 0, behavior: 'auto' });
-  window.location.hash = name;
-  const baseName = name.startsWith('provider/') ? 'providers' : name;
-  if (baseName !== 'topology') {
-    topologyGeoObserver?.disconnect();
-    generic.classList.remove('geo-fit-mode');
-    window.__pendingTopologyMount = null;
-    window.zyTopologyMap?.destroy?.();
-    window.zyMultiverseTimeline?.destroy?.();
-  }
-  const data = views[baseName] || views.overview;
-  document.querySelectorAll('.dock-item').forEach((item) => item.classList.toggle('active', item.dataset.view === baseName));
-  window.zyNavShell?.sync?.(name);
-  overview.classList.toggle('hidden', name !== 'overview');
-  generic.classList.toggle('hidden', name === 'overview');
-  generic.classList.toggle('labs-mode', name === 'labs');
-  generic.classList.toggle('topology-mode', name === 'topology');
-  breadcrumb.textContent = name.startsWith('provider/') ? `Providers / ${name.split('/')[1]}` : data[0];
-  if (name !== 'overview') {
-    document.querySelector('#generic-title').textContent = data[1];
-    document.querySelector('#generic-subtitle').textContent = data[2];
-    document.querySelector('#generic-action').textContent = data[3];
-    const genericActionBtn = document.querySelector('#generic-action-button');
-    if (genericActionBtn) {
-      genericActionBtn.style.display = (baseName === 'providers' || name.startsWith('provider/')) ? 'none' : '';
+  isApplyingView = true;
+  try {
+    closeTransientModals();
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    if (window.location.hash.slice(1) !== name) {
+      window.location.hash = name;
     }
-    const actionIcon = document.querySelector('#generic-action-button .material-symbols-outlined');
-    if (actionIcon) actionIcon.textContent = (baseName === 'topology' || baseName === 'authlogs') ? 'refresh' : 'add';
-    renderView(name);
-  } else {
-    loadOverview();
+    const baseName = name.startsWith('provider/') ? 'providers' : name;
+    if (baseName !== 'logs' && activeLogStreamCleanup) {
+      activeLogStreamCleanup();
+      activeLogStreamCleanup = null;
+    }
+    if (baseName !== 'topology') {
+      window.__pendingTopologyMount = null;
+      window.zyTopologyMap?.destroy?.();
+      window.zyMultiverseTimeline?.destroy?.();
+    }
+    const data = views[baseName] || views.overview;
+    window.zyNavShell?.sync?.(name);
+    overview.classList.toggle('hidden', name !== 'overview');
+    generic.classList.toggle('hidden', name === 'overview');
+    generic.classList.toggle('labs-mode', name === 'labs');
+    generic.classList.toggle('topology-mode', name === 'topology');
+    breadcrumb.textContent = name.startsWith('provider/') ? `Providers / ${name.split('/')[1]}` : data[0];
+    if (name !== 'overview') {
+      document.querySelector('#generic-title').textContent = data[1];
+      document.querySelector('#generic-subtitle').textContent = data[2];
+      document.querySelector('#generic-action').textContent = data[3];
+      const genericActionBtn = document.querySelector('#generic-action-button');
+      if (genericActionBtn) {
+        const hidePrimaryCta = name.startsWith('provider/') || ['providers', 'labs', 'usage', 'logs', 'settings'].includes(baseName);
+        genericActionBtn.style.display = hidePrimaryCta ? 'none' : '';
+      }
+      const actionIcon = document.querySelector('#generic-action-button .material-symbols-outlined');
+      if (actionIcon) actionIcon.textContent = (baseName === 'topology' || baseName === 'authlogs') ? 'refresh' : 'add';
+      renderView(name);
+    } else {
+      loadOverview();
+    }
+  } finally {
+    isApplyingView = false;
   }
 }
 window.zyNavigateToView = setView;
+window.addEventListener('hashchange', () => {
+  if (isApplyingView || !hasDashboardAccess()) return;
+  const target = window.location.hash.slice(1) || 'overview';
+  if (views[target] || target.startsWith('provider/')) {
+    setView(target);
+  }
+});
 let isLoadingOverview = false;
-let meshProviderSignature = '';
-let meshProviderSyncTimer = null;
+let overviewAutoRefreshTimer = null;
 
 function formatSystemDuration(seconds) {
   const total = Math.max(0, Number(seconds) || 0);
@@ -13629,61 +13474,19 @@ function updateSystemOverview(payload = {}) {
   const memory = payload.memory || {};
   const latency = payload.latency || {};
   const pools = payload.proxyPools || {};
-  const runtimeInfo = payload.runtime || {};
   const heapAlloc = Number(memory.heapAllocMb) || 0;
-  const heapSys = Number(memory.heapSysMb) || 0;
-  const sysMemory = Number(memory.sysMb) || 0;
-  const memoryRatio = heapSys > 0 ? Math.min(100, (heapAlloc / heapSys) * 100) : 0;
   const totalEndpoints = Number(pools.totalEndpoints) || 0;
   const activeEndpoints = Number(pools.activeEndpoints) || 0;
-  const proxyRatio = totalEndpoints > 0 ? Math.min(100, (activeEndpoints / totalEndpoints) * 100) : 0;
-  const byType = Object.entries(pools.byType || {})
-    .filter(([, count]) => Number(count) > 0)
-    .map(([type, count]) => `${type.toUpperCase()} ${Number(count).toLocaleString()}`)
-    .join(' · ');
+  const uptimeDisplay = Number.isFinite(Number(payload.uptimeSecs)) ? formatSystemDuration(payload.uptimeSecs) : '--';
 
   const setText = (selector, value) => {
     const element = document.querySelector(selector);
     if (element) element.textContent = value;
   };
+  setText('#system-uptime-value', uptimeDisplay);
   setText('#system-memory-value', heapAlloc > 0 ? `${heapAlloc.toFixed(1)} MB` : '--');
-  setText('#system-memory-sub', heapSys > 0 ? `${heapSys.toFixed(1)} MB heap reserved` : 'Go heap allocated');
-  setText('#system-memory-detail', sysMemory > 0 ? `${sysMemory.toFixed(1)} MB runtime · ${Number(memory.gcCycles || 0).toLocaleString()} GC cycles` : 'Waiting for runtime telemetry');
-  const memoryBar = document.querySelector('#system-memory-bar');
-  if (memoryBar) memoryBar.style.width = `${memoryRatio}%`;
-
   setText('#system-latency-p95', latency.count > 0 ? formatSystemLatency(latency.p95Ms) : '--');
-  setText('#system-latency-avg', latency.count > 0 ? formatSystemLatency(latency.averageMs) : '--');
-  setText('#system-latency-errors', latency.count > 0 ? Number(latency.errors || 0).toLocaleString() : '--');
-  setText('#system-latency-detail', latency.count > 0 ? `${Number(latency.count).toLocaleString()} recent traces · p50 ${formatSystemLatency(latency.p50Ms)} · p99 ${formatSystemLatency(latency.p99Ms)}` : 'No completed traces yet');
-
   setText('#system-proxy-value', `${activeEndpoints.toLocaleString()}/${totalEndpoints.toLocaleString()}`);
-  setText('#system-proxy-sub', `${Number(pools.activePools || 0).toLocaleString()}/${Number(pools.totalPools || 0).toLocaleString()} pools active`);
-  setText('#system-proxy-detail', byType || 'No configured proxy endpoints');
-  const proxyBar = document.querySelector('#system-proxy-bar');
-  if (proxyBar) proxyBar.style.width = `${proxyRatio}%`;
-
-  const uptimeDisplay = formatSystemDuration(payload.uptimeSecs);
-  const memoryDisplay = heapAlloc > 0 ? `${heapAlloc.toFixed(1)} MB` : '--';
-  const latencyP95Display = latency.count > 0 ? formatSystemLatency(latency.p95Ms) : '--';
-
-  setText('#system-uptime-cpu', `${Number(runtimeInfo.cpuCores || 0).toLocaleString()} cores`);
-  setText('#system-uptime-goroutines', Number(runtimeInfo.goroutines || 0).toLocaleString());
-  setText('#system-uptime-detail', runtimeInfo.goVersion ? `${runtimeInfo.goVersion} · ${runtimeInfo.os || '--'}/${runtimeInfo.arch || '--'}` : 'Runtime details unavailable');
-
-  document.querySelectorAll('.bento-mirror-uptime').forEach((el) => {
-    if (el.textContent === uptimeDisplay && el.querySelector('.uptime-unit')) return;
-    const parts = uptimeDisplay.split(/([dhms])/);
-    el.replaceChildren(...parts.filter(Boolean).map((part) => {
-      if (!/^[dhms]$/.test(part)) return document.createTextNode(part);
-      const unit = document.createElement('span');
-      unit.className = 'uptime-unit';
-      unit.textContent = part;
-      return unit;
-    }));
-  });
-  document.querySelectorAll('.bento-mirror-memory').forEach((el) => { el.textContent = `${memoryDisplay} RAM`; });
-  document.querySelectorAll('.bento-mirror-latency').forEach((el) => { el.textContent = `${latencyP95Display} p95`; });
 }
 
 async function loadSystemOverview() {
@@ -14176,36 +13979,6 @@ function bindOverviewTrendToggle() {
   });
 }
 
-function renderOverviewProviderStrip(providersList = []) {
-  const strip = document.querySelector('#overview-provider-strip');
-  if (!strip) return;
-  const visible = providersList.slice(0, 6);
-  if (visible.length === 0) {
-    strip.innerHTML = `<button type="button" class="bento-empty-hint" data-view="providers">No upstream providers yet. Click to connect one.</button>`;
-    return;
-  }
-  strip.innerHTML = visible.map((p, idx) => {
-    const highlighted = idx === 0 && (p.active > 0 || p.isPublic);
-    const countText = p.isPublic && p.active === 0 ? 'Free' : `${p.active}/${Math.max(p.total, p.active)}`;
-    return `
-      <button type="button" class="bento-provider-slot ${highlighted ? 'is-highlighted' : ''}" data-bento-provider-id="${escapeHtml(p.provId)}" title="${escapeHtml(p.name)} (${escapeHtml(countText)})">
-        <span class="bento-provider-slot-icon">${renderProviderIcon(p.iconKey || p.provId)}</span>
-        <span class="bento-provider-slot-name">${escapeHtml(p.name)}</span>
-        <span class="bento-provider-slot-count">${escapeHtml(countText)}</span>
-      </button>
-    `;
-  }).join('');
-  strip.querySelectorAll('[data-bento-provider-id]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const pid = btn.dataset.bentoProviderId;
-      if (pid) {
-        window.location.hash = `provider/${pid}`;
-        renderProviderDetail(pid);
-      }
-    });
-  });
-}
-
 function renderOverviewBarChart(usagePayload = {}) {
   const container = document.querySelector('#overview-bar-chart');
   if (!container) return;
@@ -14246,10 +14019,7 @@ function renderOverviewProviderHealthTable(providersList = []) {
   list.querySelectorAll('[data-health-provider-id]').forEach((row) => {
     row.addEventListener('click', () => {
       const pid = row.dataset.healthProviderId;
-      if (pid) {
-        window.location.hash = `provider/${pid}`;
-        renderProviderDetail(pid);
-      }
+      if (pid) setView(`provider/${pid}`);
     });
   });
 }
@@ -14343,12 +14113,13 @@ async function loadOverview() {
   }
   isLoadingOverview = true;
   try {
-    const [providerPayload, usagePayload, nodesPayload, systemPayload, topoPayload] = await Promise.all([
+    const [providerPayload, usagePayload, nodesPayload, systemPayload, topoPayload, keysPayload] = await Promise.all([
       request('/api/providers?summary=1').catch(() => ({ connections: [] })),
       request('/api/usage/stats?period=all&days=all').catch(() => ({})),
       request('/api/provider-nodes').catch(() => ({ nodes: [] })),
       request('/api/system/overview').catch(() => ({})),
-      request('/api/topology/map').catch(() => ({}))
+      request('/api/topology/map').catch(() => ({})),
+      request('/api/keys?page=1&pageSize=100&scope=all').catch(() => ({ keys: [] }))
     ]);
     updateSystemOverview(systemPayload);
     const overviewGlobeCanvas = document.querySelector('#overview-globe-canvas');
@@ -14425,7 +14196,6 @@ async function loadOverview() {
     renderOverviewTrendChart(usagePayload, overviewTrendMetric);
     renderOverviewBarChart(usagePayload);
     const sortedOverviewProviders = sortOverviewProviders(providerPayload, nodesPayload);
-    renderOverviewProviderStrip(sortedOverviewProviders);
     renderOverviewProviderHealthTable(sortedOverviewProviders);
 
     // 2. Real Token Usage from SQLite
@@ -14492,221 +14262,6 @@ async function loadOverview() {
       }
     }
 
-    const envEl = document.querySelector('.environment');
-    if (envEl) envEl.innerHTML = 'LOCAL ENGINE <i></i>';
-
-    const connStrong = document.querySelector('.connection-strip strong');
-    if (connStrong) connStrong.textContent = 'Operational • REST & SSE Connected';
-
-    const connMsg = document.querySelector('.strip-message');
-    if (connMsg) connMsg.textContent = 'REST state loaded from the configured Go engine & SQLite repository.';
-    
-    // Populate Live Cyber Mesh Topology Providers
-    const meshProvCol = document.querySelector('#mesh-providers-col');
-    const nextMeshProviderSignature = JSON.stringify({
-      connections: meshProviders.map((c) => ({ id: c.id, provider: c.provider, name: c.name, isActive: c.isActive })),
-      nodes: customNodes.map((n) => ({ id: n.id, name: n.name, prefix: n.prefix })),
-      stats: providerStats,
-    });
-    const meshProvidersChanged = nextMeshProviderSignature !== meshProviderSignature;
-    if (meshProvCol && meshProvidersChanged) {
-      meshProviderSignature = nextMeshProviderSignature;
-      if ((!Array.isArray(meshProviders) || meshProviders.length === 0) && customNodes.length === 0 && Object.keys(providerStats).length === 0) {
-        meshProvCol.innerHTML = `
-          <div class="mesh-node provider-node" data-provider-id="none">
-            <span class="material-symbols-outlined mesh-icon" style="color:var(--dim);">cloud_off</span>
-            <div class="mesh-node-info">
-              <strong>No Providers</strong>
-              <small class="mesh-status-txt">Offline</small>
-            </div>
-          </div>
-        `;
-      } else {
-        const provMap = new Map();
-        meshProviders.forEach((c) => {
-          let rawProv = (c.provider || '').toLowerCase();
-          let cleanProvKey = rawProv;
-          let friendlyName = '';
-
-          let d = {};
-          try { d = typeof c.data === 'string' ? JSON.parse(c.data) : (c.data || {}); } catch {}
-          const psd = d.providerSpecificData || {};
-          const explicitNodeName = psd.nodeName || psd.prefix || '';
-          const nodeMeta = customNodeMap.get(rawProv);
-          const providerPrefix = nodeMeta?.prefix || psd.prefix || '';
-
-          if (nodeNameMap.has(rawProv)) {
-            friendlyName = nodeNameMap.get(rawProv);
-          } else if (explicitNodeName) {
-            friendlyName = explicitNodeName;
-            cleanProvKey = rawProv.startsWith('anthropic') ? 'anthropic' : 'openai';
-          } else if (rawProv.startsWith('openai-compatible')) {
-            cleanProvKey = 'openai';
-            friendlyName = (c.name && c.name.length > 2) ? c.name : 'OpenAI Node';
-          } else if (rawProv.startsWith('anthropic-compatible')) {
-            cleanProvKey = 'anthropic';
-            friendlyName = (c.name && c.name.length > 2) ? c.name : 'Anthropic Node';
-          } else {
-            const cat = KNOWN_PROVIDER_CATALOG.find((p) => p.id === rawProv || rawProv.startsWith(p.id));
-            if (cat && cat.name) {
-              friendlyName = cat.name;
-              cleanProvKey = cat.id;
-            } else {
-              friendlyName = c.name || rawProv.toUpperCase();
-            }
-          }
-          if (friendlyName.includes('(')) {
-            friendlyName = friendlyName.split('(')[0].trim();
-          }
-          if (!provMap.has(rawProv)) {
-            const nodeStat = statForProvider(rawProv);
-            const catMeta = KNOWN_PROVIDER_CATALOG.find((p) => p.id === rawProv || p.id === cleanProvKey || rawProv.startsWith(p.id));
-            const resolvedPrefix = providerPrefix || catMeta?.alias || rawProv;
-            const aliasSet = new Set([
-              rawProv,
-              cleanProvKey,
-              friendlyName.toLowerCase(),
-              resolvedPrefix.toLowerCase(),
-              catMeta?.alias ? String(catMeta.alias).toLowerCase() : '',
-              catMeta?.name ? String(catMeta.name).split('(')[0].trim().toLowerCase() : '',
-              rawProv.startsWith('openai-compatible') ? 'openai compatible' : '',
-              rawProv.startsWith('anthropic-compatible') ? 'anthropic compatible' : '',
-            ].filter(Boolean));
-            provMap.set(rawProv, {
-              provId: c.provider,
-              name: friendlyName,
-              prefix: resolvedPrefix,
-              aliases: Array.from(aliasSet),
-              iconKey: cleanProvKey,
-              conns: [],
-              activeCount: Number(nodeStat.active) || 0,
-              hasStats: Boolean(findProviderStat(rawProv)),
-            });
-          }
-          provMap.get(rawProv).conns.push(c);
-        });
-        customNodes.forEach((node) => {
-          const rawID = String(node.id || '').trim().toLowerCase();
-          if (!rawID) return;
-          const nodeStat = findProviderStat(node.id);
-          if (!provMap.has(rawID)) {
-            const cName = String(node.name || node.prefix || 'Custom Node').split('(')[0].trim();
-            const cPrefix = node.prefix || '';
-            const cAliases = [rawID, cName.toLowerCase(), cPrefix.toLowerCase(), rawID.startsWith('anthropic') ? 'anthropic compatible' : 'openai compatible'].filter(Boolean);
-            provMap.set(rawID, {
-              provId: node.id,
-              name: cName,
-              prefix: cPrefix,
-              aliases: cAliases,
-              iconKey: rawID.startsWith('anthropic') ? 'anthropic' : 'openai',
-              conns: [],
-              activeCount: Number(nodeStat?.active) || Number(nodeStat?.total) || 0,
-              hasStats: Boolean(nodeStat),
-            });
-          } else if (nodeStat) {
-            const entry = provMap.get(rawID);
-            entry.activeCount = Number(nodeStat.active) || Number(nodeStat.total) || entry.activeCount || 0;
-            entry.hasStats = true;
-          }
-        });
-        Object.keys(providerStats).forEach((providerID) => {
-          const rawID = providerID.toLowerCase();
-          if (provMap.has(rawID)) return;
-          const isDeletedCustom = (rawID.startsWith('openai-compatible-') || rawID.startsWith('anthropic-compatible-')) && !customNodeIds.has(rawID);
-          if (isDeletedCustom) return;
-          const nodeName = nodeNameMap.get(rawID);
-          const nodeStat = statForProvider(providerID);
-          const cat = KNOWN_PROVIDER_CATALOG.find((p) => p.id === rawID || rawID.startsWith(p.id));
-          const fallbackName = rawID.startsWith('openai-compatible-')
-            ? `Custom OpenAI (${rawID.slice(-4)})`
-            : (rawID.startsWith('anthropic-compatible-')
-              ? `Custom Claude (${rawID.slice(-4)})`
-              : (cat?.name || providerID));
-          const pAliases = [
-            rawID,
-            String(nodeName || fallbackName).toLowerCase(),
-            String(customNodeMap.get(rawID)?.prefix || cat?.alias || '').toLowerCase(),
-            cat?.name ? String(cat.name).split('(')[0].trim().toLowerCase() : '',
-            rawID.startsWith('openai-compatible-') ? 'openai compatible' : '',
-            rawID.startsWith('anthropic-compatible-') ? 'anthropic compatible' : '',
-          ].filter(Boolean);
-          provMap.set(rawID, {
-            provId: providerID,
-            name: nodeName || fallbackName,
-            prefix: customNodeMap.get(rawID)?.prefix || cat?.alias || providerID,
-            aliases: pAliases,
-            iconKey: rawID.startsWith('anthropic') ? 'anthropic' : (rawID.startsWith('openai') ? 'openai' : rawID),
-            conns: [],
-            activeCount: Number(nodeStat.active) || 0,
-            hasStats: true,
-          });
-        });
-        if (openCodeMeta) {
-          const openCodeID = openCodeMeta.id.toLowerCase();
-          if (!provMap.has(openCodeID)) {
-            provMap.set(openCodeID, {
-              provId: openCodeMeta.id,
-              name: openCodeMeta.name,
-              prefix: openCodeMeta.alias || openCodeMeta.id,
-              iconKey: openCodeMeta.id,
-              conns: [],
-              activeCount: 0,
-              hasStats: false,
-              isPublic: true,
-            });
-          } else {
-            const openCodeEntry = provMap.get(openCodeID);
-            openCodeEntry.isPublic = true;
-            openCodeEntry.prefix = openCodeEntry.prefix || openCodeMeta.alias || openCodeMeta.id;
-          }
-        }
-        const activeProviders = Array.from(provMap.values()).filter((providerEntry) => {
-          const count = providerEntry.hasStats ? providerEntry.activeCount : providerEntry.conns.filter(isItemActive).length;
-          providerEntry.renderActiveCount = count;
-          return count > 0 || providerEntry.isPublic;
-        });
-        if (activeProviders.length === 0) {
-          meshProvCol.innerHTML = `
-            <div class="mesh-node provider-node" data-provider-id="none">
-              <span class="material-symbols-outlined mesh-icon" style="color:var(--dim);">cloud_off</span>
-              <div class="mesh-node-info">
-                <strong>No Active Nodes</strong>
-                <small class="mesh-status-txt">Offline</small>
-              </div>
-            </div>
-          `;
-        } else {
-          meshProvCol.innerHTML = activeProviders.map((p) => {
-            const activeCount = p.renderActiveCount;
-            const statusText = p.isPublic && activeCount === 0 ? '● Public / Free' : (activeCount > 0 ? `● ${activeCount} Active` : 'Offline');
-            return `
-              <div class="mesh-node provider-node" data-provider-id="${escapeHtml(p.provId)}" data-provider-name="${escapeHtml((p.name || '').toLowerCase())}" data-provider-prefix="${escapeHtml((p.prefix || '').toLowerCase())}" data-provider-aliases="${escapeHtml((Array.isArray(p.aliases) ? p.aliases : []).join('|'))}" style="cursor:pointer;">
-                ${renderProviderIcon(p.iconKey || p.provId)}
-                <div class="mesh-node-info">
-                  <strong>${escapeHtml(p.name)}</strong>
-                    <small class="mesh-status-txt" style="color:${p.isPublic && activeCount === 0 ? 'var(--cyan)' : (activeCount > 0 ? 'var(--lime)' : 'var(--danger-text)')};">
-                     ${statusText}
-                  </small>
-                </div>
-              </div>
-            `;
-          }).join('');
-        }
-
-        meshProvCol.querySelectorAll('.provider-node').forEach((node) => {
-          node.onclick = () => {
-            const pid = node.dataset.providerId;
-            if (pid && pid !== 'none') {
-              window.location.hash = `provider/${pid}`;
-              renderProviderDetail(pid);
-            }
-          };
-        });
-      }
-      initMeshZoomPanControls();
-      layoutMeshGraph();
-      setTimeout(drawMeshLines, 100);
-    }
   } catch (error) {
     if (error.status === 401 || (error.message && error.message.includes('401'))) {
       renderFullLoginGate();
@@ -14718,632 +14273,9 @@ async function loadOverview() {
   }
 }
 
-const meshPositionSeeds = new Map();
-let meshActiveRequests = [];
-const meshRecentPulses = new Map();
-let meshStreamInitialized = false;
-const seenMeshStreamRequestIds = new Set();
+let liveStreamInitialized = false;
+const seenLiveStreamRequestIds = new Set();
 
-function normalizeMeshToken(value) {
-  return String(value || '')
-    .toLowerCase()
-    .trim()
-    .replace(/[\s_]+/g, '-');
-}
-
-function meshRequestMatchesNode(node, request) {
-  const providerID = String(node.dataset.providerId || '').toLowerCase().trim();
-  const providerName = String(node.dataset.providerName || '').toLowerCase().trim();
-  const providerPrefix = String(node.dataset.providerPrefix || '').toLowerCase().trim();
-  const extraAliases = String(node.dataset.providerAliases || '')
-    .split('|')
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
-  const candidates = new Set([providerID, providerName, providerPrefix, ...extraAliases].filter(Boolean));
-  const normalizedCandidates = new Set(Array.from(candidates).map(normalizeMeshToken).filter(Boolean));
-
-  const requestProvider = String(request?.provider || '').toLowerCase().trim();
-  const requestModel = String(request?.model || '').toLowerCase().trim();
-  const modelPrefix = requestModel.includes('/') ? requestModel.split('/')[0].trim() : '';
-
-  if (requestProvider) {
-    if (candidates.has(requestProvider) || normalizedCandidates.has(normalizeMeshToken(requestProvider))) {
-      return true;
-    }
-  }
-  if (modelPrefix) {
-    if (candidates.has(modelPrefix) || normalizedCandidates.has(normalizeMeshToken(modelPrefix))) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function meshRequestPacketCount(request) {
-  const count = Number(request?.count);
-  return Math.min(Math.max(Number.isFinite(count) && count > 0 ? count : 1, 1), 6);
-}
-
-function meshPositionSeed(key) {
-  const normalized = String(key || 'mesh');
-  if (!meshPositionSeeds.has(normalized)) {
-    meshPositionSeeds.set(normalized, {
-      angle: Math.random(),
-      radius: 0.82 + Math.random() * 0.18
-    });
-  }
-  return meshPositionSeeds.get(normalized);
-}
-
-function layoutMeshGraph() {
-  const container = document.querySelector('#cyber-mesh-container');
-  const hub = document.querySelector('#mesh-center-hub');
-  if (!container || !hub) return;
-
-  const nodes = Array.from(container.querySelectorAll('.mesh-providers-col .mesh-node'));
-  const activeKeys = new Set(nodes.map((node, index) => node.dataset.providerId || index));
-  for (const key of meshPositionSeeds.keys()) {
-    if (!activeKeys.has(key)) meshPositionSeeds.delete(key);
-  }
-  const inEmbed = Boolean(container.closest('.bento-route-embed') && !container.closest('.fullscreen-mode'));
-  const width = Math.max(container.clientWidth, 1);
-  const compact = inEmbed || width < 700;
-  const isMobile = width < 640;
-  const useMobileMesh = !inEmbed && isMobile;
-
-  if (inEmbed) {
-    const hubWidth = hub.offsetWidth || 68;
-    const hubHeight = hub.offsetHeight || 68;
-    const edgePad = 8;
-    const hubGap = 16;
-    const maxColCount = Math.max(Math.ceil(nodes.length / 2), 1);
-    const height = Math.max(236, maxColCount * 42 + 16);
-    container.style.height = `${height}px`;
-
-    const centerX = width / 2;
-    const centerY = height / 2;
-    hub.style.left = `${centerX - hubWidth / 2}px`;
-    hub.style.top = `${centerY - hubHeight / 2}px`;
-
-    const nodeWidth = Math.min(122, Math.max(76, Math.floor((width - hubWidth - edgePad * 2 - hubGap * 2) / 2)));
-    container.style.setProperty('--mesh-node-w', `${nodeWidth}px`);
-
-    const leftCount = Math.ceil(nodes.length / 2);
-    const leftNodes = nodes.slice(0, leftCount);
-    const rightNodes = nodes.slice(leftCount);
-
-    const placeColumn = (colNodes, xPos) => {
-      if (colNodes.length === 0) return;
-      const topPad = 10;
-      const usableH = Math.max(height - topPad * 2, 40);
-      const step = usableH / colNodes.length;
-      colNodes.forEach((node, idx) => {
-        node.style.width = `${nodeWidth}px`;
-        node.style.maxWidth = `${nodeWidth}px`;
-        const nodeH = node.offsetHeight || 34;
-        const y = topPad + step * (idx + 0.5) - nodeH / 2;
-        node.style.left = `${Math.max(edgePad, xPos)}px`;
-        node.style.top = `${Math.max(6, Math.min(height - nodeH - 6, y))}px`;
-      });
-    };
-
-    placeColumn(leftNodes, edgePad);
-    placeColumn(rightNodes, Math.max(centerX + hubWidth / 2 + hubGap, width - nodeWidth - edgePad));
-    return;
-  }
-
-  nodes.forEach((node) => {
-    node.style.width = '';
-    node.style.maxWidth = '';
-  });
-
-  const height = useMobileMesh
-    ? Math.max(420, 320 + Math.ceil(nodes.length / 2) * 28)
-    : Math.max(compact ? 320 : 360, compact
-      ? 230 + Math.ceil(nodes.length / 3) * 30
-      : 230 + Math.ceil(nodes.length / 4) * 24);
-  container.style.height = `${height}px`;
-
-  const hubWidth = hub.offsetWidth || (useMobileMesh ? 82 : 120);
-  const hubHeight = hub.offsetHeight || (useMobileMesh ? 82 : 120);
-  const centerX = width / 2;
-  const centerY = height / 2;
-  hub.style.left = `${centerX - hubWidth / 2}px`;
-  hub.style.top = `${centerY - hubHeight / 2}px`;
-
-  // Balanced orbital placement keeping nodes outside the central hub exclusion zone
-  const orbitX = useMobileMesh ? Math.min(width * 0.35, 112) : Math.max(compact ? 120 : 170, width * 0.35);
-  const orbitY = useMobileMesh ? Math.min(height * 0.38, 155) : Math.max(compact ? 110 : 125, height * 0.34);
-  const angleStep = (Math.PI * 2) / Math.max(nodes.length, 1);
-  const positions = nodes.map((node, index) => {
-    const seed = meshPositionSeed(node.dataset.providerId || index);
-    const angle = index * angleStep - Math.PI / 2 + (useMobileMesh ? 0 : (seed.angle - 0.5) * 0.32);
-    const radius = seed.radius;
-    const nodeWidth = node.offsetWidth || (useMobileMesh ? 90 : 110);
-    const nodeHeight = node.offsetHeight || (useMobileMesh ? 24 : 28);
-    const x = centerX + Math.cos(angle) * orbitX * radius - nodeWidth / 2;
-    const y = centerY + Math.sin(angle) * orbitY * radius - nodeHeight / 2;
-    return { node, x, y, width: nodeWidth, height: nodeHeight };
-  });
-
-  const clamp = (position) => {
-    const inset = useMobileMesh ? 6 : 8;
-    position.x = Math.max(inset, Math.min(width - position.width - inset, position.x));
-    position.y = Math.max(inset, Math.min(height - position.height - inset, position.y));
-  };
-
-  // Relax node-node AND node-hub collisions
-  const hubPad = 16;
-  for (let pass = 0; pass < (useMobileMesh ? 8 : 14); pass += 1) {
-    positions.forEach((a) => {
-      const aCx = a.x + a.width / 2;
-      const aCy = a.y + a.height / 2;
-      const dxH = aCx - centerX;
-      const dyH = aCy - centerY;
-      const minGapX = (hubWidth + a.width) / 2 + hubPad;
-      const minGapY = (hubHeight + a.height) / 2 + hubPad;
-      if (Math.abs(dxH) < minGapX && Math.abs(dyH) < minGapY) {
-        const pushX = minGapX - Math.abs(dxH);
-        const pushY = minGapY - Math.abs(dyH);
-        if (pushX < pushY) {
-          a.x += (dxH >= 0 ? 1 : -1) * pushX;
-        } else {
-          a.y += (dyH >= 0 ? 1 : -1) * pushY;
-        }
-        clamp(a);
-      }
-    });
-    positions.forEach((a, i) => {
-      for (let j = i + 1; j < positions.length; j += 1) {
-        const b = positions[j];
-        const dx = (a.x + a.width / 2) - (b.x + b.width / 2);
-        const dy = (a.y + a.height / 2) - (b.y + b.height / 2);
-        const overlapX = (a.width + b.width) / 2 + 6 - Math.abs(dx);
-        const overlapY = (a.height + b.height) / 2 + 6 - Math.abs(dy);
-        if (overlapX <= 0 || overlapY <= 0) continue;
-        if (overlapX < overlapY) {
-          const push = (overlapX / 2) * (dx >= 0 ? 1 : -1);
-          a.x += push;
-          b.x -= push;
-        } else {
-          const push = (overlapY / 2) * (dy >= 0 ? 1 : -1);
-          a.y += push;
-          b.y -= push;
-        }
-        clamp(a);
-        clamp(b);
-      }
-    });
-  }
-
-  positions.forEach(({ node, x, y, width: nodeWidth, height: nodeHeight }) => {
-    const inset = (inEmbed || isMobile) ? 6 : 8;
-    node.style.left = `${Math.max(inset, Math.min(width - nodeWidth - inset, x))}px`;
-    node.style.top = `${Math.max(inset, Math.min(height - nodeHeight - inset, y))}px`;
-  });
-}
-
-function getMeshNodeRect(el, container) {
-  let x = 0;
-  let y = 0;
-  let curr = el;
-  while (curr && curr !== container) {
-    x += curr.offsetLeft;
-    y += curr.offsetTop;
-    curr = curr.offsetParent;
-  }
-  const w = el.offsetWidth || 0;
-  const h = el.offsetHeight || 0;
-  return {
-    left: x,
-    right: x + w,
-    top: y,
-    bottom: y + h,
-    width: w,
-    height: h,
-    centerX: x + w / 2,
-    centerY: y + h / 2
-  };
-}
-
-const MESH_PACKET_SLOTS = 6;
-
-function drawMeshLines() {
-  const container = document.querySelector('#cyber-mesh-container');
-  const svg = document.querySelector('#mesh-svg-layer');
-  const hub = document.querySelector('#mesh-center-hub');
-  if (!container || !svg || !hub) return;
-
-  const w = container.offsetWidth;
-  const h = container.offsetHeight;
-  if (w === 0 || h === 0) return;
-
-  svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
-  svg.style.width = `${w}px`;
-  svg.style.height = `${h}px`;
-
-  const hubCore = hub.querySelector('.mesh-hub-core') || hub;
-  const hubRect = getMeshNodeRect(hubCore, container);
-
-  let pathsHtml = '';
-
-  // Build persistent provider connection groups. Realtime updates only toggle
-  // classes inside these groups; they must not replace SVG innerHTML.
-  document.querySelectorAll('.mesh-providers-col .mesh-node').forEach((node) => {
-    const pid = node.dataset.providerId || '';
-    const escapedPid = escapeHtml(pid);
-    const n = getMeshNodeRect(node, container);
-    const dx = hubRect.centerX - n.centerX;
-    const dy = hubRect.centerY - n.centerY;
-    const dist = Math.hypot(dx, dy) || 1;
-    const nodeScale = 1 / Math.max(
-      Math.abs(dx) / Math.max(n.width / 2, 1),
-      Math.abs(dy) / Math.max(n.height / 2, 1),
-      0.001
-    );
-    const hubRadius = Math.min(hubRect.width, hubRect.height) / 2;
-    const hubEdgeScale = hubRadius / dist;
-    const ux = dx / dist;
-    const uy = dy / dist;
-    const overlap = 2;
-    const nodeX = n.centerX + dx * nodeScale + ux * overlap;
-    const nodeY = n.centerY + dy * nodeScale + uy * overlap;
-    const hubX = hubRect.centerX - dx * hubEdgeScale - ux * overlap;
-    const hubY = hubRect.centerY - dy * hubEdgeScale - uy * overlap;
-    const bendOffset = Math.abs(dx) < 24 ? (nodeY < hubY ? 16 : -16) : 0;
-    const c1X = nodeX + (hubX - nodeX) * 0.42 + bendOffset;
-    const c1Y = nodeY + (hubY - nodeY) * 0.08;
-    const c2X = nodeX + (hubX - nodeX) * 0.58 - bendOffset;
-    const c2Y = hubY - (hubY - nodeY) * 0.08;
-    const d = `M ${nodeX.toFixed(1)} ${nodeY.toFixed(1)} C ${c1X.toFixed(1)} ${c1Y.toFixed(1)}, ${c2X.toFixed(1)} ${c2Y.toFixed(1)}, ${hubX.toFixed(1)} ${hubY.toFixed(1)}`;
-    const reverseD = `M ${hubX.toFixed(1)} ${hubY.toFixed(1)} C ${c2X.toFixed(1)} ${c2Y.toFixed(1)}, ${c1X.toFixed(1)} ${c1Y.toFixed(1)}, ${nodeX.toFixed(1)} ${nodeY.toFixed(1)}`;
-    pathsHtml += `<g class="mesh-connection-group" data-group-provider-id="${escapedPid}">`;
-    pathsHtml += `<path data-path-provider-id="${escapedPid}" d="${d}" class="mesh-path-glow" />`;
-    pathsHtml += `<path data-path-provider-id="${escapedPid}" d="${d}" class="mesh-path-base" />`;
-    pathsHtml += `<path data-path-provider-id="${escapedPid}" d="${d}" class="mesh-path-laser-pulse" />`;
-    for (let packetIndex = 0; packetIndex < MESH_PACKET_SLOTS; packetIndex += 1) {
-      pathsHtml += `<circle data-packet-index="${packetIndex}" data-dir="out" cx="${hubX.toFixed(1)}" cy="${hubY.toFixed(1)}" r="7.5" class="mesh-packet-halo mesh-packet-halo-out" />`;
-      pathsHtml += `<circle data-packet-index="${packetIndex}" data-dir="out" cx="${hubX.toFixed(1)}" cy="${hubY.toFixed(1)}" r="4" class="mesh-packet mesh-packet-out" />`;
-      pathsHtml += `<circle data-packet-index="${packetIndex}" data-dir="in" cx="${nodeX.toFixed(1)}" cy="${nodeY.toFixed(1)}" r="7.5" class="mesh-packet-halo mesh-packet-halo-in" />`;
-      pathsHtml += `<circle data-packet-index="${packetIndex}" data-dir="in" cx="${nodeX.toFixed(1)}" cy="${nodeY.toFixed(1)}" r="4" class="mesh-packet mesh-packet-in" />`;
-    }
-    pathsHtml += '</g>';
-  });
-
-  svg.innerHTML = pathsHtml;
-  syncMeshRealtimeState();
-}
-
-let meshAnimationFrameId = null;
-
-function stepMeshPackets(nowMs) {
-  const activeGroups = Array.from(document.querySelectorAll('.mesh-connection-group.active'));
-  if (activeGroups.length === 0) {
-    meshAnimationFrameId = null;
-    return;
-  }
-  const dashOffset = -((nowMs / 28) % 32);
-  activeGroups.forEach((group) => {
-    const laser = group.querySelector('.mesh-path-laser-pulse');
-    if (!laser || typeof laser.getTotalLength !== 'function') return;
-    laser.style.strokeDashoffset = `${dashOffset.toFixed(2)}`;
-    const totalLen = laser.getTotalLength();
-    if (!Number.isFinite(totalLen) || totalLen <= 1) return;
-
-    const visibleIndices = new Set();
-    group.querySelectorAll('.mesh-packet.packet-visible').forEach((pk) => {
-      visibleIndices.add(Number(pk.dataset.packetIndex));
-    });
-
-    visibleIndices.forEach((idx) => {
-      const phase = ((nowMs / 950) + (idx / MESH_PACKET_SLOTS)) % 1;
-      const outProgress = 1 - phase; // Hub -> Provider (incoming request forwarded upstream)
-      const inProgress = ((phase + 0.5) % 1); // Provider -> Hub (outcome response returned)
-      try {
-        const outPt = laser.getPointAtLength(totalLen * outProgress);
-        const inPt = laser.getPointAtLength(totalLen * inProgress);
-        group.querySelectorAll(`[data-packet-index="${idx}"][data-dir="out"]`).forEach((el) => {
-          el.setAttribute('cx', outPt.x.toFixed(2));
-          el.setAttribute('cy', outPt.y.toFixed(2));
-        });
-        group.querySelectorAll(`[data-packet-index="${idx}"][data-dir="in"]`).forEach((el) => {
-          el.setAttribute('cx', inPt.x.toFixed(2));
-          el.setAttribute('cy', inPt.y.toFixed(2));
-        });
-      } catch {}
-    });
-  });
-  meshAnimationFrameId = window.requestAnimationFrame(stepMeshPackets);
-}
-
-function ensureMeshPacketLoop(hasActive) {
-  if (!hasActive) {
-    if (meshAnimationFrameId !== null) {
-      window.cancelAnimationFrame(meshAnimationFrameId);
-      meshAnimationFrameId = null;
-    }
-    return;
-  }
-  if (meshAnimationFrameId === null) {
-    meshAnimationFrameId = window.requestAnimationFrame(stepMeshPackets);
-  }
-}
-
-function getActiveMeshTraffic() {
-  const now = Date.now();
-  const livePulses = [];
-  for (const [key, item] of meshRecentPulses.entries()) {
-    if (item.expiresAt <= now) {
-      meshRecentPulses.delete(key);
-    } else {
-      livePulses.push(item.request);
-    }
-  }
-  return [...meshActiveRequests, ...livePulses];
-}
-
-function triggerMeshCompletionPulse(req) {
-  if (!document.getElementById('cyber-mesh-container')) return;
-  if (!req || (!req.provider && !req.model)) return;
-  const key = String(req.id || `${req.timestamp || ''}|${req.provider || ''}|${req.model || ''}`);
-  const pulseEntry = {
-    request: {
-      provider: req.provider || '',
-      model: req.model || '',
-      count: 2,
-    },
-    expiresAt: Date.now() + 2200,
-  };
-  meshRecentPulses.set(key, pulseEntry);
-  syncMeshRealtimeState();
-  window.setTimeout(() => {
-    const current = meshRecentPulses.get(key);
-    if (current && current.expiresAt <= Date.now()) {
-      meshRecentPulses.delete(key);
-      syncMeshRealtimeState();
-    }
-  }, 2250);
-}
-
-function syncMeshRealtimeState() {
-  const container = document.querySelector('#cyber-mesh-container');
-  const statusBadge = document.querySelector('#mesh-live-status');
-  const latencyBadge = document.querySelector('#mesh-core-latency');
-  const providers = Array.from(document.querySelectorAll('.mesh-providers-col .mesh-node'));
-  const groups = Array.from(document.querySelectorAll('.mesh-connection-group'));
-
-  const combinedRequests = getActiveMeshTraffic();
-  const inFlightCount = meshActiveRequests.reduce((sum, item) => sum + (Number(item?.count) || 1), 0);
-  const pulseCount = Math.max(0, combinedRequests.length - meshActiveRequests.length);
-  const hasTraffic = combinedRequests.length > 0;
-  if (container) container.classList.toggle('has-active-traffic', hasTraffic);
-
-  if (!hasTraffic) {
-    providers.forEach((p) => p.classList.remove('active'));
-    groups.forEach((group) => {
-      group.classList.remove('active');
-      group.querySelectorAll('.mesh-packet, .mesh-packet-halo').forEach((packet) => packet.classList.remove('packet-visible'));
-    });
-    if (statusBadge) {
-      statusBadge.className = 'live-chip';
-      statusBadge.textContent = 'Standby';
-    }
-    if (latencyBadge) latencyBadge.textContent = 'Idle';
-    ensureMeshPacketLoop(false);
-    return;
-  }
-
-  if (statusBadge) {
-    statusBadge.className = 'live-chip active';
-    statusBadge.textContent = inFlightCount > 0 ? `${inFlightCount} Active` : `Serving (${pulseCount})`;
-  }
-  if (latencyBadge) {
-    latencyBadge.textContent = inFlightCount > 0 ? `${inFlightCount} active` : 'Serving';
-  }
-
-  providers.forEach((p) => {
-    const isActive = combinedRequests.some((request) => meshRequestMatchesNode(p, request));
-    p.classList.toggle('active', isActive);
-    const pid = (p.dataset.providerId || '').toLowerCase();
-    const group = groups.find((candidate) => (candidate.dataset.groupProviderId || '').toLowerCase() === pid);
-    if (!group) return;
-    const packetCount = Math.min(
-      MESH_PACKET_SLOTS,
-      combinedRequests
-        .filter((request) => meshRequestMatchesNode(p, request))
-        .reduce((sum, request) => sum + meshRequestPacketCount(request), 0)
-    );
-    group.classList.toggle('active', packetCount > 0);
-    group.querySelectorAll('.mesh-packet, .mesh-packet-halo').forEach((packet) => {
-      packet.classList.toggle('packet-visible', Number(packet.dataset.packetIndex) < packetCount);
-    });
-  });
-  ensureMeshPacketLoop(true);
-}
-
-function updateMeshRealtimeState(activeRequests = []) {
-  meshActiveRequests = Array.isArray(activeRequests) ? activeRequests : [];
-  syncMeshRealtimeState();
-}
-
-let meshZoom = 1.0;
-let isPanningMesh = false;
-let panStartX = 0;
-let panStartY = 0;
-let panOffsetX = 0;
-let panOffsetY = 0;
-const meshPointers = new Map();
-let meshPinchStartDistance = 0;
-let meshPinchStartZoom = 1;
-let meshControlsInitialized = false;
-function updateMeshZoom(newZoom) {
-  meshZoom = Math.min(Math.max(newZoom, 0.4), 2.5);
-  const badge = document.querySelector('#mesh-zoom-level-badge');
-  if (badge) badge.textContent = `${Math.round(meshZoom * 100)}%`;
-  const container = document.querySelector('#cyber-mesh-container');
-  if (container) {
-    container.style.transform = `scale(${meshZoom}) translate(${panOffsetX}px, ${panOffsetY}px)`;
-    setTimeout(drawMeshLines, 40);
-  }
-}
-
-function initMeshZoomPanControls() {
-  if (meshControlsInitialized) return;
-  meshControlsInitialized = true;
-  const zoomInBtn = document.querySelector('#btn-mesh-zoom-in');
-  const zoomOutBtn = document.querySelector('#btn-mesh-zoom-out');
-  const zoomResetBtn = document.querySelector('#btn-mesh-zoom-reset');
-  const fullscreenBtn = document.querySelector('#btn-mesh-fullscreen');
-  const viewport = document.querySelector('#mesh-viewport-wrapper');
-  const matrixCard = document.querySelector('#route-matrix-card');
-
-  if (zoomInBtn) zoomInBtn.onclick = (e) => { e.preventDefault(); updateMeshZoom(meshZoom + 0.15); };
-  if (zoomOutBtn) zoomOutBtn.onclick = (e) => { e.preventDefault(); updateMeshZoom(meshZoom - 0.15); };
-  if (zoomResetBtn) {
-    zoomResetBtn.onclick = (e) => {
-      e.preventDefault();
-      panOffsetX = 0;
-      panOffsetY = 0;
-      updateMeshZoom(1.0);
-    };
-  }
-  if (fullscreenBtn && matrixCard) {
-    fullscreenBtn.onclick = () => {
-      matrixCard.classList.toggle('fullscreen-mode');
-      const isFull = matrixCard.classList.contains('fullscreen-mode');
-      fullscreenBtn.textContent = isFull ? '✕' : '⛶';
-      fullscreenBtn.classList.toggle('active', isFull);
-      setTimeout(drawMeshLines, 100);
-    };
-  }
-
-  // Mouse wheel zoom over viewport
-  if (viewport) {
-    viewport.addEventListener('wheel', (e) => {
-      e.preventDefault();
-      const delta = e.deltaY < 0 ? 0.08 : -0.08;
-      updateMeshZoom(meshZoom + delta);
-    }, { passive: false });
-
-    // Pointer gestures support mouse drag and two-finger pinch on touchscreens.
-    viewport.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('button') || e.target.closest('.mesh-node')) return;
-      meshPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      viewport.setPointerCapture?.(e.pointerId);
-      if (meshPointers.size === 1) {
-        isPanningMesh = true;
-        panStartX = e.clientX - panOffsetX;
-        panStartY = e.clientY - panOffsetY;
-        viewport.style.cursor = 'grabbing';
-      } else if (meshPointers.size === 2) {
-        const points = [...meshPointers.values()];
-        meshPinchStartDistance = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
-        meshPinchStartZoom = meshZoom;
-        isPanningMesh = false;
-      }
-    });
-
-    viewport.addEventListener('pointermove', (e) => {
-      if (!meshPointers.has(e.pointerId)) return;
-      meshPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (meshPointers.size >= 2 && meshPinchStartDistance > 0) {
-        const points = [...meshPointers.values()];
-        const distance = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
-        updateMeshZoom(meshPinchStartZoom * (distance / meshPinchStartDistance));
-        return;
-      }
-      if (!isPanningMesh) return;
-      panOffsetX = e.clientX - panStartX;
-      panOffsetY = e.clientY - panStartY;
-      const container = document.querySelector('#cyber-mesh-container');
-      if (container) {
-        container.style.transform = `scale(${meshZoom}) translate(${panOffsetX}px, ${panOffsetY}px)`;
-        drawMeshLines();
-      }
-    });
-
-    const finishPointer = (e) => {
-      meshPointers.delete(e.pointerId);
-      if (meshPointers.size < 2) meshPinchStartDistance = 0;
-      if (meshPointers.size === 0) {
-        isPanningMesh = false;
-        viewport.style.cursor = 'default';
-        drawMeshLines();
-      }
-    };
-    viewport.addEventListener('pointerup', finishPointer);
-    viewport.addEventListener('pointercancel', finishPointer);
-  }
-}
-
-function initSidebarToggle() {
-  const shell = document.querySelector('.room-shell');
-  const toggle = document.querySelector('#btn-sidebar-toggle');
-  const close = document.querySelector('#btn-sidebar-close');
-  const scrim = document.querySelector('#sidebar-scrim');
-  const dock = document.querySelector('.dock');
-  if (!shell || !toggle || !dock) return;
-
-  const applyDesktopSidebarState = () => {
-    if (window.matchMedia('(min-width: 1101px)').matches) {
-      let expanded = false;
-      try {
-        expanded = window.localStorage.getItem('zyrouter.sidebarExpanded') === '1';
-      } catch {}
-      shell.classList.toggle('sidebar-collapsed', !expanded);
-    } else {
-      shell.classList.remove('sidebar-collapsed');
-    }
-  };
-  applyDesktopSidebarState();
-
-  const closeMobileSidebar = () => {
-    dock.classList.remove('mobile-open');
-    scrim?.classList.remove('visible');
-  };
-  toggle.onclick = () => {
-    if (window.matchMedia('(max-width: 1100px)').matches) {
-      dock.classList.toggle('mobile-open');
-      scrim?.classList.toggle('visible', dock.classList.contains('mobile-open'));
-    } else {
-      const collapsed = shell.classList.toggle('sidebar-collapsed');
-      try {
-        window.localStorage.setItem('zyrouter.sidebarExpanded', collapsed ? '0' : '1');
-      } catch {}
-      setTimeout(() => {
-        layoutMeshGraph();
-        drawMeshLines();
-      }, 240);
-    }
-  };
-  close?.addEventListener('click', closeMobileSidebar);
-  scrim?.addEventListener('click', closeMobileSidebar);
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') closeMobileSidebar();
-  });
-  dock.querySelectorAll('.dock-item').forEach((item) => {
-    item.addEventListener('click', closeMobileSidebar);
-  });
-}
-
-window.addEventListener('resize', () => {
-  layoutMeshGraph();
-  drawMeshLines();
-});
-if (typeof ResizeObserver === 'function' && !window.__zyMeshResizeObserver) {
-  const meshContainer = document.querySelector('#cyber-mesh-container');
-  if (meshContainer) {
-    let timer = null;
-    window.__zyMeshResizeObserver = new ResizeObserver(() => {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        layoutMeshGraph();
-        drawMeshLines();
-      }, 40);
-    });
-    window.__zyMeshResizeObserver.observe(meshContainer);
-  }
-}
 const streamListeners = new Set();
 let globalStreamController = null;
 let streamReconnectTimer = null;
@@ -15426,8 +14358,16 @@ document.addEventListener('click', (event) => {
   }
   setView(trigger.dataset.view);
 });
-document.querySelector('.strip-action')?.addEventListener('click', (event) => event.currentTarget.closest('.connection-strip').remove());
-document.querySelector('#refresh-button')?.addEventListener('click', loadOverview);
+document.querySelector('#refresh-button')?.addEventListener('click', () => {
+  const activeView = window.location.hash.slice(1) || 'overview';
+  if (activeView === 'overview') {
+    loadOverview();
+  } else if (activeView === 'topology') {
+    refreshTopologyMapInPlace();
+  } else {
+    renderView(activeView);
+  }
+});
 document.querySelector('#btn-system-overview-refresh')?.addEventListener('click', loadSystemOverview);
 document.querySelectorAll('.avatar').forEach((avatarBtn) => {
   avatarBtn.addEventListener('click', async () => {
@@ -15450,9 +14390,9 @@ document.querySelectorAll('.avatar').forEach((avatarBtn) => {
         globalStreamController = null;
       }
       clearTimeout(streamReconnectTimer);
-      if (meshProviderSyncTimer) {
-        clearInterval(meshProviderSyncTimer);
-        meshProviderSyncTimer = null;
+      if (overviewAutoRefreshTimer) {
+        clearInterval(overviewAutoRefreshTimer);
+        overviewAutoRefreshTimer = null;
       }
       renderFullLoginGate();
       showToast('Signed out of dashboard', 'info');
@@ -15465,8 +14405,6 @@ startStream('/api/usage/stream', (payload) => {
   if (!hasDashboardAccess() || !payload) return;
 
   const active = Array.isArray(payload.activeRequests) ? payload.activeRequests.reduce((sum, item) => sum + (item.count || 0), 0) : 0;
-  const reqVal = document.querySelector('#requests-value');
-  if (reqVal) reqVal.textContent = active;
   const streamRecent = Array.isArray(payload.recentRequests) && payload.recentRequests.length > 0
     ? payload.recentRequests
     : (cachedUsagePayload?.recentRequests || []);
@@ -15482,10 +14420,9 @@ startStream('/api/usage/stream', (payload) => {
   if (Array.isArray(payload.recentRequests) && payload.recentRequests.length) {
     renderOverviewRoutingHealth([...payload.recentRequests, ...(lastOverviewUsagePayload?.recentRequests || [])]);
   }
-  updateMeshRealtimeState(payload.activeRequests || []);
 
-  const hadStreamInitialized = meshStreamInitialized;
-  meshStreamInitialized = true;
+  const hadStreamInitialized = liveStreamInitialized;
+  liveStreamInitialized = true;
 
   if (Array.isArray(payload.recentRequests) && payload.recentRequests.length > 0) {
     const sortedRecent = sortRecentRequests(payload.recentRequests);
@@ -15493,17 +14430,16 @@ startStream('/api/usage/stream', (payload) => {
     if (!hadStreamInitialized) {
       sortedRecent.forEach((item) => {
         const sid = String(item.id || `${item.timestamp}_${item.provider}_${item.model}`);
-        seenMeshStreamRequestIds.add(sid);
+        seenLiveStreamRequestIds.add(sid);
       });
     } else {
       const topStreamId = String(topReq.id || `${topReq.timestamp}_${topReq.provider}_${topReq.model}`);
-      if (!seenMeshStreamRequestIds.has(topStreamId)) {
-        seenMeshStreamRequestIds.add(topStreamId);
-        if (seenMeshStreamRequestIds.size > 120) {
-          const oldest = seenMeshStreamRequestIds.values().next().value;
-          seenMeshStreamRequestIds.delete(oldest);
+      if (!seenLiveStreamRequestIds.has(topStreamId)) {
+        seenLiveStreamRequestIds.add(topStreamId);
+        if (seenLiveStreamRequestIds.size > 120) {
+          const oldest = seenLiveStreamRequestIds.values().next().value;
+          seenLiveStreamRequestIds.delete(oldest);
         }
-        triggerMeshCompletionPulse(topReq);
         const curHash = window.location.hash.slice(1) || 'overview';
         if (curHash === 'overview') {
           window.zyTopologyMap?.pulseOverviewRequest?.(topReq);
@@ -15658,27 +14594,20 @@ async function bootstrapDashboardAuth() {
   }
 }
 
-const initialView = window.location.hash.slice(1);
 initThemeControls();
 initCommandPalette();
-initMeshZoomPanControls();
-initSidebarToggle();
 bootstrapDashboardAuth();
-window.addEventListener('load', () => {
-  initMeshZoomPanControls();
-});
 
-// Provider CRUD has no dedicated SSE channel yet; poll the lightweight provider
-// catalog so changes made from another view or client reach the mesh promptly.
-function startMeshProviderSync() {
-  if (meshProviderSyncTimer) return;
-  meshProviderSyncTimer = window.setInterval(() => {
+// Periodically refresh Overview state when the Overview destination is active.
+function startOverviewAutoRefresh() {
+  if (overviewAutoRefreshTimer) return;
+  overviewAutoRefreshTimer = window.setInterval(() => {
     const currentView = window.location.hash.slice(1).split('/')[0] || 'overview';
     if (currentView === 'overview' && hasDashboardAccess()) loadOverview();
   }, 30000);
 }
 
-startMeshProviderSync();
+startOverviewAutoRefresh();
 
 // ─────────────────────────────────────────────────────────────
 // Universal Modern Glassmorphic <select> Enhancer
@@ -15937,32 +14866,12 @@ startMeshProviderSync();
 })();
 
 // ─────────────────────────────────────────────────────────────
-// Interactive Cursor Rim-Light & Smoke Cursor Trail
+// Smoke Cursor Trail (Fixed Viewport Overlay)
 // ─────────────────────────────────────────────────────────────
 (() => {
   if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
     return;
   }
-  const GLASS_SELECTOR = '.card, .provider-card, .bento-card, .prov-modal-card, .alias-modal-card, .cyber-modal-card';
-  let rafGlassPending = false;
-  let lastEvent = null;
-  let lastGlassX = -999;
-  let lastGlassY = -999;
-
-  const updateGlassCoords = () => {
-    rafGlassPending = false;
-    const e = lastEvent;
-    if (!e || !e.target || !e.target.closest) return;
-    if (Math.abs(e.clientX - lastGlassX) < 6 && Math.abs(e.clientY - lastGlassY) < 6) return;
-    lastGlassX = e.clientX;
-    lastGlassY = e.clientY;
-    const surface = e.target.closest(GLASS_SELECTOR);
-    if (!surface) return;
-    const rect = surface.getBoundingClientRect();
-    surface.style.setProperty('--glass-mx', `${Math.round(e.clientX - rect.left)}px`);
-    surface.style.setProperty('--glass-my', `${Math.round(e.clientY - rect.top)}px`);
-  };
-
   const canvas = document.createElement('canvas');
   canvas.id = 'zy-smoke-trail';
   const ctx = canvas.getContext('2d');
@@ -16065,7 +14974,6 @@ startMeshProviderSync();
   };
 
   window.addEventListener('pointermove', (e) => {
-    lastEvent = e;
     const x = e.clientX;
     const y = e.clientY;
     const vx = lastX === null ? 0 : x - lastX;
@@ -16080,10 +14988,6 @@ startMeshProviderSync();
         loopRunning = true;
         requestAnimationFrame(renderSmoke);
       }
-    }
-    if (!rafGlassPending) {
-      rafGlassPending = true;
-      requestAnimationFrame(updateGlassCoords);
     }
   }, { passive: true });
 })();

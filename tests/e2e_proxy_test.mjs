@@ -83,14 +83,14 @@ for (const suffix of ['', '-wal', '-shm']) {
   }
 }
 
-// 3. Ensure binary is available
-const binPath = process.env.ZYROUTER_TEST_BINARY || path.join(backendDir, 'zyrouter.exe');
+// 3. Ensure binary is available (platform-aware binary name)
+const defaultBinName = process.platform === 'win32' ? 'zyrouter.exe' : 'zyrouter';
+const binPath = process.env.ZYROUTER_TEST_BINARY || path.join(backendDir, defaultBinName);
 if (!existsSync(binPath)) {
   console.log('[*] Building backend binary...');
-  const build = spawn('go', ['build', '-trimpath', '-o', 'zyrouter.exe', './cmd/zyrouter'], {
+  const build = spawn('go', ['build', '-trimpath', '-o', defaultBinName, './cmd/zyrouter'], {
     cwd: backendDir,
     stdio: 'inherit',
-    shell: true,
   });
   await new Promise((res, rej) => {
     build.on('close', (code) => (code === 0 ? res() : rej(new Error(`go build failed with code ${code}`))));

@@ -26,8 +26,8 @@ var CurrentVersion = "1.8.4"
 var DefaultUpdateURL = "https://raw.githubusercontent.com/luqman-v1/9router-go/main/version.json"
 
 var (
-	cachedInfo   *UpdateInfo
-	cacheMu      sync.RWMutex
+	cachedInfo    *UpdateInfo
+	cacheMu       sync.RWMutex
 	lastCheckTime time.Time
 )
 
