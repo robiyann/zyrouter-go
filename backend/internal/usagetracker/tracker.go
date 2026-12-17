@@ -43,6 +43,7 @@ type RecentRequest struct {
 	ErrorMessage     string  `json:"errorMessage,omitempty"`
 	ClientIdentity   string  `json:"clientIdentity,omitempty"`
 	ClientIP         string  `json:"clientIp,omitempty"`
+	ClientSource     string  `json:"clientSource,omitempty"`
 	APIKeyID         string  `json:"apiKeyId,omitempty"`
 }
 
@@ -319,10 +320,10 @@ func QueryPersistedRecentRequests(repo *db.Repo, resolver labels.Resolver, limit
 	}
 
 	type rawHistoryRow struct {
-		id, ts, prov, mod, status, clientIdentity, clientIP, apiKeyID string
-		proxy, strategy, account, errorMsg, publicModel               string
-		prompt, completion                                            int
-		durationMs                                                    int64
+		id, ts, prov, mod, status, clientIdentity, clientIP, clientSource, apiKeyID string
+		proxy, strategy, account, errorMsg, publicModel                             string
+		prompt, completion                                                          int
+		durationMs                                                                  int64
 	}
 
 	rawRows := make([]rawHistoryRow, 0, limit*2)
@@ -336,7 +337,7 @@ func QueryPersistedRecentRequests(repo *db.Repo, resolver labels.Resolver, limit
 			var row rawHistoryRow
 			if err := rows.Scan(
 				&row.id, &row.ts, &row.prov, &row.mod, &row.prompt, &row.completion,
-				&row.status, &row.clientIdentity, &row.clientIP, &row.apiKeyID,
+				&row.status, &row.clientIdentity, &row.clientIP, &row.clientSource, &row.apiKeyID,
 				&row.proxy, &row.strategy, &row.account, &row.durationMs, &row.errorMsg, &row.publicModel,
 			); err == nil {
 				rawRows = append(rawRows, row)
@@ -354,6 +355,7 @@ func QueryPersistedRecentRequests(repo *db.Repo, resolver labels.Resolver, limit
 		COALESCE(status, ''),
 		COALESCE(json_extract(meta, '$.clientIdentity'), ''),
 		COALESCE(json_extract(meta, '$.clientIp'), ''),
+		COALESCE(json_extract(meta, '$.clientSource'), ''),
 		COALESCE(json_extract(meta, '$.apiKeyId'), ''),
 		COALESCE(json_extract(meta, '$.proxy'), ''),
 		COALESCE(json_extract(meta, '$.strategy'), ''),
@@ -373,14 +375,26 @@ func QueryPersistedRecentRequests(repo *db.Repo, resolver labels.Resolver, limit
 		COALESCE(NULLIF(CAST(json_extract(data, '$.statusCode') AS TEXT), ''), status, 'error'),
 		COALESCE(json_extract(data, '$.client.identity'), ''),
 		COALESCE(json_extract(data, '$.client.ip'), ''),
+		COALESCE(json_extract(data, '$.client.source'), ''),
 		COALESCE(json_extract(data, '$.client.apiKeyId'), ''),
 		COALESCE(json_extract(data, '$.proxy'), ''),
 		COALESCE(json_extract(data, '$.strategy'), ''),
 		COALESCE(json_extract(data, '$.account'), connectionId, ''),
 		CAST(COALESCE(json_extract(data, '$.latency.total'), 0) AS INTEGER),
 		COALESCE(json_extract(data, '$.errorMessage'), json_extract(data, '$.error'), ''),
-		''
+		COALESCE(json_extract(data, '$.publicModel'), '')
 		FROM requestDetails WHERE status = 'error' ORDER BY datetime(timestamp) DESC, rowid DESC LIMIT ?`)
+
+	keyNames := make(map[string]string)
+	if keyRows, kErr := repo.RawDB().Query(`SELECT id, COALESCE(name, '') FROM apiKeys WHERE name IS NOT NULL AND name != ''`); kErr == nil {
+		defer keyRows.Close()
+		for keyRows.Next() {
+			var kid, kname string
+			if keyRows.Scan(&kid, &kname) == nil && strings.TrimSpace(kname) != "" {
+				keyNames[kid] = strings.TrimSpace(kname)
+			}
+		}
+	}
 
 	recent := make([]RecentRequest, 0, len(rawRows))
 	seen := make(map[string]bool, len(rawRows))
@@ -394,6 +408,15 @@ func QueryPersistedRecentRequests(repo *db.Repo, resolver labels.Resolver, limit
 		seen[row.id] = true
 		displayProvider := labels.Provider(resolver, row.prov)
 		displayModel := labels.Model(resolver, row.prov, row.mod)
+		if row.publicModel != "" && row.publicModel != "unknown" {
+			displayModel = row.publicModel
+		}
+		clientIdent := handlerutil.SanitizeClientIdentity(row.clientIdentity, row.apiKeyID)
+		if row.apiKeyID != "" {
+			if name := keyNames[row.apiKeyID]; name != "" {
+				clientIdent = name
+			}
+		}
 		latency := ""
 		if row.durationMs > 0 {
 			latency = fmt.Sprintf("%.2fs", float64(row.durationMs)/1000.0)
@@ -413,8 +436,9 @@ func QueryPersistedRecentRequests(repo *db.Repo, resolver labels.Resolver, limit
 			Status:           row.status,
 			PublicModel:      row.publicModel,
 			ErrorMessage:     row.errorMsg,
-			ClientIdentity:   handlerutil.SanitizeClientIdentity(row.clientIdentity, row.apiKeyID),
+			ClientIdentity:   clientIdent,
 			ClientIP:         row.clientIP,
+			ClientSource:     row.clientSource,
 			APIKeyID:         row.apiKeyID,
 		})
 	}

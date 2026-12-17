@@ -173,6 +173,7 @@ func HandleTopologyMap(repo *db.Repo) http.HandlerFunc {
 			CompletionTokens int            `json:"completionTokens"`
 			ClientIP         string         `json:"clientIp,omitempty"`
 			ClientIdentity   string         `json:"clientIdentity,omitempty"`
+			ClientSource     string         `json:"clientSource,omitempty"`
 			Geo              geoip.Location `json:"geo"`
 			ProviderGeo      ProviderGeo    `json:"providerGeo"`
 		}
@@ -220,6 +221,7 @@ func HandleTopologyMap(repo *db.Repo) http.HandlerFunc {
 				CompletionTokens: req.CompletionTokens,
 				ClientIP:         req.ClientIP,
 				ClientIdentity:   req.ClientIdentity,
+				ClientSource:     req.ClientSource,
 				Geo:              loc,
 				ProviderGeo:      pGeo,
 			})

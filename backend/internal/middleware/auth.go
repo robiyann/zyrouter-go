@@ -27,6 +27,10 @@ const ApiKeyContextKey ContextKey = "apiKey"
 // trust again.
 const ClientIPContextKey ContextKey = "clientIP"
 
+// ClientSourceContextKey stores the detected client runtime/app label (e.g.
+// Hermes, Node.js, Cursor, OpenAI Python, curl) captured at the auth boundary.
+const ClientSourceContextKey ContextKey = "clientSource"
+
 func isLoopbackHost(hostOrIP string) bool {
 	if hostOrIP == "" {
 		return false
@@ -108,6 +112,7 @@ func RequireApiKey(repo *db.Repo) func(http.Handler) http.Handler {
 					}
 					ctx := context.WithValue(r.Context(), ApiKeyContextKey, localKey)
 					ctx = context.WithValue(ctx, ClientIPContextKey, requestClientIP(r))
+					ctx = context.WithValue(ctx, ClientSourceContextKey, detectClientSource(r, "Local"))
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}
@@ -126,6 +131,7 @@ func RequireApiKey(repo *db.Repo) func(http.Handler) http.Handler {
 				}
 				ctx := context.WithValue(r.Context(), ApiKeyContextKey, adminKey)
 				ctx = context.WithValue(ctx, ClientIPContextKey, requestClientIP(r))
+				ctx = context.WithValue(ctx, ClientSourceContextKey, detectClientSource(r, "Dashboard"))
 				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}
@@ -162,6 +168,7 @@ func RequireApiKey(repo *db.Repo) func(http.Handler) http.Handler {
 			// Inject API Key info into the request context for downstream handlers/logging
 			ctx := context.WithValue(r.Context(), ApiKeyContextKey, apiKeyObj)
 			ctx = context.WithValue(ctx, ClientIPContextKey, requestClientIP(r))
+			ctx = context.WithValue(ctx, ClientSourceContextKey, detectClientSource(r, ""))
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
@@ -342,6 +349,98 @@ func GetAuthenticatedApiKeyFromContext(ctx context.Context) *models.APIKey {
 func GetClientIPFromContext(ctx context.Context) string {
 	value, _ := ctx.Value(ClientIPContextKey).(string)
 	return strings.TrimSpace(value)
+}
+
+// GetClientSourceFromContext returns the normalized client app/runtime label captured by RequireApiKey.
+func GetClientSourceFromContext(ctx context.Context) string {
+	value, _ := ctx.Value(ClientSourceContextKey).(string)
+	return strings.TrimSpace(value)
+}
+
+func detectClientSource(r *http.Request, fallback string) string {
+	if r == nil {
+		return fallback
+	}
+	for _, hdr := range []string{"X-Title", "X-Client-Name", "X-App-Name"} {
+		if v := strings.TrimSpace(r.Header.Get(hdr)); v != "" {
+			if len(v) > 36 {
+				v = v[:36]
+			}
+			return v
+		}
+	}
+	ua := strings.TrimSpace(r.UserAgent())
+	if ua == "" {
+		return fallback
+	}
+	lower := strings.ToLower(ua)
+	switch {
+	case strings.Contains(lower, "hermes"):
+		return "Hermes"
+	case strings.Contains(lower, "cursor"):
+		return "Cursor"
+	case strings.Contains(lower, "claude-cli") || strings.Contains(lower, "claude-code"):
+		return "Claude Code"
+	case strings.Contains(lower, "opencode"):
+		return "OpenCode"
+	case strings.Contains(lower, "cline"):
+		return "Cline"
+	case strings.Contains(lower, "roo-code") || strings.Contains(lower, "roocode"):
+		return "Roo Code"
+	case strings.Contains(lower, "windsurf") || strings.Contains(lower, "codeium"):
+		return "Windsurf"
+	case strings.Contains(lower, "codex"):
+		return "Codex CLI"
+	case strings.Contains(lower, "aider"):
+		return "Aider"
+	case strings.Contains(lower, "cherry-studio") || strings.Contains(lower, "cherrystudio"):
+		return "Cherry Studio"
+	case strings.Contains(lower, "openwebui") || strings.Contains(lower, "open-webui"):
+		return "Open WebUI"
+	case strings.Contains(lower, "openai/js") || strings.Contains(lower, "openai-node"):
+		return "Node.js (OpenAI)"
+	case strings.Contains(lower, "openai/python") || strings.Contains(lower, "openai-python"):
+		return "Python (OpenAI)"
+	case strings.Contains(lower, "anthropic-sdk-typescript") || strings.Contains(lower, "anthropic-js"):
+		return "Node.js (Anthropic)"
+	case strings.Contains(lower, "anthropic-sdk-python") || strings.Contains(lower, "anthropic-python"):
+		return "Python (Anthropic)"
+	case strings.Contains(lower, "ai-sdk/") || strings.Contains(lower, "vercel-ai"):
+		return "Node.js (AI SDK)"
+	case strings.Contains(lower, "bun/"):
+		return "Bun"
+	case strings.Contains(lower, "deno/"):
+		return "Deno"
+	case strings.Contains(lower, "node") || strings.Contains(lower, "undici") || strings.Contains(lower, "axios") || strings.Contains(lower, "got/"):
+		return "Node.js"
+	case strings.Contains(lower, "python") || strings.Contains(lower, "httpx") || strings.Contains(lower, "aiohttp") || strings.Contains(lower, "urllib"):
+		return "Python"
+	case strings.Contains(lower, "go-http-client"):
+		return "Go"
+	case strings.Contains(lower, "curl/"):
+		return "curl"
+	case strings.Contains(lower, "postman"):
+		return "Postman"
+	case strings.Contains(lower, "insomnia"):
+		return "Insomnia"
+	case strings.Contains(lower, "mozilla/"):
+		if fallback != "" {
+			return fallback
+		}
+		return "Browser"
+	}
+	token := strings.Fields(ua)[0]
+	if idx := strings.IndexByte(token, '/'); idx > 0 {
+		token = token[:idx]
+	}
+	token = strings.TrimSpace(token)
+	if len(token) > 32 {
+		token = token[:32]
+	}
+	if token != "" {
+		return token
+	}
+	return fallback
 }
 func ExtractAuthToken(r *http.Request) string {
 	// 1. Try Authorization header

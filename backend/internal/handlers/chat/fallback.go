@@ -519,6 +519,7 @@ func (h *ChatHandler) tryForwardWithConnection(
 		logInfo.APIKeyID = auditMetadata.APIKeyID
 		logInfo.ClientIdentity = auditMetadata.ClientIdentity
 		logInfo.ClientIP = auditMetadata.ClientIP
+		logInfo.ClientSource = auditMetadata.ClientSource
 		h.logUsage(logInfo, usage, latencyMs, body, metrics)
 	} else {
 		clientCanceled := errors.Is(fwdErr, context.Canceled) || errors.Is(ctx.Err(), context.Canceled)
@@ -562,10 +563,15 @@ func (h *ChatHandler) tryForwardWithConnection(
 			baseReqID = ctxReqID
 		}
 		reqID := fmt.Sprintf("%s-err-%d", baseReqID, now.UnixNano())
+		pubModel := publicModelFromContext(ctx)
+		errDisplayModel := modelLabel
+		if pubModel != "" && pubModel != "unknown" {
+			errDisplayModel = pubModel
+		}
 		usagetracker.GetTracker().PushRecent(usagetracker.RecentRequest{
 			ID:               reqID,
 			Timestamp:        now.Format(time.RFC3339),
-			Model:            modelLabel,
+			Model:            errDisplayModel,
 			Provider:         providerLabel,
 			Account:          accountLabel,
 			Proxy:            proxyLabel,
@@ -575,16 +581,18 @@ func (h *ChatHandler) tryForwardWithConnection(
 			DurationMs:       latencyMs,
 			Latency:          fmt.Sprintf("%.2fs", float64(latencyMs)/1000.0),
 			Status:           fmt.Sprintf("%d", statusCode),
-			PublicModel:      publicModelFromContext(ctx),
+			PublicModel:      pubModel,
 			ErrorMessage:     detailedErrMsg,
 			ClientIdentity:   auditMetadata.ClientIdentity,
 			ClientIP:         auditMetadata.ClientIP,
+			ClientSource:     auditMetadata.ClientSource,
 			APIKeyID:         auditMetadata.APIKeyID,
 		}, h.Repo)
 
 		// Record in SQLite requestDetails
 		reqData, _ := json.Marshal(map[string]any{
 			"id": reqID, "provider": providerLabel, "providerId": provider, "model": modelLabel, "modelId": model,
+			"publicModel": pubModel,
 			"connectionId": connectionID, "account": accountLabel,
 			"proxy": proxyLabel, "strategy": stratLabel, "status": "error",
 			"statusCode": statusCode,
@@ -592,6 +600,7 @@ func (h *ChatHandler) tryForwardWithConnection(
 			"client": map[string]string{
 				"identity": auditMetadata.ClientIdentity,
 				"ip":       auditMetadata.ClientIP,
+				"source":   auditMetadata.ClientSource,
 				"apiKeyId": auditMetadata.APIKeyID,
 			},
 			"latency":      map[string]int64{"total": latencyMs},
