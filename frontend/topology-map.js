@@ -560,8 +560,8 @@ class DotMatrixGlobeController {
     this.nodesGroup.add(dot, halo);
   }
 
-  _spawnRipple(lat, lon, colorHex) {
-    if (prefersReducedMotion()) return;
+  _spawnRipple(lat, lon, colorHex, force = false) {
+    if (prefersReducedMotion() && !force) return;
     const pos = latLonToVector3(lat, lon, 1.015);
     const geo = new THREE.RingGeometry(0.018, 0.028, 28);
     const mat = new THREE.MeshBasicMaterial({
@@ -715,7 +715,7 @@ class DotMatrixGlobeController {
   }
 
   _enqueuePulse(points, colorHex, origin, dest, loop = false) {
-    if (!points || points.length < 2 || prefersReducedMotion()) return;
+    if (!points || points.length < 2 || (loop && prefersReducedMotion())) return;
     const headGeo = new THREE.SphereGeometry(0.014, 10, 10);
     const headMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
     const head = new THREE.Mesh(headGeo, headMat);
@@ -812,12 +812,16 @@ class DotMatrixGlobeController {
       if (proj.z > 1) continue;
       const sx = (proj.x * 0.5 + 0.5) * w;
       const sy = (-proj.y * 0.5 + 0.5) * h;
-      if (sx < 56 || sx > w - 56 || sy < 32 || sy > h - 32) continue;
+      const label = String(pin.label || '');
+      const hw = Math.max(66, (label.length * 7.4 + 34) * 0.5);
+      const minX = (this.isOverviewHero && w > 960) ? 330 + hw : 16 + hw;
+      const maxX = (this.isOverviewHero && w > 960) ? w - 342 - hw : w - 16 - hw;
+      if (sx < minX || sx > maxX || sy < 52 || sy > h - 52) continue;
 
       // Avoid overlapping screen-space floating pills
-      const collides = placed.some((p) => Math.abs(p.x - sx) < 126 && Math.abs(p.y - sy) < 34);
+      const collides = placed.some((p) => Math.abs(p.x - sx) < (p.hw + hw + 10) && Math.abs(p.y - sy) < 34);
       if (collides) continue;
-      placed.push({ x: sx, y: sy });
+      placed.push({ x: sx, y: sy, hw });
 
       let el = this.overlayPinNodes[activeIdx];
       if (!el || el.parentElement !== this.overlayEl) {
@@ -827,7 +831,6 @@ class DotMatrixGlobeController {
       }
       const nextClass = `topo3d-pin is-${pin.kind}`;
       if (el.className !== nextClass) el.className = nextClass;
-      const label = String(pin.label || '');
       if (el.textContent !== label) el.textContent = label;
       if (el.style.display === 'none') el.style.display = '';
       el.style.left = `${sx.toFixed(1)}px`;
@@ -850,8 +853,9 @@ class DotMatrixGlobeController {
     this.lastTime = now;
 
     if (!this.isDragging) {
-      if (this.autoOrbit && !prefersReducedMotion()) {
-        this.targetRotY += dt * (this.isOverviewHero ? 0.11 : 0.16);
+      if (this.autoOrbit) {
+        const orbitScale = prefersReducedMotion() ? 0.35 : 1.0;
+        this.targetRotY += dt * (this.isOverviewHero ? 0.11 : 0.16) * orbitScale;
       }
       this.targetRotY += this.velY;
       this.targetRotX = Math.max(-0.95, Math.min(0.95, this.targetRotX + this.velX));
@@ -869,7 +873,7 @@ class DotMatrixGlobeController {
       const p = this.activePulses[i];
       p.t += dt * p.speed;
       if (p.t >= 1) {
-        if (p.dest) this._spawnRipple(p.dest.lat, p.dest.lon, p.colorHex);
+        if (p.dest) this._spawnRipple(p.dest.lat, p.dest.lon, p.colorHex, !p.loop);
         if (p.loop) {
           p.t = 0;
         } else {

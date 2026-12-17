@@ -571,16 +571,30 @@ html[data-theme="light"] .zy-hero-stage {
   font-size: 12px;
 }
 
+.overview-issue-row > div {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
 .overview-issue-row strong {
   display: block;
   color: var(--text-bright);
   font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .overview-issue-row small {
   display: block;
   color: var(--muted);
   font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .zy-health-list {

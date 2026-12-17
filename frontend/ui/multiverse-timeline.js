@@ -2131,7 +2131,7 @@ class ThreeMultiverseTimeline {
   }
 
   _spawnPhoton(branchIdx, colorHex, speed = 0.56, ambient = false, startT = 0, ingressIdx = -1) {
-    if (prefersReducedMotion() || !this.branchVisuals[branchIdx]) return;
+    if ((ambient && prefersReducedMotion()) || !this.branchVisuals[branchIdx]) return;
     const mat = new THREE.SpriteMaterial({
       map: this.glowTex,
       color: colorHex,
@@ -2377,6 +2377,9 @@ class ThreeMultiverseTimeline {
     const dom = this._tagDom || {};
 
     const placed = [];
+    const collidesWithPlaced = (x, y, hw, hh) =>
+      placed.some((p) => Math.abs(p.x - x) < (p.hw + hw + 10) && Math.abs(p.y - y) < (p.hh + hh + 6));
+
     const placeEl = (el, worldVec, priority = false) => {
       if (!el || !worldVec) return;
       const proj = projVec.copy(worldVec).project(this.camera);
@@ -2384,20 +2387,54 @@ class ThreeMultiverseTimeline {
         if (el.style.display !== 'none') el.style.display = 'none';
         return;
       }
+      let hw = el._tagHw;
+      let hh = el._tagHh;
+      if (!hw || !hh) {
+        const ow = el.offsetWidth;
+        const oh = el.offsetHeight;
+        if (ow > 0 && oh > 0) {
+          hw = el._tagHw = Math.max(62, ow * 0.5);
+          hh = el._tagHh = Math.max(15, oh * 0.5);
+        } else {
+          hw = Math.max(68, ((el.textContent || '').trim().length * 7.2 + 34) * 0.5);
+          hh = 16;
+        }
+      }
+      const minX = hw + 12;
+      const maxX = w - hw - 12;
+      const minY = 56 + hh;
+      const maxY = h - 52 - hh;
+
       const sx = (proj.x * 0.5 + 0.5) * w;
-      const sy = (-proj.y * 0.5 + 0.5) * h;
-      if (sx < 54 || sx > w - 54 || sy < 44 || sy > h - 38) {
+      let sy = (-proj.y * 0.5 + 0.5) * h;
+      if (sx < minX || sx > maxX || sy < minY || sy > maxY) {
         if (el.style.display !== 'none') el.style.display = 'none';
         return;
       }
-      if (!priority) {
-        const collides = placed.some((p) => Math.abs(p.x - sx) < 138 && Math.abs(p.y - sy) < 34);
-        if (collides) {
+
+      if (collidesWithPlaced(sx, sy, hw, hh)) {
+        if (!priority) {
           if (el.style.display !== 'none') el.style.display = 'none';
           return;
         }
+        // Nudge priority tag vertically to avoid stacking on top of Core / Nexus
+        const offsets = [-36, 36, -70, 70];
+        let resolvedY = null;
+        for (const dy of offsets) {
+          const candY = sy + dy;
+          if (candY >= minY && candY <= maxY && !collidesWithPlaced(sx, candY, hw, hh)) {
+            resolvedY = candY;
+            break;
+          }
+        }
+        if (resolvedY === null) {
+          if (el.style.display !== 'none') el.style.display = 'none';
+          return;
+        }
+        sy = resolvedY;
       }
-      placed.push({ x: sx, y: sy });
+
+      placed.push({ x: sx, y: sy, hw, hh });
       if (el.style.display === 'none') el.style.display = '';
       el.style.left = `${sx.toFixed(1)}px`;
       el.style.top = `${sy.toFixed(1)}px`;
@@ -2467,10 +2504,12 @@ class ThreeMultiverseTimeline {
       u.uReducedMotion.value = reduced ? 1.0 : 0.0;
     }
 
-    // Subtle cinematic orbital drift when idle
-    if (this.autoDrift && !this.isDragging && !reduced) {
-      this.targetSpherical.theta = 0.04 + Math.sin(tSec * 0.22) * 0.16;
-      this.targetSpherical.phi = Math.PI / 2 - 0.05 + Math.cos(tSec * 0.17) * 0.07;
+    // Subtle cinematic orbital drift when idle (gentler pace under reduced-motion)
+    if (this.autoDrift && !this.isDragging) {
+      const driftScale = reduced ? 0.35 : 1.0;
+      const driftTime = tSec * driftScale;
+      this.targetSpherical.theta = 0.04 + Math.sin(driftTime * 0.22) * (0.16 * driftScale);
+      this.targetSpherical.phi = Math.PI / 2 - 0.05 + Math.cos(driftTime * 0.17) * (0.07 * driftScale);
     }
 
     const lerp = Math.min(1, dt * 6.0);
@@ -2520,7 +2559,7 @@ class ThreeMultiverseTimeline {
     // Advance 3D traveling energy comets (2-stage: API Key Ingress -> Nexus -> Target Branch)
     for (let i = this.photons.length - 1; i >= 0; i -= 1) {
       const ph = this.photons[i];
-      if (!reduced) ph.t += dt * ph.speed;
+      if (!reduced || !ph.ambient) ph.t += dt * ph.speed;
       if (ph.t >= 1) {
         if (ph.stage === 'ingress') {
           ph.stage = 'branch';

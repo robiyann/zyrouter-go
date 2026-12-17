@@ -231,6 +231,11 @@ html[data-theme="light"] {
   box-sizing: border-box;
 }
 
+[hidden],
+.hidden {
+  display: none !important;
+}
+
 html {
   min-height: 100%;
   background: var(--bg);
