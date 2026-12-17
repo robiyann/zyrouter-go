@@ -1,5 +1,12 @@
 # Zyrouter Unified Changelog
 
+### 2026-12-16 · VisionOS Liquid Glass Dashboard Redesign & Dot-Matrix Globe
+
+- Redesign the admin dashboard shell into a HIG-aligned floating Liquid Glass top navigation bar (7 peer sections with in-page segmented sub-tabs, explicit `< Providers` push-detail back navigation, and a mobile floating bottom tab bar with `More` sheet).
+- Rebuild `frontend/topology-map.js` into a 60fps Obsidian & Silver 3D Dot-Matrix Globe with a custom GLSL horizon-fade shader (removing the legacy 3D orbital satellite and eliminating edge clumping during rotation), and build a panoramic Three.js WebGL **3D Sacred Timeline** multiverse routing engine (`frontend/ui/multiverse-timeline.js`) that dynamically scales to any number of live/standby providers, custom compatible nodes, and combos with full 3D orbit/pan/zoom alongside the 3D Globe and a 2-column Request Trace deck.
+- Upgrade Overview telemetry visualizations (`frontend/ui/telemetry-charts.js`) with an interactive cubic-Bezier crosshair trend chart, proportional model share bar, floating live routes ticker, and zero metric duplication.
+- Modularize CSS into layered files under `frontend/css/` with a strict 4-radius scale, 12px minimum typography floor (`Plus Jakarta Sans` + `JetBrains Mono`), and achromatic VisionOS Obsidian & Cool Pearl surfaces; remove obsolete `liquid-scene.js` WebGL backdrop and the 533KB React `glass-select.bundle.js` in favor of a unified keyboard-accessible native Liquid Glass select.
+
 ### 2026-12-12 · ZCode Pass Messages compatibility
 
 - Finish translated Anthropic streams with a single `message_stop` after the upstream usage arrives, and emit Anthropic error events on failed streams.

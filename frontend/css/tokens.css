@@ -1,0 +1,349 @@
+/* ==========================================================================
+   Zyrouter Liquid Glass Design System — Core Tokens
+   Achromatic VisionOS Obsidian & Frosted Silver Glass
+   Ultra-Restrained Elevation · Crisp Specular Edges · Semantic Status Only
+   ========================================================================== */
+
+:root {
+  color-scheme: dark;
+
+  /* 1. True Obsidian Canvas & Neutral Frosted Glass Surfaces */
+  --bg: #07080b;
+  --bg-elevated: #0d0f14;
+  --surface: rgba(20, 22, 28, 0.56);
+  --surface-card: rgba(18, 20, 26, 0.58);
+  --surface-calm: rgba(16, 18, 23, 0.76);
+  --surface-card-hover: rgba(28, 31, 39, 0.72);
+  --surface-elevated: rgba(22, 24, 31, 0.74);
+  --surface-sidebar: rgba(18, 20, 26, 0.74);
+  --surface-header: rgba(18, 20, 26, 0.72);
+  --surface-subtle: rgba(255, 255, 255, 0.045);
+  --surface-tile: rgba(255, 255, 255, 0.038);
+  --surface-input: rgba(10, 11, 15, 0.74);
+  --surface-modal: rgba(18, 20, 26, 0.90);
+  --surface-modal-head: rgba(255, 255, 255, 0.03);
+  --surface-backdrop: rgba(4, 5, 8, 0.66);
+
+  /* Specular Liquid Glass Hairlines (Pure Silver-White Refraction) */
+  --line: rgba(255, 255, 255, 0.09);
+  --line-strong: rgba(255, 255, 255, 0.17);
+  --line-subtle: rgba(255, 255, 255, 0.055);
+  --glass-specular-top: rgba(255, 255, 255, 0.18);
+  --glass-specular-edge: rgba(255, 255, 255, 0.10);
+  --glass-pill-bg: rgba(255, 255, 255, 0.065);
+  --glass-pill-hover: rgba(255, 255, 255, 0.12);
+  --glass-active-bg: rgba(255, 255, 255, 0.13);
+  --glass-active-border: rgba(255, 255, 255, 0.24);
+  --glass-blur: blur(26px) saturate(140%);
+  --glass-blur-sm: blur(16px) saturate(130%);
+
+  /* 2. High-Legibility Neutral Ink Scale */
+  --text-bright: #f5f7fa;
+  --text: #d7dce4;
+  --muted: #8c95a6;
+  --dim: #6f7889;
+
+  /* 3. Refined Achromatic Liquid Accent (Pearl-White CTA + Muted Steel Chart) */
+  --accent: #edf1f7;
+  --accent-hover: #ffffff;
+  --accent-dim: rgba(255, 255, 255, 0.11);
+  --accent-border: rgba(255, 255, 255, 0.24);
+  --accent-text: #e6ecf5;
+  --on-accent: #090b0f;
+
+  /* Restrained Desaturated Steel Accent for Data Lines Only */
+  --chart-stroke: #a6bddb;
+  --chart-fill: #8da9ce;
+
+  /* 4. Semantic Status Only (Muted, Tasteful, Never Neon) */
+  --emerald: #34c78a;
+  --emerald-dim: rgba(52, 199, 138, 0.13);
+  --emerald-glow: rgba(52, 199, 138, 0.20);
+  --lime: #34c78a;
+  --lime-dim: rgba(52, 199, 138, 0.13);
+  --lime-border: rgba(52, 199, 138, 0.28);
+  --on-lime: #04190f;
+
+  --amber: #e6a23c;
+  --amber-dim: rgba(230, 162, 60, 0.13);
+  --amber-border: rgba(230, 162, 60, 0.28);
+  --amber-text: #f3c16c;
+
+  --danger: #e56b6f;
+  --danger-border: rgba(229, 107, 111, 0.30);
+  --danger-text: #f4979a;
+  --rose: #e56b6f;
+  --rose-dim: rgba(229, 107, 111, 0.13);
+  --red: #e56b6f;
+  --red-dim: rgba(229, 107, 111, 0.13);
+
+  /* Neutralized Legacy Decorative Aliases */
+  --cyan: var(--chart-stroke);
+  --cyan-dim: var(--accent-dim);
+  --cyan-border: var(--accent-border);
+  --violet: var(--chart-stroke);
+  --violet-dim: var(--accent-dim);
+  --purple: var(--chart-stroke);
+  --purple-dim: var(--accent-dim);
+  --purple-border: var(--accent-border);
+  --purple-text: var(--accent-text);
+
+  /* 5. Shape Lock: Strictly 4 Corner Radii */
+  --radius-pill: 999px;
+  --radius-card: 20px;
+  --radius-window: 20px;
+  --radius-tile: 14px;
+  --radius-control: 10px;
+  --radius-sm: 10px;
+
+  /* 6. Optical Elevation Shadows */
+  --shadow-card:
+    0 14px 36px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 var(--glass-specular-top);
+  --shadow-floating:
+    0 18px 48px rgba(0, 0, 0, 0.54),
+    0 0 0 1px var(--line),
+    inset 0 1px 0 var(--glass-specular-top);
+  --shadow-modal:
+    0 28px 76px rgba(0, 0, 0, 0.68),
+    0 0 0 1px var(--line-strong),
+    inset 0 1px 0 rgba(255, 255, 255, 0.20);
+  --shadow-popover:
+    0 16px 40px rgba(0, 0, 0, 0.56),
+    0 0 0 1px var(--line-strong),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+
+  /* 7. Typography: 2 Deliberate Families, 7-Step Scale (12px Minimum) */
+  --sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+  --text-2xl: 28px;
+  --text-hero: 40px;
+
+  /* 8. Motion Grammar */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --dur-fast: 140ms;
+  --dur-med: 220ms;
+
+  /* Layout Rhythm */
+  --nav-height: 58px;
+  --content-max: 1440px;
+  --shell-pad-x: clamp(16px, 2.4vw, 32px);
+}
+
+/* ==========================================================================
+   Light Mode — Cool Pearl Liquid Glass (Zero Blue Glare)
+   ========================================================================== */
+
+html[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: #f1f3f7;
+  --bg-elevated: #e8ecf2;
+  --surface: rgba(255, 255, 255, 0.74);
+  --surface-card: rgba(255, 255, 255, 0.78);
+  --surface-calm: rgba(252, 253, 255, 0.90);
+  --surface-card-hover: rgba(255, 255, 255, 0.94);
+  --surface-elevated: rgba(255, 255, 255, 0.86);
+  --surface-sidebar: rgba(252, 253, 255, 0.86);
+  --surface-header: rgba(255, 255, 255, 0.82);
+  --surface-subtle: rgba(15, 18, 26, 0.042);
+  --surface-tile: rgba(15, 18, 26, 0.032);
+  --surface-input: rgba(255, 255, 255, 0.90);
+  --surface-modal: rgba(255, 255, 255, 0.96);
+  --surface-modal-head: rgba(15, 18, 26, 0.025);
+  --surface-backdrop: rgba(12, 15, 22, 0.28);
+
+  --line: rgba(15, 18, 26, 0.085);
+  --line-strong: rgba(15, 18, 26, 0.16);
+  --line-subtle: rgba(15, 18, 26, 0.05);
+  --glass-specular-top: rgba(255, 255, 255, 0.94);
+  --glass-specular-edge: rgba(255, 255, 255, 0.68);
+  --glass-pill-bg: rgba(15, 18, 26, 0.048);
+  --glass-pill-hover: rgba(15, 18, 26, 0.09);
+  --glass-active-bg: rgba(15, 18, 26, 0.085);
+  --glass-active-border: rgba(15, 18, 26, 0.16);
+
+  --text-bright: #10131a;
+  --text: #222733;
+  --muted: #586070;
+  --dim: #6d7688;
+
+  --accent: #14171f;
+  --accent-hover: #090b0f;
+  --accent-dim: rgba(15, 18, 26, 0.08);
+  --accent-border: rgba(15, 18, 26, 0.18);
+  --accent-text: #14171f;
+  --on-accent: #ffffff;
+
+  --chart-stroke: #3f5573;
+  --chart-fill: #587296;
+
+  --emerald: #0f8a58;
+  --emerald-dim: rgba(15, 138, 88, 0.10);
+  --emerald-glow: rgba(15, 138, 88, 0.16);
+  --lime: #0f8a58;
+  --lime-dim: rgba(15, 138, 88, 0.10);
+  --lime-border: rgba(15, 138, 88, 0.24);
+  --on-lime: #ffffff;
+
+  --amber: #b36b11;
+  --amber-dim: rgba(179, 107, 17, 0.10);
+  --amber-border: rgba(179, 107, 17, 0.24);
+  --amber-text: #945609;
+
+  --danger: #bf393c;
+  --danger-border: rgba(191, 57, 60, 0.26);
+  --danger-text: #ab2e31;
+  --rose: #bf393c;
+  --rose-dim: rgba(191, 57, 60, 0.10);
+  --red: #bf393c;
+  --red-dim: rgba(191, 57, 60, 0.10);
+
+  --shadow-card:
+    0 10px 28px rgba(15, 18, 26, 0.055),
+    0 1px 4px rgba(15, 18, 26, 0.025),
+    inset 0 1px 0 rgba(255, 255, 255, 0.94);
+  --shadow-floating:
+    0 14px 36px rgba(15, 18, 26, 0.09),
+    0 0 0 1px rgba(15, 18, 26, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  --shadow-modal:
+    0 24px 64px rgba(15, 18, 26, 0.16),
+    0 0 0 1px rgba(15, 18, 26, 0.09),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  --shadow-popover:
+    0 14px 34px rgba(15, 18, 26, 0.11),
+    0 0 0 1px rgba(15, 18, 26, 0.09),
+    inset 0 1px 0 rgba(255, 255, 255, 0.94);
+}
+
+/* ==========================================================================
+   Global Base & Subtle Achromatic Optical Depth
+   ========================================================================== */
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html {
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: var(--text-base);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(ellipse 68% 42% at 50% -14%, rgba(255, 255, 255, 0.055), transparent 64%),
+    radial-gradient(ellipse 46% 36% at 85% 100%, rgba(166, 189, 219, 0.04), transparent 64%);
+  background-attachment: fixed;
+  color: var(--text);
+  overflow-x: clip;
+}
+
+html[data-theme="light"] body {
+  background-image:
+    radial-gradient(ellipse 70% 46% at 50% -12%, rgba(255, 255, 255, 0.85), transparent 66%),
+    radial-gradient(ellipse 48% 40% at 85% 96%, rgba(140, 155, 178, 0.08), transparent 64%);
+}
+
+button, input, select, textarea {
+  font: inherit;
+  color: inherit;
+}
+
+code, pre, kbd, .mono {
+  font-family: var(--mono);
+}
+
+strong, b, .tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-border);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--accent-dim);
+  color: var(--text-bright);
+}
+
+.material-symbols-outlined {
+  font-family: 'Material Symbols Outlined' !important;
+  font-weight: 400;
+  font-style: normal;
+  font-size: 20px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 20;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(140, 149, 166, 0.24);
+  border-radius: var(--radius-pill);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(140, 149, 166, 0.42);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --surface: #12141a;
+    --surface-card: #12141a;
+    --surface-calm: #101218;
+    --surface-elevated: #171a22;
+    --surface-header: #12141a;
+    --surface-modal: #14171f;
+    --glass-blur: none;
+    --glass-blur-sm: none;
+  }
+  html[data-theme="light"] {
+    --surface: #ffffff;
+    --surface-card: #ffffff;
+    --surface-calm: #f8f9fb;
+    --surface-elevated: #ffffff;
+    --surface-header: #ffffff;
+    --surface-modal: #ffffff;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

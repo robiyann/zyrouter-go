@@ -1,13 +1,26 @@
-# Zyrouter dashboard design reference
+# Zyrouter Dashboard Design Reference
 
-Use [One More Think’s Liquid Glass UI](https://liquidglass.onemorethink.dev/) as the preferred visual reference for Zyrouter: translucent material, a clear edge, restrained motion, readable system typography, and related light and dark palettes. In light mode, start from the shared cool-tinted palette rather than pure white surfaces.
+Zyrouter uses a **VisionOS / macOS Liquid Glass + Cloudflare Radar** visual language served natively as static HTML, modular CSS (`frontend/css/`), and ES modules (`frontend/ui/`) by the Go gateway—without heavy UI frameworks or React islands.
 
-Zyrouter’s dashboard is native HTML, CSS, and JavaScript served by Go. Use the kit’s components where their behavior is a good fit. Mount React-only controls as narrow, lazy-loaded islands in the existing frontend rather than migrating the dashboard. Preserve keyboard access, focus styling, labels, and status colors.
+## Visual & Token Laws
 
-- **Card:** share the glass surface on standalone cards. Use a lighter bevel and no extra backdrop filter on nested tiles. Keep data rows and form controls readable.
-- **Button and Action Button:** use quiet glass for secondary actions and a tinted primary action. Keep destructive actions distinct.
-- **Tabs and Button Group:** group related choices in a single track. Give the selected item a visible tinted fill without making unselected items look disabled.
-- **Select and Search:** the Usage Ledger Window and Console Provider filters use the official GlassSelect from `frontend-build/glass-select/`. Give the trigger and input the same material and height in a shared filter row. Keep the menu readable over busy content.
-- **Dialog and Toast:** use the same edge treatment with more opaque backing so the message stays legible.
+- **Dark Flagship + Cool Pearl Light Mode:** True obsidian canvas (`#07080B`) with neutral frosted glass surfaces (`rgba(18,20,26,0.58)`) and pure specular highlights; Light mode uses cool pearl (`#F1F3F7`) with frosted white glass.
+- **Achromatic Luxury Restraint:** Pearl-white primary CTAs (`#EDF1F7` dark / `#14171F` light) and translucent frosted glass active pills replace loud blue saturation. Chart strokes use a restrained desaturated steel tone (`#A6BDDB`). Semantic status tokens (`#34C78A` emerald, `#E6A23C` amber, `#E56B6F` red) are strictly reserved for live health/outcomes.
+- **Shape Lock (4 Radii Only):** `999px` (floating nav pills, segmented tracks, status chips), `20px` (primary cards & modals), `14px` (nested tiles & drawers), `10px` (buttons, inputs, native glass select, rows).
+- **Typography:** `Plus Jakarta Sans` (sentence case, `tabular-nums` for metrics, minimum `12px` floor) + `JetBrains Mono` strictly for model IDs, code, and live log streams. Zero ALL-CAPS eyebrow labels, zero emoji UI chrome, single `Material Symbols Outlined` icon library.
+- **Optical Restraint:** Layered CSS radial depth replaces heavy ambient WebGL backgrounds (`liquid-scene.js` removed), reserving GPU budget for 60fps rendering of the **3D Dot-Matrix Atmospheric Globe**. Nested `.card .card` surfaces disable extra backdrop filters.
 
-Use a static frosted fallback on smaller screens; stop the ambient motion when reduced motion is requested and use solid surfaces when reduced transparency is requested. Keep the full Geo canvas and its controls visible without adding height to its compact toolbar. Validate new styles in the local demo before pushing or deploying.
+## Navigation Grammar (HIG-Aligned)
+
+- **Desktop (`>= 960px`):** Floating Liquid Glass Top Navigation Bar (`60px` pill) with 7 always-labelled peer sections (`Overview`, `Topology`, `Routing`, `Access`, `Telemetry`, `Labs`, `System`) + right utility cluster (`⌘K`, live `tok/s` pill, Theme toggle, Sync, single Account button).
+- **In-Page Segmented Sub-Tabs:** `Routing` (`Providers` · `Combos` · `Aliases`), `Access` (`API Keys` · `Account Types` · `Auth Log`), `Telemetry` (`Usage Ledger` · `Console Stream`), `System` (`Proxy Pools` · `Settings`).
+- **Push Detail Stack:** `#provider/<id>` presents an explicit `< Providers` back button.
+- **Mobile (`< 960px`):** Floating Glass Bottom Tab Bar (5 peer targets `>= 44×44px` + safe-area inset) with a `More` sheet covering remaining destinations.
+
+## Visualizations
+
+- **Overview Command Stage:** Full-width Obsidian & Silver **3D Dot-Matrix Globe** (`frontend/topology-map.js`, subtle monochrome atmospheric rim, no toy satellite) with floating glass telemetry HUD and live routes ticker, paired with interactive cubic-Bezier crosshair trend chart (`frontend/ui/telemetry-charts.js`), proportional model share bar, provider health rail, and live SSE stream.
+- **Topology (Panoramic 3D Sacred Timeline + 3D Globe):** Full-width panoramic Spatial Route Inspector defaulting to a dynamic Three.js WebGL **3D Sacred Timeline** engine (`frontend/ui/multiverse-timeline.js`) that auto-discovers N live branches from `/api/topology/map`, `/api/providers?summary=1`, `/api/provider-nodes`, `/api/combos`, and live SSE photons (with full 3D orbit/pan/zoom and click-to-focus camera fly-to), paired with a 1-click **3D Globe** lens switch and a balanced 2-column Request Feed + Selected Trace Detail deck below.
+- **Native Liquid Glass Select:** Unified keyboard-navigable portal select replacing the removed 533KB React `glass-select` bundle.
+
+Respect `prefers-reduced-motion` and `prefers-reduced-transparency` across all surfaces and 3D animations.

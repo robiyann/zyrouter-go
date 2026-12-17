@@ -1,17 +1,17 @@
 const views = {
-  overview: ['WELCOME, ADMIN', 'See the signal.', 'One calm surface for the traffic, health, and policy decisions inside your AI gateway.', 'Refresh connection'],
-  labs: ['MODEL LABS', 'Model Labs', 'Pick a model below to stream answers live through your gateway.', 'Open Model Labs'],
-  providers: ['NODES', 'Provider nodes', 'Manage live connections to your routing fabric.', ''],
-  orchestrator: ['FLOWS', 'Combo orchestrator', 'Compose fallback, round-robin, sticky, and fusion strategies.', 'Create combo'],
-  keys: ['KEYS', 'API key governance', 'Control gateway access with public aliases and provider restrictions.', 'Create API key'],
-  'account-types': ['TIERS', 'Account Types & Users', 'Manage access tiers, model permissions per tier, and verified users.', 'Create Account Type'],
-  topology: ['TOPOLOGY MAP', 'Route Explorer', 'Inspect a request’s model, provider, and outcome. Switch to Geo for approximate locations.', 'Sync requests'],
-  usage: ['LEDGER', 'Usage ledger', 'Inspect token volume and cost from the SQLite rollup.', 'Export ledger'],
-  logs: ['TRACE', 'Stream inspector', 'Observe translator events and request traces as they happen.', 'Connect stream'],
-  authlogs: ['SECURITY', 'Auth log', 'Review dashboard login attempts and rejected admin access.', 'Refresh auth log'],
-  pools: ['POOLS', 'Proxy pools', 'Review deployable proxy pools and their test state.', 'Add pool'],
-  aliases: ['ALIASES', 'Model aliases', 'Map client-facing model names to backend model routes.', 'Create alias'],
-  settings: ['SETUP', 'System settings', 'Configure the gateway without leaving the control plane.', 'Open settings']
+  overview: ['Overview', 'Overview', 'Global gateway routing health, live traffic, and active providers.', 'Sync'],
+  labs: ['Model Labs', 'Model Labs', 'Stream live responses and benchmark models through your gateway.', 'Open Model Labs'],
+  providers: ['Routing / Providers', 'Providers', 'Manage upstream connections, OAuth accounts, and quotas.', ''],
+  orchestrator: ['Routing / Combos', 'Combos', 'Compose fallback, round-robin, sticky, and fusion strategies.', 'Create combo'],
+  keys: ['Access / API Keys', 'API Keys', 'Control gateway access with public aliases and tier permissions.', 'Create API key'],
+  'account-types': ['Access / Account Types', 'Account Types', 'Manage access tiers, model permissions per tier, and verified users.', 'Create account type'],
+  topology: ['Topology', 'Topology', 'Inspect global routes on the 3D globe, live routing flows, and individual request hops.', 'Sync'],
+  usage: ['Telemetry / Usage Ledger', 'Usage Ledger', 'Inspect token volume, latency, and cost from the SQLite rollup.', 'Export ledger'],
+  logs: ['Telemetry / Console Stream', 'Console Stream', 'Observe live translator events and request traces as they arrive.', 'Connect stream'],
+  authlogs: ['Access / Auth Log', 'Auth Log', 'Review dashboard sign-in attempts and rejected admin access.', 'Sync'],
+  pools: ['System / Proxy Pools', 'Proxy Pools', 'Review deployable proxy pools and their health checks.', 'Add pool'],
+  aliases: ['Routing / Aliases', 'Model Aliases', 'Map public model names to upstream provider targets.', 'Create alias'],
+  settings: ['System / Settings', 'Settings', 'Configure gateway behavior, routing security, and appearance.', 'Save settings']
 };
 
 const overview = document.querySelector('#view-overview');
@@ -23,9 +23,8 @@ const apiBase = window.ZYROUTER_API_BASE || '';
 function applyZyrouterVersionLabel(version) {
   const clean = String(version || '').trim().replace(/^v/i, '');
   if (!clean) return;
-  const label = `Zyrouter v${clean}`;
   document.querySelectorAll('#zyrouter-version-badge, .zyrouter-version-text').forEach((el) => {
-    el.textContent = label;
+    el.textContent = el.id === 'zyrouter-version-badge' ? `v${clean}` : `Zyrouter v${clean}`;
   });
 }
 fetch(`${apiBase}/api/version`, { credentials: 'same-origin' })
@@ -321,10 +320,7 @@ function syncThemeUi(mode = getThemeMode()) {
   document.documentElement.dataset.themeMode = mode;
   document.documentElement.dataset.theme = resolved;
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', resolved === 'light' ? '#edf3fc' : '#080b14');
-  if (window.zyLiquidScene && typeof window.zyLiquidScene.setTheme === 'function') {
-    window.zyLiquidScene.setTheme(resolved);
-  }
+  if (meta) meta.setAttribute('content', resolved === 'light' ? '#ecf2fa' : '#060a12');
   const iconEl = document.querySelector('#theme-toggle-icon');
   const labelEl = document.querySelector('#theme-toggle-label');
   if (iconEl) {
@@ -2237,7 +2233,7 @@ const BUILTIN_PROVIDER_CATALOG = [
 const DEFAULT_PROVIDER_IDS = new Set(['antigravity', 'mistral', 'zcode', 'zcode-pass']);
 let KNOWN_PROVIDER_CATALOG = BUILTIN_PROVIDER_CATALOG.filter((provider) => DEFAULT_PROVIDER_IDS.has(provider.id));
 
-function renderProviderIcon(providerId, fallbackEmoji = '🔌') {
+function renderProviderIcon(providerId) {
   let iconName = (providerId || '').toLowerCase();
   const aliasMap = {
     'custom-openai-compatible': 'openai',
@@ -2265,8 +2261,8 @@ function renderProviderIcon(providerId, fallbackEmoji = '🔌') {
   const iconSrc = `/providers/${encodeURIComponent(iconName)}.png?v=2.9.29`;
   return `
     <div class="provider-brand-icon-wrapper">
-      <img src="${iconSrc}" class="provider-brand-icon" alt="${escapeHtml(providerId)}" onerror="this.onerror=null; this.style.display='none'; this.nextElementSibling.style.display='inline-block';" />
-      <span class="fallback-emoji" style="display:none; font-size: 13px; line-height: 1;">${fallbackEmoji}</span>
+      <img src="${iconSrc}" class="provider-brand-icon" alt="${escapeHtml(providerId)}" onerror="this.onerror=null; this.style.display='none'; this.nextElementSibling.style.display='inline-flex';" />
+      <span class="material-symbols-outlined fallback-icon" style="display:none; font-size: 16px;" aria-hidden="true">hub</span>
     </div>
   `;
 }
@@ -8951,7 +8947,16 @@ function computeTopologyViewData(payload = {}) {
 }
 
 
-let topologyExplorerMode = new URLSearchParams(window.location.search).get('view') === 'geo' ? 'geo' : 'route';
+let topologyExplorerMode = (() => {
+  const param = new URLSearchParams(window.location.search).get('view');
+  return param === 'geo' ? 'geo' : 'timeline';
+})();
+let cachedTopologyCombos = [];
+let cachedTopologyProviders = { connections: [], providerStats: {}, enabledBuiltInProviders: [] };
+let cachedTopologyNodes = [];
+let cachedTopologyKeys = [];
+let lastTopologyCatalogFetchAt = 0;
+let topologyTimelineFilter = 'all';
 let topologyGeoObserver;
 function fitTopologyGeoViewport() {
   const panel = document.querySelector('#route-explorer-geo-panel:not([hidden])');
@@ -9135,67 +9140,269 @@ function setTopologyOrbit(enabled) {
   const label = btn.querySelector('span:last-child');
   if (label) label.textContent = topologyAutoOrbit ? 'Orbit on' : 'Orbit off';
 }
+function routeExplorerStandbyDetail(branch) {
+  if (!branch) return routeExplorerDetail(null);
+  const label = branch.providerLabel || branch.providerKey || 'Configured provider';
+  const isCombo = branch.entityType === 'combo';
+  const isAccount = branch.entityType === 'account';
+  const accountsText = isCombo
+    ? `${branch.comboModels?.length || 0} models`
+    : branch.totalAccounts > 0
+      ? `${branch.activeAccounts}/${branch.totalAccounts} active`
+      : (branch.account || 'Ready');
+  const tone = branch.kind === 'pruned' ? 'error' : (branch.activeAccounts > 0 || branch.lastStatus === 'Ready' || branch.lastStatus === 'Active' || isCombo) ? 'ok' : 'unknown';
+  const provTarget = isCombo
+    ? 'orchestrator'
+    : (branch.shortProvider || branch.providerKey)
+      ? `provider/${encodeURIComponent(branch.shortProvider || branch.providerKey)}`
+      : 'providers';
+  const kicker = isCombo ? 'Orchestrated combo' : isAccount ? 'Account pool branch' : 'Configured upstream';
+  const btnLabel = isCombo ? 'Inspect combos' : 'Inspect provider';
+  return `<div class="route-explorer-detail-head">
+      <div><span class="kicker">${kicker}</span><h3>${escapeHtml(label)}</h3><p>${escapeHtml(branch.strategyLabel || 'Configured upstream')} · Ready for live requests</p></div>
+      <span class="route-explorer-badge is-${tone}">${escapeHtml(branch.lastStatus || 'Ready')}</span>
+    </div>
+    <div class="route-explorer-metrics">
+      <div><span>${isCombo ? 'Targets' : 'Accounts'}</span><strong>${escapeHtml(accountsText)}</strong></div>
+      <div><span>Recorded requests</span><strong>${Number(branch.count || 0)}</strong></div>
+      <div><span>${isCombo ? 'Strategy' : 'Endpoint'}</span><strong>${escapeHtml(isCombo ? (branch.strategy || 'fallback') : (branch.model || 'Configured provider'))}</strong></div>
+    </div>
+    <ol class="route-explorer-chain" aria-label="Configured routing path">
+      <li><span class="material-symbols-outlined" aria-hidden="true">hub</span><div><span>Gateway</span><strong>Zyrouter Core → Nexus</strong><small>Static topology synced from real gateway config</small></div></li>
+      <li><span class="material-symbols-outlined" aria-hidden="true">cloud</span><div><span>${isCombo ? 'Combo targets' : 'Upstream'}</span><strong>${escapeHtml(isCombo && branch.comboModels?.length ? branch.comboModels.join(' → ') : label)}</strong><small>Live SSE requests will fire photons along this branch</small></div></li>
+    </ol>
+    <div style="display:flex;justify-content:flex-end;">
+      <button type="button" class="secondary-button" data-open-standby-provider="${escapeHtml(provTarget)}">${btnLabel}</button>
+    </div>`;
+}
+function buildTopologyTimelineSources(payload = latestTopologyMapPayload) {
+  return {
+    events: topologyFilteredRoutes(payload).map(({ ev }) => ev),
+    providers: Array.isArray(payload?.providers) ? payload.providers : [],
+    connections: Array.isArray(cachedTopologyProviders?.connections) ? cachedTopologyProviders.connections : [],
+    providerStats: cachedTopologyProviders?.providerStats || {},
+    enabledBuiltInProviders: Array.isArray(cachedTopologyProviders?.enabledBuiltInProviders) ? cachedTopologyProviders.enabledBuiltInProviders : [],
+    customNodes: Array.isArray(cachedTopologyNodes) ? cachedTopologyNodes : [],
+    combos: Array.isArray(cachedTopologyCombos) ? cachedTopologyCombos : [],
+    apiKeys: Array.isArray(cachedTopologyKeys) ? cachedTopologyKeys : [],
+  };
+}
+async function fetchTopologyCatalogs(force = false) {
+  const now = Date.now();
+  if (!force && lastTopologyCatalogFetchAt && (now - lastTopologyCatalogFetchAt) < 5000) {
+    return false;
+  }
+  lastTopologyCatalogFetchAt = now;
+  const [provRes, nodesRes, combosRes, keysRes] = await Promise.all([
+    request('/api/providers?summary=1&limit=200&offset=0').catch(() => null),
+    request('/api/provider-nodes').catch(() => null),
+    request('/api/combos').catch(() => null),
+    request('/api/keys?page=1&pageSize=50&scope=all').catch(() => null),
+  ]);
+  if (provRes) {
+    cachedTopologyProviders = {
+      connections: Array.isArray(provRes.connections) ? provRes.connections : [],
+      providerStats: provRes.providerStats || {},
+      enabledBuiltInProviders: Array.isArray(provRes.enabledBuiltInProviders) ? provRes.enabledBuiltInProviders : [],
+    };
+  }
+  if (nodesRes) {
+    cachedTopologyNodes = Array.isArray(nodesRes.nodes) ? nodesRes.nodes : (Array.isArray(nodesRes) ? nodesRes : []);
+  }
+  if (combosRes) {
+    cachedTopologyCombos = Array.isArray(combosRes.combos) ? combosRes.combos : (Array.isArray(combosRes) ? combosRes : []);
+  }
+  if (keysRes) {
+    cachedTopologyKeys = Array.isArray(keysRes.keys) ? keysRes.keys : (Array.isArray(keysRes) ? keysRes : []);
+  }
+  return Boolean(provRes || nodesRes || combosRes || keysRes);
+}
+function mountExplorerTimeline(payload = latestTopologyMapPayload) {
+  const canvas = document.querySelector('#multiverse-timeline-canvas');
+  const overlay = document.querySelector('#multiverse-timeline-overlay');
+  const hudRateEl = document.querySelector('#mv-live-rate-hud');
+  if (!canvas || !window.zyMultiverseTimeline) return;
+
+  const selected = topologySelectedRoute(payload);
+  window.zyMultiverseTimeline.mount(canvas, overlay, buildTopologyTimelineSources(payload), {
+    hudRateEl,
+    selectedEvent: selected,
+    onSelectBranch: (branch) => {
+      if (branch?.latestEvent) {
+        topologySelectedKey = topologyEventKey(branch.latestEvent);
+        syncRouteExplorer();
+      } else if (branch) {
+        const detail = document.querySelector('#route-explorer-detail');
+        if (detail) {
+          const html = routeExplorerStandbyDetail(branch);
+          detail.innerHTML = html;
+          detail._routeMarkup = html;
+          const btn = detail.querySelector('[data-open-standby-provider]');
+          if (btn) btn.onclick = () => { window.location.hash = '#' + btn.dataset.openStandbyProvider; };
+        }
+      }
+    }
+  });
+  window.zyMultiverseTimeline.setFilter(topologyTimelineFilter);
+
+  fetchTopologyCatalogs(true).then((updated) => {
+    if (updated && topologyExplorerMode === 'timeline' && window.location.hash.slice(1) === 'topology') {
+      const curPayload = latestTopologyMapPayload || payload;
+      window.zyMultiverseTimeline?.update?.(buildTopologyTimelineSources(curPayload), topologySelectedRoute(curPayload));
+    }
+  }).catch(() => {});
+}
+
 function setTopologyExplorerMode(mode, payload = latestTopologyMapPayload) {
-  const next = mode === 'geo' ? 'geo' : 'route';
-  const switched = next !== topologyExplorerMode;
+  const next = mode === 'geo' ? 'geo' : 'timeline';
   topologyExplorerMode = next;
   const page = document.querySelector('#route-explorer');
   if (!page) return;
-  for (const button of page.querySelectorAll('[data-topology-mode]')) button.setAttribute('aria-pressed', String(button.dataset.topologyMode === next));
-  page.querySelector('#route-explorer-route-panel').hidden = next !== 'route';
-  page.querySelector('#route-explorer-geo-panel').hidden = next !== 'geo';
-  generic.classList.toggle('geo-fit-mode', next === 'geo');
-  topologyGeoObserver?.disconnect();
-  if (next === 'geo') {
-    if (switched) window.scrollTo(0, 0);
-    fitTopologyGeoViewport();
-    if (typeof ResizeObserver !== 'undefined') {
-      topologyGeoObserver ||= new ResizeObserver(fitTopologyGeoViewport);
-      for (const sel of ['.generic-head', '.route-explorer-toolbar', '.route-explorer-geo-note', '.route-explorer-geo-selection', '.topo3d-stats-strip']) {
-        const section = generic.querySelector(sel);
-        if (section) topologyGeoObserver.observe(section);
-      }
-    }
-  }
-  if (next === 'geo' && (switched || !page.dataset.geoMounted)) {
-    page.dataset.geoMounted = 'yes';
-    mountExplorerGlobe(payload);
-  } else if (next === 'route') {
+
+  page.querySelectorAll('[data-topology-mode]').forEach((btn) => {
+    btn.setAttribute('aria-pressed', String(btn.dataset.topologyMode === next));
+  });
+
+  const timelineViewport = page.querySelector('#multiverse-timeline-viewport');
+  const geoViewport = page.querySelector('#topo3d-globe-viewport');
+  const timelineControls = page.querySelector('#mv-timeline-controls');
+  const geoControls = page.querySelector('#topo3d-globe-controls');
+
+  if (timelineViewport) timelineViewport.hidden = next !== 'timeline';
+  if (geoViewport) geoViewport.hidden = next !== 'geo';
+  if (timelineControls) timelineControls.hidden = next !== 'timeline';
+  if (geoControls) geoControls.hidden = next !== 'geo';
+
+  if (next === 'timeline') {
     delete page.dataset.geoMounted;
     window.__pendingTopologyMount = null;
     window.zyTopologyMap?.destroy?.();
+    mountExplorerTimeline(payload);
+  } else {
+    window.zyMultiverseTimeline?.destroy?.();
+    if (!page.dataset.geoMounted) {
+      page.dataset.geoMounted = 'yes';
+      mountExplorerGlobe(payload);
+    }
   }
   syncRouteExplorer(payload);
 }
+
 function renderTopologyMap(payload = {}) {
   latestTopologyMapPayload = payload;
+  const { events, providers, stats, models } = computeTopologyViewData(payload);
+  const isTimeline = topologyExplorerMode !== 'geo';
   return `<div class="route-explorer" id="route-explorer">
-    <div class="route-explorer-toolbar">
-      <div class="route-explorer-tabs" aria-label="Explorer view">
-        <button type="button" data-topology-mode="route" aria-pressed="true"><span class="material-symbols-outlined" aria-hidden="true">alt_route</span> Route</button>
-        <button type="button" data-topology-mode="geo" aria-pressed="false"><span class="material-symbols-outlined" aria-hidden="true">public</span> Geo</button>
+    <div id="route-explorer-geo-panel" class="route-explorer-panel">
+      <div class="topo3d-stats-strip">
+        <article class="card topo3d-stat-card">
+          <span class="stat-kicker">Recent requests</span>
+          <strong class="topo3d-stat-val" id="topo3d-stat-requests">${events.length}</strong>
+        </article>
+        <article class="card topo3d-stat-card">
+          <span class="stat-kicker">Active requests</span>
+          <strong class="topo3d-stat-val" id="topo3d-stat-active">${Number(stats.activeCount || 0)}</strong>
+          <small id="topo3d-sub-active">${providers.filter((p) => p.active > 0).length}/${providers.length} providers active</small>
+        </article>
+        <article class="card topo3d-stat-card">
+          <span class="stat-kicker">Client IPs</span>
+          <strong class="topo3d-stat-val" id="topo3d-stat-ips">${Number(stats.uniqueIPs || 0)}</strong>
+          <small id="topo3d-sub-ips">${Number(stats.resolvedIPCount || 0)} public · ${Number(stats.privateIPCount || 0)} local</small>
+        </article>
+        <article class="card topo3d-stat-card">
+          <span class="stat-kicker">Models</span>
+          <strong class="topo3d-stat-val" id="topo3d-stat-models">${models.length}</strong>
+          <small id="topo3d-sub-models">${events.length} recorded routes</small>
+        </article>
       </div>
-      <span class="route-explorer-live"><i></i> Recent gateway requests</span>
-    </div>
-    <div id="route-explorer-route-panel" class="route-explorer-panel">
-      <div class="route-explorer-grid">
-        <section class="card route-explorer-feed" aria-label="Recent requests">
-          <header><div><span class="kicker">Activity</span><h2>Recent requests</h2></div><small id="route-explorer-count"></small></header>
-          <div class="route-explorer-filters">
-            <select id="route-explorer-model" aria-label="Filter by model"></select>
-            <select id="route-explorer-status" aria-label="Filter by status">
-              <option value="all">All statuses</option><option value="ok">Successful</option><option value="error">Errors</option><option value="unknown">Other</option>
-            </select>
+
+      <div class="topo-unified-grid">
+        <section class="card topo3d-stage-card" aria-label="Interactive routing topology">
+          <div class="topo3d-toolbar">
+            <div class="topo-lens-tabs" aria-label="Topology visualization lens">
+              <button type="button" class="topo-lens-btn" data-topology-mode="timeline" aria-pressed="${isTimeline}">
+                <span class="material-symbols-outlined" aria-hidden="true">hub</span>
+                <span>Sacred Timeline</span>
+              </button>
+              <button type="button" class="topo-lens-btn" data-topology-mode="geo" aria-pressed="${!isTimeline}">
+                <span class="material-symbols-outlined" aria-hidden="true">public</span>
+                <span>3D Globe</span>
+              </button>
+            </div>
+
+            <div class="topo3d-controls">
+              <select id="route-explorer-model" aria-label="Filter routes by model">
+                <option value="all">All models (${models.length})</option>
+                ${models.map((m) => `<option value="${escapeHtml(m)}" ${topologyModelFilter === m ? 'selected' : ''}>${escapeHtml(m)}</option>`).join('')}
+              </select>
+              <select id="route-explorer-status" aria-label="Filter routes by status">
+                <option value="all">All statuses</option>
+                <option value="ok">Successful</option>
+                <option value="error">Errors</option>
+                <option value="unknown">Other</option>
+              </select>
+            </div>
+
+            <div class="topo3d-controls" id="mv-timeline-controls" ${isTimeline ? '' : 'hidden'}>
+              <button type="button" class="secondary-button ${topologyTimelineFilter === 'all' ? 'active' : ''}" data-mv-filter="all">All</button>
+              <button type="button" class="secondary-button ${topologyTimelineFilter === 'failover' ? 'active' : ''}" data-mv-filter="failover">Splits</button>
+              <button type="button" class="secondary-button ${topologyTimelineFilter === 'pruned' ? 'active' : ''}" data-mv-filter="pruned">Pruned</button>
+              <button type="button" class="secondary-button" id="btn-mv-burst">
+                <span class="material-symbols-outlined">bolt</span>
+                <span>Pulse</span>
+              </button>
+              <button type="button" class="secondary-button" id="btn-mv-reset">
+                <span class="material-symbols-outlined">center_focus_strong</span>
+                <span>Reset</span>
+              </button>
+            </div>
+
+            <div class="topo3d-controls" id="topo3d-globe-controls" ${isTimeline ? 'hidden' : ''}>
+              <button type="button" class="secondary-button ${topologyAutoOrbit ? 'active' : ''}" id="btn-topo3d-orbit" aria-pressed="${topologyAutoOrbit}">
+                <span class="material-symbols-outlined">360</span>
+                <span>${topologyAutoOrbit ? 'Orbit on' : 'Orbit off'}</span>
+              </button>
+              <button type="button" class="secondary-button" id="btn-topo3d-replay">
+                <span class="material-symbols-outlined">bolt</span>
+                <span>Replay</span>
+              </button>
+              <button type="button" class="secondary-button" id="btn-topo3d-reset">
+                <span class="material-symbols-outlined">center_focus_strong</span>
+                <span>Reset</span>
+              </button>
+            </div>
           </div>
-          <div id="route-explorer-list" class="route-explorer-list"></div>
+
+          <div class="mv-stage-viewport" id="multiverse-timeline-viewport" ${isTimeline ? '' : 'hidden'}>
+            <canvas id="multiverse-timeline-canvas" aria-label="Sacred Timeline 3D multiverse routing topology"></canvas>
+            <div class="mv-hud-top">
+              <span class="mv-hud-pill"><span class="mv-tag-dot" style="background:#5eead4"></span> Sacred Timeline 3D · Dynamic Live</span>
+              <span class="mv-hud-pill" id="mv-live-rate-hud">${events.length} routes</span>
+            </div>
+            <div id="multiverse-timeline-overlay" class="mv-stage-overlay"></div>
+            <div class="mv-space-hud" aria-hidden="true">Drag to orbit · Shift+drag to pan · Scroll to zoom · Click branch to focus</div>
+          </div>
+
+          <div class="topo3d-viewport" id="topo3d-globe-viewport" ${isTimeline ? 'hidden' : ''}>
+            <canvas id="topology-map-canvas" aria-label="Approximate locations of routed requests"></canvas>
+            <div id="topology-map-overlay" class="topo3d-overlay" aria-hidden="true"></div>
+            <div id="topo3d-live-hud" class="topo3d-live-hud"></div>
+            <div id="topo3d-request-effect" class="topo3d-request-effect" role="status" hidden></div>
+            <div class="topo3d-space-hud" aria-hidden="true">Drag to rotate · Scroll to zoom · Provider regions approximate</div>
+          </div>
         </section>
-        <section class="card route-explorer-detail" id="route-explorer-detail" aria-label="Selected request"></section>
+
+        <div class="topo-inspector-col">
+          <section class="card route-explorer-feed" aria-label="Recent requests">
+            <header>
+              <h2>Recent requests</h2>
+              <small id="route-explorer-count"></small>
+            </header>
+            <div id="route-explorer-list" class="route-explorer-list"></div>
+          </section>
+          <section class="card route-explorer-detail" id="route-explorer-detail" aria-label="Selected request trace"></section>
+        </div>
       </div>
-    </div>
-    <div id="route-explorer-geo-panel" class="route-explorer-panel" hidden>
-      <p class="route-explorer-geo-note"><strong>Location is approximate.</strong> Provider regions are estimates. The map skips pins for local or unresolved clients and never depicts measured network hops.</p>
-      <p id="route-explorer-geo-detail" class="route-explorer-geo-selection"></p>
-      ${renderTopologyGeo(payload)}
     </div>
   </div>`;
 }
@@ -9345,12 +9552,19 @@ function syncTopologyMapInPlace(payload = {}) {
   }
 
   window.zyTopologyMap?.update?.(payload, topologyModelFilter);
+  window.zyMultiverseTimeline?.update?.(
+    buildTopologyTimelineSources(payload),
+    topologySelectedRoute(payload)
+  );
   syncRouteExplorer(payload);
 }
 
 async function refreshTopologyMapInPlace() {
-  const fresh = await request('/api/topology/map').catch(() => null);
-  if (fresh && window.location.hash.slice(1) === 'topology' && document.querySelector('#topo3d-ledger-tbody')) {
+  const [fresh] = await Promise.all([
+    request('/api/topology/map').catch(() => null),
+    fetchTopologyCatalogs(false).catch(() => false),
+  ]);
+  if (fresh && window.location.hash.slice(1) === 'topology' && document.querySelector('#route-explorer')) {
     syncTopologyMapInPlace(fresh);
   }
   return fresh;
@@ -9360,12 +9574,37 @@ function bindTopologyMap(payload = {}) {
   document.querySelectorAll('#route-explorer [data-topology-mode]').forEach((button) => {
     button.onclick = () => setTopologyExplorerMode(button.dataset.topologyMode);
   });
+  document.querySelectorAll('#route-explorer [data-mv-filter]').forEach((button) => {
+    button.onclick = () => {
+      topologyTimelineFilter = button.dataset.mvFilter || 'all';
+      document.querySelectorAll('#route-explorer [data-mv-filter]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.mvFilter === topologyTimelineFilter);
+      });
+      window.zyMultiverseTimeline?.setFilter?.(topologyTimelineFilter);
+    };
+  });
+  const burstBtn = document.querySelector('#btn-mv-burst');
+  if (burstBtn) burstBtn.onclick = () => window.zyMultiverseTimeline?.burstTraffic?.();
+  const mvResetBtn = document.querySelector('#btn-mv-reset');
+  if (mvResetBtn) mvResetBtn.onclick = () => window.zyMultiverseTimeline?.resetCamera?.();
+
   const list = document.querySelector('#route-explorer-list');
   if (list) list.onclick = (e) => {
     const button = e.target.closest('[data-route-key]');
     if (!button) return;
     topologySelectedKey = button.dataset.routeKey;
+    setTopologyOrbit(false);
     syncRouteExplorer();
+    const chosen = topologySelectedRoute();
+    if (chosen) {
+      if (topologyExplorerMode === 'timeline') {
+        window.zyMultiverseTimeline?.selectByEvent?.(chosen);
+        window.zyMultiverseTimeline?.pulseRequest?.(chosen);
+      } else {
+        window.zyTopologyMap?.setSelectedRoute?.(topologyGeography(chosen), true);
+        showTopologyRequestEffect(chosen, true);
+      }
+    }
   };
   for (const filter of document.querySelectorAll('#route-explorer-model, #topo3d-model-filter')) {
     filter.onchange = () => {
@@ -9376,7 +9615,15 @@ function bindTopologyMap(payload = {}) {
   const status = document.querySelector('#route-explorer-status');
   if (status) {
     status.value = topologyRouteStatusFilter;
-    status.onchange = () => { topologyRouteStatusFilter = status.value; syncRouteExplorer(); };
+    status.onchange = () => {
+      topologyRouteStatusFilter = status.value;
+      syncRouteExplorer();
+      const curPayload = latestTopologyMapPayload || payload;
+      window.zyMultiverseTimeline?.update?.(
+        buildTopologyTimelineSources(curPayload),
+        topologySelectedRoute(curPayload)
+      );
+    };
   }
   const orbit = document.querySelector('#btn-topo3d-orbit');
   if (orbit) orbit.onclick = () => setTopologyOrbit(!topologyAutoOrbit);
@@ -13323,6 +13570,7 @@ function closeTransientModals() {
 
 function setView(name) {
   closeTransientModals();
+  window.scrollTo({ top: 0, behavior: 'auto' });
   window.location.hash = name;
   const baseName = name.startsWith('provider/') ? 'providers' : name;
   if (baseName !== 'topology') {
@@ -13330,13 +13578,16 @@ function setView(name) {
     generic.classList.remove('geo-fit-mode');
     window.__pendingTopologyMount = null;
     window.zyTopologyMap?.destroy?.();
+    window.zyMultiverseTimeline?.destroy?.();
   }
   const data = views[baseName] || views.overview;
   document.querySelectorAll('.dock-item').forEach((item) => item.classList.toggle('active', item.dataset.view === baseName));
+  window.zyNavShell?.sync?.(name);
   overview.classList.toggle('hidden', name !== 'overview');
   generic.classList.toggle('hidden', name === 'overview');
   generic.classList.toggle('labs-mode', name === 'labs');
-  breadcrumb.textContent = name.startsWith('provider/') ? `PROVIDER / ${name.split('/')[1].toUpperCase()}` : data[0];
+  generic.classList.toggle('topology-mode', name === 'topology');
+  breadcrumb.textContent = name.startsWith('provider/') ? `Providers / ${name.split('/')[1]}` : data[0];
   if (name !== 'overview') {
     document.querySelector('#generic-title').textContent = data[1];
     document.querySelector('#generic-subtitle').textContent = data[2];
@@ -13346,12 +13597,13 @@ function setView(name) {
       genericActionBtn.style.display = (baseName === 'providers' || name.startsWith('provider/')) ? 'none' : '';
     }
     const actionIcon = document.querySelector('#generic-action-button .material-symbols-outlined');
-    if (actionIcon) actionIcon.textContent = baseName === 'topology' ? 'refresh' : 'add';
+    if (actionIcon) actionIcon.textContent = (baseName === 'topology' || baseName === 'authlogs') ? 'refresh' : 'add';
     renderView(name);
   } else {
     loadOverview();
   }
 }
+window.zyNavigateToView = setView;
 let isLoadingOverview = false;
 let meshProviderSignature = '';
 let meshProviderSyncTimer = null;
@@ -13887,10 +14139,9 @@ function renderOverviewTrendChart(usagePayload = {}, metric = overviewTrendMetri
   const signature = JSON.stringify(series);
   if (container.dataset.trendSignature === signature) return;
   container.dataset.trendSignature = signature;
-  const focusedBucket = container.contains(document.activeElement) ? document.activeElement.dataset.trendBucket : null;
   const noun = series.metric === 'requests' ? 'requests' : 'tokens';
   const exact = (value) => new Intl.NumberFormat('en-US').format(value);
-  const range = series.bucket === 'days' ? 'Daily · UTC' : 'Hourly · WIB';
+  const range = series.bucket === 'days' ? 'Daily rollup (UTC)' : 'Hourly intervals (WIB)';
   const summaryEl = document.querySelector('#overview-trend-summary');
   const unitEl = document.querySelector('#overview-trend-unit');
   const rangeEl = document.querySelector('#overview-trend-range');
@@ -13902,42 +14153,8 @@ function renderOverviewTrendChart(usagePayload = {}, metric = overviewTrendMetri
   if (rangeEl) rangeEl.textContent = !series.items.length ? 'No data yet'
     : series.items.length === 1 ? 'One recorded interval' : range;
   container.dataset.trendMetric = series.metric;
-  if (!series.items.length) {
-    container.innerHTML = '<p class="bento-trend-empty">Traffic will appear here after the first request.</p>';
-    return;
-  }
-  const peak = Math.max(1, ...series.items.map((item) => item.value));
-  const pointLabel = (item) => `${item.detail || item.label}: ${exact(item.value)} ${noun}`;
-  const first = series.items[0];
-  const last = series.items.at(-1);
-  container.innerHTML = `
-    <div class="bento-trend-plot">
-      <div class="bento-trend-columns" style="--trend-columns:${series.items.length}" role="group" aria-label="${range}">
-        ${series.items.map((item, i) => `
-          <button type="button" class="bento-trend-point${i === series.items.length - 1 ? ' is-latest' : ''}"
-            data-trend-index="${i}" data-trend-bucket="${escapeHtml(item.detail || item.label)}" aria-label="${escapeHtml(pointLabel(item))}">
-            <span aria-hidden="true" style="--trend-height:${Math.max(0, item.value / peak * 100).toFixed(2)}%"></span>
-          </button>`).join('')}
-      </div>
-    </div>
-    <div class="bento-trend-foot">
-      <span>${escapeHtml(first.detail || first.label)}</span>
-      <span class="bento-trend-reading" aria-hidden="true">${escapeHtml(`Latest · ${exact(last.value)} ${noun}`)}</span>
-      ${first !== last ? `<span>${escapeHtml(last.detail || last.label)}</span>` : ''}
-    </div>
-  `;
-  const reading = container.querySelector('.bento-trend-reading');
-  const latestText = reading.textContent;
-  for (const point of container.querySelectorAll('[data-trend-index]')) {
-    const show = () => { reading.textContent = pointLabel(series.items[Number(point.dataset.trendIndex)]); };
-    point.addEventListener('focus', show);
-    point.addEventListener('click', show);
-    point.addEventListener('pointerenter', show);
-    point.addEventListener('blur', () => { reading.textContent = latestText; });
-    point.addEventListener('pointerleave', () => {
-      if (document.activeElement !== point) reading.textContent = latestText;
-    });
-    if (focusedBucket && focusedBucket === point.dataset.trendBucket) point.focus({ preventScroll: true });
+  if (window.zyTelemetryCharts?.renderTrend) {
+    window.zyTelemetryCharts.renderTrend(container, series);
   }
 }
 
@@ -13993,56 +14210,29 @@ function renderOverviewBarChart(usagePayload = {}) {
   const container = document.querySelector('#overview-bar-chart');
   if (!container) return;
   const titleEl = document.querySelector('#overview-bar-title');
-  const series = buildOverviewBarSeries(usagePayload);
-
-  if (titleEl) titleEl.textContent = series.mode === 'models' ? 'Top Models' : 'Daily Requests';
-
-  if (series.mode === 'empty' || series.items.length === 0) {
-    container.classList.add('is-empty');
-    container.innerHTML = `<div class="bento-empty-hint">No volume yet</div>`;
-    return;
+  if (titleEl) titleEl.textContent = 'Model & provider share';
+  if (window.zyTelemetryCharts?.renderShare) {
+    window.zyTelemetryCharts.renderShare(container, usagePayload);
   }
-
-  container.classList.remove('is-empty');
-  container.style.setProperty('--bar-cols', String(series.items.length));
-  const maxVal = Math.max(...series.items.map((item) => item.value), 0);
-  const denom = maxVal > 0 ? maxVal : 1;
-  let peakIdx = 0;
-  series.items.forEach((item, idx) => {
-    if (item.value > series.items[peakIdx].value) peakIdx = idx;
-  });
-
-  container.innerHTML = series.items.map((item, idx) => {
-    const pct = item.value > 0 ? Math.max(10, Math.round((item.value / denom) * 100)) : 4;
-    const isPeak = idx === peakIdx && item.value > 0;
-    return `
-      <div class="bento-bar-col ${isPeak ? 'is-peak' : ''}" title="${escapeHtml(item.fullLabel)}: ${item.value.toLocaleString('en-US')} requests">
-        <span class="bento-bar-val">${escapeHtml(formatTokenCount(item.value))}</span>
-        <div class="bento-bar-track">
-          <div class="bento-bar-fill" style="height:${pct}%;"></div>
-        </div>
-        <span class="bento-bar-label">${escapeHtml(item.label)}</span>
-      </div>
-    `;
-  }).join('');
 }
 
 function renderOverviewProviderHealthTable(providersList = []) {
   const list = document.querySelector('#overview-provider-health-table');
   if (!list) return;
   if (providersList.length === 0) {
-    list.innerHTML = `<div class="bento-empty-hint">No configured upstream providers</div>`;
+    list.innerHTML = `<div class="zy-chart-empty">No configured upstream providers</div>`;
     return;
   }
   list.innerHTML = providersList.map((p) => {
     const isOnline = p.active > 0;
     const isFree = !isOnline && p.isPublic;
     const statusClass = isOnline ? 'online' : (isFree ? 'free' : 'offline');
-    const statusLabel = isOnline ? 'Online' : (isFree ? 'Free' : 'Offline');
-    const ratioLabel = isFree ? 'Public' : `${p.active}/${Math.max(p.total, p.active)}`;
+    const statusLabel = isOnline ? 'Optimal' : (isFree ? 'Public' : 'Idle');
+    const ratioLabel = isFree ? 'Free' : `${p.active}/${Math.max(p.total, p.active)}`;
     return `
       <button type="button" class="bento-health-row" data-health-provider-id="${escapeHtml(p.provId)}">
         <span class="bento-health-left">
+          <span class="bento-health-dot ${statusClass}" aria-hidden="true"></span>
           <span class="bento-health-icon">${renderProviderIcon(p.iconKey || p.provId)}</span>
           <span class="bento-health-name">${escapeHtml(p.name)}</span>
         </span>
@@ -14110,23 +14300,39 @@ function renderOverviewRoutingHealth(source) {
   write('#hero-stat-last', latest ? ` ${latest.model || latest.alias || latest.provider || 'Request'} (${topologyStatus(latest).label})`.trim() : 'No recent request');
 
   const issues = document.querySelector('#overview-routing-issues');
-  if (!issues) return;
-  const summary = !available ? 'Request history unavailable.' : !rows.length ? 'No requests recorded yet.' :
-    errors.length ? ` ${errors.length} of ${rows.length} recent requests failed.`.trim() :
-      unknown ? ` No known errors in ${rows.length - unknown} classified requests. ${unknown} without a recorded outcome.`.trim() :
-      ` No errors in the last ${rows.length} requests.`.trim();
-  write('#overview-issues-summary', summary);
-  const list = document.querySelector('#overview-issues-list');
-  if (!list) return;
-  const markup = errors.slice(0, 3).map(({ request, status }) => `<li class="overview-issue-row">
-      <div><strong>${escapeHtml(request.model || 'Model not recorded')}</strong><small>${escapeHtml(request.provider || 'Provider not recorded')}${request.timestamp ? ' · ' + escapeHtml(formatWIBTime(request.timestamp)) : ''}</small></div>
-      <span class="route-explorer-badge is-error">${escapeHtml(status.label)}</span>
-    </li>`).join('');
-  if (list._overviewMarkup !== markup) {
-    list.innerHTML = markup;
-    list._overviewMarkup = markup;
+  if (issues) {
+    const summary = !available ? 'Request history unavailable.' : !rows.length ? 'No requests recorded yet.' :
+      errors.length ? `${errors.length} of ${rows.length} recent requests failed.` :
+        unknown ? `No known errors in ${rows.length - unknown} classified requests.` :
+        `All ${rows.length} recent routes healthy.`;
+    issues.classList.toggle('has-issues', errors.length > 0);
+    const dot = document.querySelector('#overview-issues-dot');
+    if (dot) {
+      dot.classList.toggle('amber', errors.length > 0);
+      dot.classList.toggle('emerald', errors.length === 0);
+    }
+    write('#overview-issues-summary', summary);
+    const list = document.querySelector('#overview-issues-list');
+    if (list) {
+      const markup = errors.slice(0, 3).map(({ request, status }) => `<li class="overview-issue-row">
+          <div><strong>${escapeHtml(request.model || 'Model not recorded')}</strong><small>${escapeHtml(request.provider || 'Provider not recorded')}${request.timestamp ? ' · ' + escapeHtml(formatWIBTime(request.timestamp)) : ''}</small></div>
+          <span class="route-explorer-badge is-error">${escapeHtml(status.label)}</span>
+        </li>`).join('');
+      if (list._overviewMarkup !== markup) {
+        list.innerHTML = markup;
+        list._overviewMarkup = markup;
+      }
+      list.hidden = !errors.length;
+    }
   }
-  list.hidden = !errors.length;
+
+  const heroRoutesEl = document.querySelector('#overview-live-routes');
+  if (heroRoutesEl && window.zyTelemetryCharts?.renderHeroRoutes) {
+    window.zyTelemetryCharts.renderHeroRoutes(heroRoutesEl, rows, (req) => {
+      topologySelectedKey = topologyEventKey(req);
+      setView('topology');
+    });
+  }
 }
 
 async function loadOverview() {
@@ -14137,13 +14343,23 @@ async function loadOverview() {
   }
   isLoadingOverview = true;
   try {
-    const [providerPayload, usagePayload, nodesPayload, systemPayload] = await Promise.all([
+    const [providerPayload, usagePayload, nodesPayload, systemPayload, topoPayload] = await Promise.all([
       request('/api/providers?summary=1').catch(() => ({ connections: [] })),
       request('/api/usage/stats?period=all&days=all').catch(() => ({})),
       request('/api/provider-nodes').catch(() => ({ nodes: [] })),
-      request('/api/system/overview').catch(() => ({}))
+      request('/api/system/overview').catch(() => ({})),
+      request('/api/topology/map').catch(() => ({}))
     ]);
     updateSystemOverview(systemPayload);
+    const overviewGlobeCanvas = document.querySelector('#overview-globe-canvas');
+    if (overviewGlobeCanvas && window.zyTopologyMap?.mountOverview) {
+      latestTopologyMapPayload = topoPayload || latestTopologyMapPayload || {};
+      window.zyTopologyMap.mountOverview(
+        overviewGlobeCanvas,
+        document.querySelector('#overview-globe-overlay'),
+        latestTopologyMapPayload
+      );
+    }
     const providers = providerPayload.connections || [];
     const customNodes = nodesPayload.nodes || [];
     const providerStats = providerPayload.stats || providerPayload.providerStats || {};
@@ -14199,6 +14415,8 @@ async function loadOverview() {
         ? `${active} in-flight request(s) · observed rate`
         : 'Observed live tok/s over recent completed requests';
     }
+    const topbarTokEl = document.querySelector('#topbar-tok-rate');
+    if (topbarTokEl) topbarTokEl.textContent = observedTokRate;
 
     updateHeaderLiveDate();
     bindOverviewTrendToggle();
@@ -14248,7 +14466,9 @@ async function loadOverview() {
       heroStatTok.textContent = totalToksNum >= 1000 ? `${(totalToksNum / 1000).toFixed(1)}K tok` : `${totalToksNum} tok`;
     }
     if (heroStatKeys) {
-      const activeKeysCount = Array.isArray(keysPayload?.keys) ? keysPayload.keys.filter((k) => Number(k.isActive) !== 0).length : 0;
+      const activeKeysCount = (typeof keysPayload !== 'undefined' && Array.isArray(keysPayload?.keys))
+        ? keysPayload.keys.filter((k) => Number(k.isActive) !== 0).length
+        : 0;
       heroStatKeys.textContent = `${activeKeysCount} Gateway Key${activeKeysCount === 1 ? '' : 's'}`;
     }
 
@@ -15191,9 +15411,20 @@ function startStream(path, onMessage) {
 }
 document.addEventListener('click', (event) => {
   const trigger = event.target.closest('[data-view]');
-  if (trigger) {
-    setView(trigger.dataset.view);
+  if (!trigger) return;
+  const navGroup = trigger.dataset.navGroup;
+  if (navGroup && window.zyNavShell) {
+    const currentHash = window.location.hash.slice(1) || 'overview';
+    const currentGroup = window.zyNavShell.resolveGroup(currentHash);
+    if (navGroup === currentGroup) {
+      // HIG Law #5: re-tapping active peer tab returns to its root sub-view
+      setView(trigger.dataset.view);
+    } else {
+      setView(window.zyNavShell.getLastSubView(navGroup));
+    }
+    return;
   }
+  setView(trigger.dataset.view);
 });
 document.querySelector('.strip-action')?.addEventListener('click', (event) => event.currentTarget.closest('.connection-strip').remove());
 document.querySelector('#refresh-button')?.addEventListener('click', loadOverview);
@@ -15239,17 +15470,19 @@ startStream('/api/usage/stream', (payload) => {
   const streamRecent = Array.isArray(payload.recentRequests) && payload.recentRequests.length > 0
     ? payload.recentRequests
     : (cachedUsagePayload?.recentRequests || []);
+  const computedTokRate = computeObservedTokenRate(streamRecent, active);
   const tokRateEl = document.querySelector('#realtime-tok-rate');
   if (tokRateEl) {
-    tokRateEl.textContent = computeObservedTokenRate(streamRecent, active);
+    tokRateEl.textContent = computedTokRate;
+  }
+  const topbarTokEl = document.querySelector('#topbar-tok-rate');
+  if (topbarTokEl) {
+    topbarTokEl.textContent = computedTokRate;
   }
   if (Array.isArray(payload.recentRequests) && payload.recentRequests.length) {
     renderOverviewRoutingHealth([...payload.recentRequests, ...(lastOverviewUsagePayload?.recentRequests || [])]);
   }
   updateMeshRealtimeState(payload.activeRequests || []);
-  if ((active > 0 || (Array.isArray(payload.recentRequests) && payload.recentRequests.length > 0)) && window.zyLiquidScene) {
-    window.zyLiquidScene.pulse('info');
-  }
 
   const hadStreamInitialized = meshStreamInitialized;
   meshStreamInitialized = true;
@@ -15271,7 +15504,12 @@ startStream('/api/usage/stream', (payload) => {
           seenMeshStreamRequestIds.delete(oldest);
         }
         triggerMeshCompletionPulse(topReq);
-        if (window.location.hash.slice(1) === 'topology') {
+        const curHash = window.location.hash.slice(1) || 'overview';
+        if (curHash === 'overview') {
+          window.zyTopologyMap?.pulseOverviewRequest?.(topReq);
+        }
+        if (curHash === 'topology') {
+          window.zyMultiverseTimeline?.pulseRequest?.(topReq);
           clearTimeout(topologyRefreshTimer);
           const generation = ++topologyRefreshGeneration;
           topologyRefreshTimer = setTimeout(async () => {
@@ -15456,6 +15694,7 @@ startMeshProviderSync();
     window.removeEventListener('scroll', onScroll, true);
     window.removeEventListener('resize', closeActivePortal);
     wrap.classList.remove('open');
+    wrap.querySelector('.zy-select-trigger')?.setAttribute('aria-expanded', 'false');
     menu.remove();
     activePortal = null;
   };
@@ -15465,21 +15704,6 @@ startMeshProviderSync();
     if (selectEl.multiple || selectEl.dataset.nativeSelect === 'true') return;
     if (selectEl.dataset.zySelectEnhanced === '1') return;
     if (selectEl.closest('.zy-select-wrap')) return;
-
-    const officialLabel = selectEl.matches('#usage-filters select[name="days"]') ? 'Window' :
-      selectEl.matches('#console-provider-filter') ? 'Provider' : '';
-    if (officialLabel && selectEl.dataset.zyOfficialFallback !== '1') {
-      if (selectEl.dataset.zyOfficialPending === '1') return;
-      selectEl.dataset.zyOfficialPending = '1';
-      const fallback = () => {
-        selectEl.dataset.zyOfficialFallback = '1';
-        if (selectEl.isConnected) enhanceSelectElement(selectEl);
-      };
-      import('./vendor/glass-select.bundle.js?v=2').then(({ mountGlassSelect }) => {
-        if (selectEl.isConnected) mountGlassSelect(selectEl, officialLabel, fallback);
-      }).catch(fallback);
-      return;
-    }
 
     selectEl.dataset.zySelectEnhanced = '1';
 
@@ -15492,7 +15716,9 @@ startMeshProviderSync();
     const trigger = document.createElement('button');
     trigger.type = 'button';
     trigger.className = 'zy-select-trigger';
-    trigger.innerHTML = `<span class="zy-select-label"></span><span class="zy-select-caret">&#9662;</span>`;
+    trigger.setAttribute('aria-haspopup', 'listbox');
+    trigger.setAttribute('aria-expanded', 'false');
+    trigger.innerHTML = `<span class="zy-select-label"></span><span class="zy-select-caret" aria-hidden="true">&#9662;</span>`;
 
     const labelSpan = trigger.querySelector('.zy-select-label');
 
@@ -15542,13 +15768,14 @@ startMeshProviderSync();
         searchInput = document.createElement('input');
         searchInput.type = 'text';
         searchInput.className = 'zy-select-portal-search';
-        searchInput.placeholder = 'Cari...';
+        searchInput.placeholder = 'Filter options…';
         searchWrap.appendChild(searchInput);
         menu.appendChild(searchWrap);
       }
 
       const listEl = document.createElement('div');
       listEl.className = 'zy-select-portal-list';
+      listEl.setAttribute('role', 'listbox');
       menu.appendChild(listEl);
 
       const renderOptions = (q = '') => {
@@ -15564,16 +15791,19 @@ startMeshProviderSync();
           count++;
           const btn = document.createElement('button');
           btn.type = 'button';
+          btn.setAttribute('role', 'option');
           const isSelected = opt.index === selectEl.selectedIndex;
-          btn.className = `zy-select-portal-opt${isSelected ? ' selected' : ''}`;
+          btn.setAttribute('aria-selected', String(isSelected));
+          btn.className = `zy-select-option zy-select-portal-opt${isSelected ? ' selected' : ''}`;
           btn.disabled = Boolean(opt.disabled);
-          btn.innerHTML = `<span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(text)}</span>${isSelected ? '<span class="alias-combo-check">&#10003;</span>' : ''}`;
+          btn.innerHTML = `<span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(text)}</span>${isSelected ? '<span class="material-symbols-outlined" style="font-size:16px;" aria-hidden="true">check</span>' : ''}`;
           btn.onclick = () => {
             if (opt.disabled) return;
             const changed = selectEl.value !== opt.value;
             selectEl.value = opt.value;
             syncTrigger();
             closeActivePortal();
+            trigger.focus();
             if (changed) {
               selectEl.dispatchEvent(new Event('change', { bubbles: true }));
               selectEl.dispatchEvent(new Event('input', { bubbles: true }));
@@ -15601,7 +15831,7 @@ startMeshProviderSync();
         if (count === 0) {
           const empty = document.createElement('div');
           empty.className = 'alias-combo-empty';
-          empty.textContent = 'Tidak ada pilihan cocok';
+          empty.textContent = 'No matching options';
           listEl.appendChild(empty);
         }
       };
@@ -15609,6 +15839,7 @@ startMeshProviderSync();
       renderOptions('');
       document.body.appendChild(menu);
       wrap.classList.add('open');
+      trigger.setAttribute('aria-expanded', 'true');
 
       const rect = trigger.getBoundingClientRect();
       const menuWidth = Math.max(rect.width, 200);
@@ -15639,6 +15870,27 @@ startMeshProviderSync();
         if (ev.key === 'Escape') {
           ev.stopPropagation();
           closeActivePortal();
+          trigger.focus();
+          return;
+        }
+        if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+          const items = Array.from(listEl.querySelectorAll('.zy-select-option:not(:disabled)'));
+          if (!items.length) return;
+          ev.preventDefault();
+          const curIdx = items.findIndex((b) => b.classList.contains('is-focused'));
+          const nextIdx = ev.key === 'ArrowDown'
+            ? (curIdx < items.length - 1 ? curIdx + 1 : 0)
+            : (curIdx > 0 ? curIdx - 1 : items.length - 1);
+          items.forEach((b, i) => b.classList.toggle('is-focused', i === nextIdx));
+          items[nextIdx].scrollIntoView({ block: 'nearest' });
+          return;
+        }
+        if (ev.key === 'Enter') {
+          const focused = listEl.querySelector('.zy-select-option.is-focused:not(:disabled)');
+          if (focused) {
+            ev.preventDefault();
+            focused.click();
+          }
         }
       };
       const onScroll = (ev) => {

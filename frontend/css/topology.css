@@ -1,0 +1,743 @@
+/* ==========================================================================
+   Zyrouter Unified Spatial Route Inspector (Topology)
+   - Top (100% Panoramic): Three.js 3D Sacred Timeline / Obsidian 3D Globe
+   - Bottom (2-Column Deck): Filterable Live Request Feed + Selected Trace Detail
+   ========================================================================== */
+
+/* Hide redundant page header card on Topology so 3D Sacred Timeline rises straight to the top */
+#view-generic.topology-mode {
+  gap: 10px;
+}
+
+#view-generic.topology-mode .zy-section-bar {
+  display: none;
+}
+
+.route-explorer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Compact Single-Row Inline Telemetry Strip (~42px height instead of bulky KPI cards) */
+.topo3d-stats-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0;
+  border-radius: var(--radius-tile);
+  background: var(--surface-card);
+  border: 1px solid var(--line);
+  backdrop-filter: var(--glass-blur-sm);
+  -webkit-backdrop-filter: var(--glass-blur-sm);
+  overflow: hidden;
+}
+
+.topo3d-stat-card {
+  padding: 9px 14px;
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.topo3d-stat-card + .topo3d-stat-card {
+  border-left: 1px solid var(--line-subtle) !important;
+}
+
+.topo3d-stat-card .stat-kicker {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  order: 2;
+}
+
+.topo3d-stat-val {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-bright);
+  line-height: 1.1;
+  order: 1;
+}
+
+.topo3d-stat-card small {
+  font-size: 12px;
+  color: var(--muted);
+  order: 3;
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+/* Panoramic Full-Width Stage + 2-Column Telemetry Deck */
+.topo-unified-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+.topo3d-stage-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: clamp(540px, 74dvh, 780px);
+}
+
+.topo3d-toolbar {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.topo3d-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.topo3d-controls .secondary-button {
+  height: 34px;
+  padding: 0 11px;
+  font-size: 12px;
+}
+
+.topo3d-controls .zy-select-wrap {
+  min-width: 132px;
+}
+
+.topo3d-controls .zy-select-trigger {
+  min-height: 34px;
+  font-size: 12px;
+}
+
+.topo3d-viewport {
+  position: relative;
+  flex: 1;
+  min-height: clamp(500px, 62dvh, 700px);
+  background: radial-gradient(ellipse 64% 68% at 50% 52%, rgba(255, 255, 255, 0.035), transparent 72%);
+  overflow: hidden;
+}
+
+html[data-theme="light"] .topo3d-viewport {
+  background: radial-gradient(ellipse 64% 68% at 50% 52%, rgba(15, 18, 26, 0.025), transparent 72%);
+}
+
+.topo3d-viewport canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+}
+
+.topo3d-viewport canvas:active {
+  cursor: grabbing;
+}
+
+.topo3d-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.topo3d-pin {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-modal);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-popover);
+  color: var(--text-bright);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  backdrop-filter: var(--glass-blur-sm);
+  -webkit-backdrop-filter: var(--glass-blur-sm);
+}
+
+.topo3d-pin::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--text-bright);
+}
+
+.topo3d-pin.is-provider::before {
+  background: var(--emerald);
+}
+
+.topo3d-pin.is-error::before {
+  background: var(--danger);
+}
+
+.topo3d-live-hud {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.topo3d-hud-pill {
+  padding: 6px 11px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-modal);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  backdrop-filter: var(--glass-blur-sm);
+  -webkit-backdrop-filter: var(--glass-blur-sm);
+}
+
+.topo3d-request-effect {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 5;
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-modal);
+  border: 1px solid var(--line-strong);
+  color: var(--text-bright);
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: var(--shadow-popover);
+}
+
+.topo3d-request-effect[data-tone="error"] {
+  border-color: var(--danger-border);
+  color: var(--danger-text);
+}
+
+.topo3d-space-hud {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 5px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-modal);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+/* ---------- Sacred Timeline (Braided Multiverse Stage) ---------- */
+
+.topo-lens-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.topo-lens-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-input);
+  border: 1px solid var(--line);
+}
+
+.topo-lens-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+
+.topo-lens-btn:hover {
+  color: var(--text-bright);
+  background: var(--glass-pill-bg);
+}
+
+.topo-lens-btn[aria-pressed="true"] {
+  background: var(--glass-active-bg);
+  border-color: var(--glass-active-border);
+  color: var(--text-bright);
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 var(--glass-specular-top);
+}
+
+.topo-lens-btn .material-symbols-outlined {
+  font-size: 17px;
+}
+
+.mv-stage-viewport {
+  position: relative;
+  flex: 1;
+  min-height: clamp(500px, 62dvh, 700px);
+  background:
+    radial-gradient(ellipse 56% 52% at 14% 78%, rgba(78, 92, 138, 0.24) 0%, rgba(16, 18, 28, 0.45) 42%, transparent 74%),
+    radial-gradient(ellipse 68% 64% at 54% 48%, rgba(28, 26, 44, 0.28) 0%, #030407 78%);
+  background-color: #030407;
+  overflow: hidden;
+}
+
+.mv-stage-viewport[hidden],
+.topo3d-viewport[hidden],
+.topo3d-controls[hidden] {
+  display: none !important;
+}
+
+.mv-stage-viewport canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+  touch-action: none;
+}
+
+.mv-stage-viewport canvas:active {
+  cursor: grabbing;
+}
+
+.mv-space-hud {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 4;
+  padding: 5px 13px;
+  border-radius: var(--radius-pill);
+  background: rgba(7, 8, 12, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: rgba(214, 222, 236, 0.74);
+  font-size: 12px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.mv-stage-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.mv-hud-top {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  right: 14px;
+  z-index: 4;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  pointer-events: none;
+  gap: 8px;
+}
+
+.mv-hud-pill {
+  padding: 5px 11px;
+  border-radius: var(--radius-pill);
+  background: rgba(7, 8, 12, 0.66);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: rgba(238, 242, 250, 0.90);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.mv-tag {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  background: rgba(8, 9, 14, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow:
+    0 12px 28px rgba(0, 0, 0, 0.62),
+    inset 0 1px 0 rgba(255, 255, 255, 0.20);
+  backdrop-filter: blur(14px) saturate(130%);
+  -webkit-backdrop-filter: blur(14px) saturate(130%);
+  color: #f4f6fb;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 150ms ease, background 150ms ease, transform 150ms ease, opacity 180ms ease;
+}
+
+.mv-tag:hover,
+.mv-tag.selected {
+  background: rgba(18, 20, 28, 0.88);
+  border-color: rgba(235, 242, 255, 0.56);
+  transform: translate(-50%, -50%) scale(1.03);
+}
+
+.mv-tag.dimmed {
+  opacity: 0.24;
+}
+
+.mv-tag.is-core {
+  background: rgba(12, 13, 19, 0.82);
+  border-color: rgba(235, 242, 255, 0.34);
+}
+
+.mv-tag.is-pruned {
+  border-color: rgba(251, 113, 133, 0.48);
+}
+
+.mv-tag.is-failover {
+  border-color: rgba(245, 196, 105, 0.48);
+}
+
+.mv-tag.is-standby {
+  background: rgba(9, 10, 15, 0.58);
+  border-style: dashed;
+  border-color: rgba(175, 188, 210, 0.26);
+  color: rgba(220, 228, 242, 0.80);
+}
+
+.mv-tag-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  flex-shrink: 0;
+}
+
+.mv-tag-title {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.mv-tag-title.mono {
+  font-family: var(--mono);
+}
+
+.mv-tag-meta {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: rgba(206, 222, 248, 0.76);
+}
+
+.mv-empty-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(210, 224, 248, 0.68);
+  font-size: 13px;
+}
+
+/* Bottom 2-Column Telemetry Deck: Live Request Feed + Selected Trace Detail */
+.topo-inspector-col {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 16px;
+  min-width: 0;
+  align-items: start;
+}
+
+.route-explorer-feed {
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.route-explorer-feed > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.route-explorer-feed h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
+  color: var(--text-bright);
+}
+
+.route-explorer-feed > header small {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.route-explorer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.route-explorer-request {
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: var(--radius-control);
+  border: 1px solid transparent;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+  color: var(--text);
+  transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+
+.route-explorer-request:hover {
+  background: var(--surface-subtle);
+}
+
+.route-explorer-request[aria-pressed="true"] {
+  background: var(--glass-active-bg);
+  border-color: var(--glass-active-border);
+}
+
+.route-explorer-request strong {
+  display: block;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-bright);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.route-explorer-request > span:first-child {
+  min-width: 0;
+  flex: 1;
+}
+
+.route-explorer-request span small {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.route-explorer-row-metrics {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.route-explorer-row-metrics small {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.route-explorer-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.route-explorer-badge.is-ok {
+  background: var(--emerald-dim);
+  color: var(--emerald);
+}
+
+.route-explorer-badge.is-error {
+  background: var(--rose-dim);
+  color: var(--danger-text);
+}
+
+.route-explorer-badge.is-unknown {
+  background: var(--surface-subtle);
+  color: var(--muted);
+}
+
+/* Selected Request Trace Card */
+.route-explorer-detail {
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.route-explorer-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.route-explorer-detail-head h3 {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 15px;
+  color: var(--text-bright);
+  word-break: break-word;
+}
+
+.route-explorer-detail-head p {
+  margin: 3px 0 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.route-explorer-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.route-explorer-metrics div {
+  padding: 10px 12px;
+  border-radius: var(--radius-tile);
+  background: var(--surface-tile);
+  border: 1px solid var(--line-subtle);
+}
+
+.route-explorer-metrics span {
+  display: block;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.route-explorer-metrics strong {
+  display: block;
+  margin-top: 2px;
+  font-size: 15px;
+  color: var(--text-bright);
+  font-variant-numeric: tabular-nums;
+}
+
+.route-explorer-chain {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.route-explorer-chain li {
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: var(--surface-tile);
+  border: 1px solid var(--line-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.route-explorer-chain li span {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.route-explorer-chain li strong {
+  font-size: var(--text-sm);
+  color: var(--text-bright);
+  word-break: break-word;
+}
+
+.route-explorer-chain li small {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.route-explorer-note {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.route-explorer-empty,
+.route-explorer-list-empty {
+  padding: 28px 14px;
+  text-align: center;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.route-explorer-empty h3 {
+  margin: 8px 0 4px;
+  color: var(--text-bright);
+}
+
+@media (max-width: 1080px) {
+  .topo3d-stats-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .topo3d-stat-card:nth-child(3) {
+    border-left: 0 !important;
+  }
+  .topo3d-stat-card:nth-child(n+3) {
+    border-top: 1px solid var(--line-subtle) !important;
+  }
+  .topo3d-stage-card {
+    min-height: 480px;
+  }
+}
+
+@media (max-width: 900px) {
+  .topo-inspector-col {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .topo3d-viewport,
+  .mv-stage-viewport {
+    min-height: 360px;
+  }
+  .mv-space-hud {
+    display: none;
+  }
+}

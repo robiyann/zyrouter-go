@@ -1,0 +1,246 @@
+/* ==========================================================================
+   Zyrouter Anti-Slop & Liquid Glass Unification Layer (All 13 Views)
+   Enforces:
+   - Zero ALL-CAPS eyebrow/table tells (sentence case everywhere)
+   - Minimum 12px legible UI copy
+   - Strict 4-radius scale (999px / 20px / 14px / 10px)
+   - Single locked Optical Azure accent + semantic status only
+   - Clean Login Gate, Modals, Command Palette, Data Tables, Forms & Labs
+   ========================================================================== */
+
+/* 1. Eliminate ALL-CAPS eyebrow & table header tells */
+.kicker,
+.stat-kicker,
+.stat-card-kicker,
+.usage-metric-kicker,
+.data-table th,
+.os-table th,
+.mlab-step-caption,
+.mlab-bench-prompt-head,
+.mlab-model-badge-provider,
+.mlab-variant-badge {
+  text-transform: none !important;
+  letter-spacing: -0.005em !important;
+  font-family: var(--sans) !important;
+  font-size: var(--text-xs) !important;
+  font-weight: 600 !important;
+  color: var(--muted) !important;
+}
+
+/* 2. Enforce 12px typography legibility floor & clean tabular numerals */
+.data-table td,
+.os-table td,
+.table-cell-mono,
+.conn-main-info small,
+.ui-mono-muted,
+.model-id-code {
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.model-id-code {
+  font-family: var(--mono);
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line-subtle);
+  color: var(--text-bright);
+}
+
+/* 3. Unify Surfaces, Radii & Glass Restraint across inner views */
+.provider-card,
+.combo-card,
+.tier-card,
+.usage-metric-card,
+.settings-group-card,
+.alias-deck-card,
+.data-table-container,
+.mlab-workspace,
+.os-stream-card {
+  border-radius: var(--radius-card) !important;
+  background: var(--surface-card) !important;
+  border: 1px solid var(--line) !important;
+  box-shadow: var(--shadow-card) !important;
+  backdrop-filter: var(--glass-blur-sm);
+  -webkit-backdrop-filter: var(--glass-blur-sm);
+}
+
+.provider-card:hover,
+.combo-card:hover,
+.tier-card:hover {
+  border-color: var(--line-strong) !important;
+  background: var(--surface-card-hover) !important;
+  transform: none !important;
+}
+
+/* Neutralize purple/cyan decorative accents on inner cards */
+.usage-metric-card.cost::before,
+.usage-metric-card::before {
+  background: var(--accent) !important;
+  opacity: 0.7;
+}
+
+.stat-chip-pill.purple,
+.table-badge.purple {
+  background: var(--accent-dim) !important;
+  border-color: var(--accent-border) !important;
+  color: var(--accent-text) !important;
+}
+
+/* 4. Tables: Clean horizontal dividers, calm hover, readable headers */
+.data-table-container {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.data-table th {
+  padding: 12px 16px !important;
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--line) !important;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.data-table td {
+  padding: 12px 16px !important;
+  border-bottom: 1px solid var(--line-subtle) !important;
+  color: var(--text);
+  vertical-align: middle;
+}
+
+.data-table tbody tr:last-child td {
+  border-bottom: none !important;
+}
+
+.data-table tbody tr:hover td {
+  background: var(--surface-subtle);
+}
+
+/* 5. Form Controls: Strict 10px Radius & Accessible Contrast */
+input[type="text"],
+input[type="password"],
+input[type="email"],
+input[type="url"],
+input[type="number"],
+input[type="search"],
+input[type="date"],
+textarea,
+select {
+  border-radius: var(--radius-control) !important;
+  border: 1px solid var(--line) !important;
+  background: var(--surface-input) !important;
+  color: var(--text-bright) !important;
+  font-size: var(--text-sm);
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+
+input:focus,
+textarea:focus,
+select:focus {
+  border-color: var(--accent-border) !important;
+  box-shadow: 0 0 0 3px var(--accent-dim) !important;
+  outline: none;
+}
+
+/* 6. Status Pills & Filter Chips */
+.table-badge,
+.status-pill,
+.live-chip,
+.alias-filter-chip {
+  border-radius: var(--radius-pill) !important;
+  font-size: var(--text-xs) !important;
+  font-weight: 600 !important;
+  padding: 4px 10px !important;
+}
+
+.alias-filter-chip {
+  border: 1px solid var(--line) !important;
+  background: var(--glass-pill-bg) !important;
+  color: var(--muted) !important;
+  cursor: pointer;
+}
+
+.alias-filter-chip:hover {
+  color: var(--text-bright) !important;
+  border-color: var(--line-strong) !important;
+}
+
+.alias-filter-chip.active {
+  background: var(--accent-dim) !important;
+  border-color: var(--accent-border) !important;
+  color: var(--accent-text) !important;
+}
+
+/* 7. Modals, Spotlight Command Palette & Lock Screen (VisionOS Liquid Glass) */
+.modal-backdrop,
+.spotlight-overlay,
+#full-login-overlay {
+  background: var(--surface-backdrop) !important;
+  backdrop-filter: blur(12px) saturate(130%) !important;
+  -webkit-backdrop-filter: blur(12px) saturate(130%) !important;
+}
+
+.modal-card,
+.modal-dialog,
+.spotlight-modal,
+.login-gate-card {
+  border-radius: var(--radius-card) !important;
+  background: var(--surface-modal) !important;
+  border: 1px solid var(--line-strong) !important;
+  box-shadow: var(--shadow-modal) !important;
+  backdrop-filter: var(--glass-blur) !important;
+  -webkit-backdrop-filter: var(--glass-blur) !important;
+}
+
+.modal-header {
+  border-bottom: 1px solid var(--line-subtle) !important;
+  background: var(--surface-modal-head) !important;
+}
+
+/* 8. Provider Logo Wells (Crisp contrast in both Dark & Light mode) */
+.provider-icon-well,
+.provider-card-icon,
+.conn-provider-icon {
+  border-radius: var(--radius-control) !important;
+  background: rgba(14, 21, 35, 0.88) !important;
+  border: 1px solid rgba(188, 214, 250, 0.14) !important;
+}
+
+/* 9. Toast Notifications */
+.toast {
+  border-radius: var(--radius-tile) !important;
+  background: var(--surface-modal) !important;
+  border: 1px solid var(--line-strong) !important;
+  box-shadow: var(--shadow-popover) !important;
+  color: var(--text-bright) !important;
+  font-size: var(--text-sm) !important;
+}
+
+/* 10. Clean Legacy Generic Header (hidden — superseded by .zy-section-bar) */
+.generic-head {
+  display: none !important;
+}
+
+/* 11. Labs Mode Full-Height Polish */
+#view-generic.labs-mode #generic-content {
+  min-height: calc(100dvh - 190px);
+}
+
+/* 12. Consistent Inner View Mobile Reflow */
+@media (max-width: 780px) {
+  .usage-metrics-grid,
+  .providers-grid,
+  .combos-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  .modal-card,
+  .modal-dialog {
+    width: calc(100vw - 24px) !important;
+    max-height: calc(100dvh - 32px) !important;
+  }
+}

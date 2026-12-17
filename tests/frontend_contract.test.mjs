@@ -114,4 +114,13 @@ assert.match(styles, /@media \(max-width: 640px\)/, 'mesh must have a mobile res
 assert.match(app, /data-setting="ponytailEnabled"/, 'settings must expose Ponytail toggle');
 assert.match(app, /data-ponytail-level/, 'settings must expose Ponytail level selector');
 assert.match(app, /ponytail-level-controls/, 'settings must render Ponytail level controls');
+assert.doesNotMatch(html, /mac-window-chrome|liquid-scene\.js|Material\+Icons/, 'obsolete macOS window chrome, WebGL backdrop, and legacy Material Icons must stay removed');
+assert.doesNotMatch(app, /glass-select\.bundle\.js/, '533KB React glass-select bundle must remain removed in favor of native Liquid Glass select');
+assert.match(html, /ui\/nav-shell\.js/, 'HIG navigation shell module must be loaded');
+assert.match(html, /ui\/telemetry-charts\.js/, 'interactive telemetry charts module must be loaded');
+assert.match(html, /ui\/multiverse-timeline\.js/, 'Sacred Timeline braided multiverse module must be loaded');
+assert.match(html, /id="overview-globe-canvas"/, 'Overview hero must mount the 3D dot-matrix globe canvas');
+assert.match(html, /id="zy-subtabs"/, 'section surface must provide segmented sub-tabs');
+assert.match(html, /id="zy-back-btn"/, 'push detail navigation must expose an explicit back button');
+assert.match(html, /class="zy-mobile-tabbar"/, 'mobile viewport must expose a floating bottom tab bar');
 console.log('frontend backend contract checks passed');
