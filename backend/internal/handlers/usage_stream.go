@@ -10,12 +10,29 @@ import (
 	"sync"
 	"time"
 
+	"zyrouter/backend/internal/auth"
 	"zyrouter/backend/internal/db"
 	"zyrouter/backend/internal/handlerutil"
+	"zyrouter/backend/internal/middleware"
 	"zyrouter/backend/internal/usagetracker"
 )
 
 const usagePingInterval = 25 * time.Second
+
+func streamSessionStillValid(r *http.Request) bool {
+	key := middleware.GetAuthenticatedApiKey(r)
+	if key == nil || key.ID != "session-admin" {
+		return true
+	}
+	return auth.ValidateSession(key.Key)
+}
+
+func emitAuthExpiredEvent(w http.ResponseWriter, flusher http.Flusher) {
+	_, _ = w.Write([]byte("event: auth.expired\ndata: {\"type\":\"auth.expired\"}\n\n"))
+	if flusher != nil {
+		flusher.Flush()
+	}
+}
 
 // HandleUsageStream serves real-time active requests and usage stats over SSE for the dashboard.
 func HandleUsageStream(repo *db.Repo) http.HandlerFunc {
@@ -66,10 +83,18 @@ func HandleUsageStream(repo *db.Repo) http.HandlerFunc {
 				if !ok {
 					return
 				}
+				if !streamSessionStillValid(r) {
+					emitAuthExpiredEvent(w, flusher)
+					return
+				}
 				if !send(b) {
 					return
 				}
 			case <-ping.C:
+				if !streamSessionStillValid(r) {
+					emitAuthExpiredEvent(w, flusher)
+					return
+				}
 				if _, err := w.Write([]byte(": ping\n\n")); err != nil {
 					return
 				}

@@ -98,6 +98,10 @@ func HandleConsoleLogsStream(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
+			if !streamSessionStillValid(r) {
+				emitAuthExpiredEvent(w, flusher)
+				return
+			}
 			switch ev.Kind() {
 			case "clear":
 				if !send(map[string]any{"type": "clear"}) {
@@ -109,6 +113,10 @@ func HandleConsoleLogsStream(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		case <-ping.C:
+			if !streamSessionStillValid(r) {
+				emitAuthExpiredEvent(w, flusher)
+				return
+			}
 			if _, err := w.Write([]byte(": ping\n\n")); err != nil {
 				return
 			}

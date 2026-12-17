@@ -337,7 +337,7 @@ func isAdminRoute(path string) bool {
 			return true
 		}
 	}
-	return path == "/api/auth/change-password"
+	return path == "/api/auth/change-password" || path == "/version"
 }
 
 // GetAuthenticatedApiKey retrieves the authenticated APIKey object from the request context.

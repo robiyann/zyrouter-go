@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"zyrouter/backend/internal/auth"
 	"zyrouter/backend/internal/handlerutil"
+	"zyrouter/backend/internal/middleware"
 )
 
 type vercelJob struct {
@@ -280,9 +282,17 @@ func (h *Handler) HandleVercelDeployJobStream(w http.ResponseWriter, r *http.Req
 	}()
 
 	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Cache-Control", "no-cache, no-transform")
 	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
 	flusher, _ := w.(http.Flusher)
+	sessionValid := func() bool {
+		key := middleware.GetAuthenticatedApiKey(r)
+		if key == nil || key.ID != "session-admin" {
+			return true
+		}
+		return auth.ValidateSession(key.Key)
+	}
 	write := func(update vercelJob) bool {
 		payload, _ := json.Marshal(update)
 		_, err := fmt.Fprintf(w, "event: progress\ndata: %s\n\n", payload)
@@ -294,11 +304,34 @@ func (h *Handler) HandleVercelDeployJobStream(w http.ResponseWriter, r *http.Req
 	if !write(initial) || initial.Status == "completed" || initial.Status == "failed" || initial.Status == "cancelled" {
 		return
 	}
+	ping := time.NewTicker(25 * time.Second)
+	defer ping.Stop()
 	for {
 		select {
 		case update := <-updates:
+			if !sessionValid() {
+				_, _ = w.Write([]byte("event: auth.expired\ndata: {\"type\":\"auth.expired\"}\n\n"))
+				if flusher != nil {
+					flusher.Flush()
+				}
+				return
+			}
 			if !write(update) || update.Status == "completed" || update.Status == "failed" || update.Status == "cancelled" {
 				return
+			}
+		case <-ping.C:
+			if !sessionValid() {
+				_, _ = w.Write([]byte("event: auth.expired\ndata: {\"type\":\"auth.expired\"}\n\n"))
+				if flusher != nil {
+					flusher.Flush()
+				}
+				return
+			}
+			if _, err := w.Write([]byte(": ping\n\n")); err != nil {
+				return
+			}
+			if flusher != nil {
+				flusher.Flush()
 			}
 		case <-r.Context().Done():
 			return

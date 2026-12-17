@@ -50,6 +50,9 @@ func (h *ChatHandler) HandleResponses(w http.ResponseWriter, r *http.Request) {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if modelInfo.SystemPrompt != "" {
+		chatBody = applyAliasSystemPrompt(chatBody, modelInfo.SystemPrompt, modelInfo.SystemPromptMode)
+	}
 	recorder := httptest.NewRecorder()
 	forwardErr := h.handleAccountFallback(r.Context(), recorder, modelInfo.Provider, modelInfo.Model, modelInfo.ConnectionID, chatBody, false, false, "/v1/responses")
 	if forwardErr != nil {
@@ -160,19 +163,26 @@ func chatToResponsesResponse(body []byte, requestedModel string) ([]byte, error)
 	if len(chat.Choices) > 0 {
 		content = chat.Choices[0].Message.Content
 	}
-	model := chat.Model
+	// Always echo the client's public model alias instead of leaking the upstream model ID.
+	model := strings.TrimSpace(requestedModel)
 	if model == "" {
-		model = requestedModel
+		model = chat.Model
 	}
+	rawID := strings.TrimPrefix(chat.ID, "chatcmpl-")
+	if rawID == "" {
+		rawID = fmt.Sprintf("%d", time.Now().UnixNano())
+	}
+	respID := "resp_" + rawID
+	msgID := "msg_" + rawID
 	result := map[string]any{
-		"id":          "resp_" + strings.TrimPrefix(chat.ID, "chatcmpl-"),
+		"id":          respID,
 		"object":      "response",
 		"created_at":  time.Now().Unix(),
 		"status":      "completed",
 		"model":       model,
 		"output_text": content,
 		"output": []map[string]any{{
-			"type": "message", "id": "msg_" + strings.TrimPrefix(chat.ID, "chatcmpl-"), "role": "assistant", "status": "completed",
+			"type": "message", "id": msgID, "role": "assistant", "status": "completed",
 			"content": []map[string]any{{"type": "output_text", "text": content, "annotations": []any{}}},
 		}},
 		"error": nil,
@@ -185,22 +195,106 @@ func chatToResponsesResponse(body []byte, requestedModel string) ([]byte, error)
 
 func writeResponsesStream(w http.ResponseWriter, body []byte) {
 	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Cache-Control", "no-cache, no-transform")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
+
 	var response map[string]any
 	_ = json.Unmarshal(body, &response)
 	id, _ := response["id"].(string)
 	model, _ := response["model"].(string)
 	created := response["created_at"]
-	write := func(event string, data any) {
+	outputText, _ := response["output_text"].(string)
+
+	msgID := "msg_" + strings.TrimPrefix(id, "resp_")
+	if outArr, ok := response["output"].([]any); ok && len(outArr) > 0 {
+		if first, ok := outArr[0].(map[string]any); ok {
+			if mid, ok := first["id"].(string); ok && mid != "" {
+				msgID = mid
+			}
+		}
+	}
+
+	seq := 0
+	write := func(event string, data map[string]any) {
+		data["type"] = event
+		data["sequence_number"] = seq
+		seq++
 		encoded, _ := json.Marshal(data)
 		_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, encoded)
 	}
-	write("response.created", map[string]any{"type": "response.created", "response": response})
-	if outputText, ok := response["output_text"].(string); ok && outputText != "" {
-		write("response.output_text.delta", map[string]any{"type": "response.output_text.delta", "delta": outputText, "item_id": id, "output_index": 0, "content_index": 0})
+
+	inProgressResp := map[string]any{
+		"id":         id,
+		"object":     "response",
+		"created_at": created,
+		"status":     "in_progress",
+		"model":      model,
+		"output":     []any{},
+		"error":      nil,
 	}
-	write("response.completed", map[string]any{"type": "response.completed", "response": map[string]any{"id": id, "object": "response", "created_at": created, "status": "completed", "model": model}})
+	write("response.created", map[string]any{"response": inProgressResp})
+	write("response.in_progress", map[string]any{"response": inProgressResp})
+	write("response.output_item.added", map[string]any{
+		"output_index": 0,
+		"item": map[string]any{
+			"id":      msgID,
+			"type":    "message",
+			"role":    "assistant",
+			"status":  "in_progress",
+			"content": []any{},
+		},
+	})
+	write("response.content_part.added", map[string]any{
+		"item_id":       msgID,
+		"output_index":  0,
+		"content_index": 0,
+		"part": map[string]any{
+			"type":        "output_text",
+			"text":        "",
+			"annotations": []any{},
+		},
+	})
+	if outputText != "" {
+		write("response.output_text.delta", map[string]any{
+			"item_id":       msgID,
+			"output_index":  0,
+			"content_index": 0,
+			"delta":         outputText,
+		})
+	}
+	write("response.output_text.done", map[string]any{
+		"item_id":       msgID,
+		"output_index":  0,
+		"content_index": 0,
+		"text":          outputText,
+	})
+	write("response.content_part.done", map[string]any{
+		"item_id":       msgID,
+		"output_index":  0,
+		"content_index": 0,
+		"part": map[string]any{
+			"type":        "output_text",
+			"text":        outputText,
+			"annotations": []any{},
+		},
+	})
+	write("response.output_item.done", map[string]any{
+		"output_index": 0,
+		"item": map[string]any{
+			"id":     msgID,
+			"type":   "message",
+			"role":   "assistant",
+			"status": "completed",
+			"content": []map[string]any{{
+				"type":        "output_text",
+				"text":        outputText,
+				"annotations": []any{},
+			}},
+		},
+	})
+	write("response.completed", map[string]any{"response": response})
 	if flusher, ok := w.(http.Flusher); ok {
 		flusher.Flush()
 	}

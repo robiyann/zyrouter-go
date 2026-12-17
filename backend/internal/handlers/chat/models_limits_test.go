@@ -260,3 +260,125 @@ func TestValidateRequestPolicy_UserTierOnlyAllowedAliases(t *testing.T) {
 		t.Fatalf("non-enabled alias must be denied, got %v", err)
 	}
 }
+
+func TestHandleModelsInfoEnforcesAccountTypePolicy(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	for _, a := range []string{"ok-model", "secret-model"} {
+		if _, err := database.Exec(`INSERT INTO kv (scope, key, value) VALUES ('modelAliases', ?, '"oc/mimo-v2.5-free"')`, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo := db.NewRepo(database)
+	if err := repo.SetAccountTypeModels("user", []string{"ok-model"}); err != nil {
+		t.Fatal(err)
+	}
+	tier := "user"
+	key := &models.APIKey{ID: "u-info", Key: "sk-u-info", IsActive: 1, AccountTypeID: &tier}
+	h := NewChatHandler(repo)
+
+	allowedReq := httptest.NewRequest(http.MethodGet, "/v1/models/info?id=ok-model", nil)
+	allowedReq = allowedReq.WithContext(context.WithValue(allowedReq.Context(), middleware.ApiKeyContextKey, key))
+	allowedRec := httptest.NewRecorder()
+	h.HandleModelsInfo(allowedRec, allowedReq)
+	if allowedRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for allowed alias info, got %d: %s", allowedRec.Code, allowedRec.Body.String())
+	}
+
+	deniedReq := httptest.NewRequest(http.MethodGet, "/v1/models/info?id=secret-model", nil)
+	deniedReq = deniedReq.WithContext(context.WithValue(deniedReq.Context(), middleware.ApiKeyContextKey, key))
+	deniedRec := httptest.NewRecorder()
+	h.HandleModelsInfo(deniedRec, deniedReq)
+	if deniedRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for disallowed alias info, got %d: %s", deniedRec.Code, deniedRec.Body.String())
+	}
+	if !strings.Contains(deniedRec.Body.String(), `"code":"model_not_allowed"`) {
+		t.Fatalf("expected model_not_allowed error code, got: %s", deniedRec.Body.String())
+	}
+}
+
+func TestValidateRequestPolicyDoesNotLeakInternalProviderOrConnectionID(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	restrictions := `{"allowedModels":["fast-model"],"allowedProviders":["conn-allowed"]}`
+	key := &models.APIKey{ID: "k-prov", Key: "sk-k-prov", IsActive: 1, Restrictions: &restrictions, AccountTypeID: testAdminType()}
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	req = req.WithContext(context.WithValue(req.Context(), middleware.ApiKeyContextKey, key))
+	h := NewChatHandler(db.NewRepo(database))
+	err := h.validateRequestPolicy(req, "fast-model", &ModelInfo{Provider: "mistral", ConnectionID: "conn-secret-999", Model: "devstral-2505"})
+	if !errors.Is(err, auth.ErrProviderNotAllowed) {
+		t.Fatalf("expected ErrProviderNotAllowed, got %v", err)
+	}
+	if strings.Contains(err.Error(), "conn-secret-999") || strings.Contains(err.Error(), "mistral") {
+		t.Fatalf("policy error must not leak internal provider/connection ID: %v", err)
+	}
+}
+
+func TestHandleMessagesErrorUsesAnthropicEnvelope(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	if _, err := database.Exec(`INSERT INTO kv (scope, key, value) VALUES ('modelAliases', 'vip-model', '"oc/mimo-v2.5-free"')`); err != nil {
+		t.Fatal(err)
+	}
+	tier := "user"
+	key := &models.APIKey{ID: "u-msg", Key: "sk-u-msg", IsActive: 1, AccountTypeID: &tier}
+	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"vip-model","messages":[{"role":"user","content":"hi"}]}`))
+	req = req.WithContext(context.WithValue(req.Context(), middleware.ApiKeyContextKey, key))
+	rec := httptest.NewRecorder()
+	NewChatHandler(db.NewRepo(database)).HandleMessages(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var payload struct {
+		Type  string `json:"type"`
+		Error struct {
+			Type string `json:"type"`
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode anthropic error: %v", err)
+	}
+	if payload.Type != "error" || payload.Error.Type != "permission_error" || payload.Error.Code != "model_not_allowed" {
+		t.Fatalf("expected Anthropic error envelope with model_not_allowed, got %s", rec.Body.String())
+	}
+}
+
+func TestResponsesStreamEmitsFullSpecAndPublicAlias(t *testing.T) {
+	upstreamJSON := []byte(`{"id":"chatcmpl-xyz","model":"mistral-large-2411","choices":[{"message":{"content":"hello world"}}],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}`)
+	respBytes, err := chatToResponsesResponse(upstreamJSON, "public-alias")
+	if err != nil {
+		t.Fatalf("chatToResponsesResponse: %v", err)
+	}
+	if strings.Contains(string(respBytes), "mistral-large-2411") {
+		t.Fatalf("responses payload leaked upstream model name: %s", string(respBytes))
+	}
+	if !strings.Contains(string(respBytes), `"model":"public-alias"`) {
+		t.Fatalf("responses payload must echo public alias: %s", string(respBytes))
+	}
+
+	rec := httptest.NewRecorder()
+	writeResponsesStream(rec, respBytes)
+	stream := rec.Body.String()
+	for _, ev := range []string{
+		"event: response.created",
+		"event: response.in_progress",
+		"event: response.output_item.added",
+		"event: response.content_part.added",
+		"event: response.output_text.delta",
+		"event: response.output_text.done",
+		"event: response.content_part.done",
+		"event: response.output_item.done",
+		"event: response.completed",
+	} {
+		if !strings.Contains(stream, ev) {
+			t.Fatalf("missing Responses SSE event %q in:\n%s", ev, stream)
+		}
+	}
+	if !strings.Contains(stream, `"item_id":"msg_xyz"`) {
+		t.Fatalf("expected delta item_id to reference msg_xyz, got:\n%s", stream)
+	}
+	if !strings.Contains(stream, `"total_tokens":12`) {
+		t.Fatalf("expected response.completed to include usage, got:\n%s", stream)
+	}
+}

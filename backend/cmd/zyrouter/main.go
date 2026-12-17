@@ -263,7 +263,23 @@ func mountFrontend(r chi.Router) {
 	log.Printf("[frontend] serving static dashboard from %s", frontendDir)
 	fileServer := http.FileServer(http.Dir(frontendDir))
 	r.NotFound(func(w http.ResponseWriter, req *http.Request) {
-		p := req.URL.Path
+		p := filepath.ToSlash(filepath.Clean("/" + req.URL.Path))
+		// Reject dotfiles and directory listings (except root index.html).
+		for _, seg := range strings.Split(p, "/") {
+			if strings.HasPrefix(seg, ".") && seg != "" {
+				http.NotFound(w, req)
+				return
+			}
+		}
+		if p != "/" {
+			target := filepath.Join(frontendDir, filepath.FromSlash(strings.TrimPrefix(p, "/")))
+			if fi, err := os.Stat(target); err == nil && fi.IsDir() {
+				if _, idxErr := os.Stat(filepath.Join(target, "index.html")); idxErr != nil {
+					http.NotFound(w, req)
+					return
+				}
+			}
+		}
 		switch {
 		case strings.HasPrefix(p, "/vendor/") || strings.HasPrefix(p, "/assets/"):
 			w.Header().Set("Cache-Control", "public, max-age=604800, immutable")

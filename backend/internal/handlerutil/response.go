@@ -50,32 +50,43 @@ var errorTypes = map[int]struct {
 	http.StatusGatewayTimeout:      {errType: "server_error", errCode: "gateway_timeout"},
 }
 
-// WriteJSONError writes a standardized JSON error response with status-code-aware
-// error types matching OpenAI API conventions.
-func WriteJSONError(w http.ResponseWriter, status int, message string) {
-	// Never expose implementation details (database paths, SQL errors, provider
-	// responses, or stack traces) through a server error. Detailed diagnostics
-	// belong in server logs with the request ID.
+func buildJSONErrorPayload(status int, message string) (string, string, string) {
 	if status >= http.StatusInternalServerError {
 		message = "Internal server error."
 	}
-	w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
-	w.WriteHeader(status)
-
 	errType := "invalid_request_error"
 	errCode := fmt.Sprintf("%d", status)
 	if t, ok := errorTypes[status]; ok {
 		errType = t.errType
 		errCode = t.errCode
 	}
+	lowerMsg := strings.ToLower(message)
 	if strings.Contains(message, "provider_prefix_forbidden") {
 		errCode = "provider_prefix_forbidden"
 	} else if strings.Contains(message, "model_alias_required") {
 		errCode = "model_alias_required"
-	} else if strings.HasPrefix(strings.ToLower(strings.TrimSpace(message)), "user_banned:") {
+	} else if strings.HasPrefix(strings.TrimSpace(lowerMsg), "user_banned:") {
 		errCode = "user_banned"
 		message = strings.TrimSpace(strings.TrimSpace(message[len("user_banned:"):]))
+	} else if status == http.StatusForbidden {
+		if strings.Contains(lowerMsg, "not permitted to access this model") || strings.Contains(lowerMsg, "not enabled for this account type") || strings.Contains(lowerMsg, "no account type assigned") {
+			errCode = "model_not_allowed"
+		} else if !strings.Contains(lowerMsg, "quota") {
+			errCode = "permission_denied"
+		}
 	}
+	return message, errType, errCode
+}
+
+// WriteJSONError writes a standardized JSON error response with status-code-aware
+// error types matching OpenAI API conventions.
+func WriteJSONError(w http.ResponseWriter, status int, message string) {
+	// Never expose implementation details (database paths, SQL errors, provider
+	// responses, or stack traces) through a server error. Detailed diagnostics
+	// belong in server logs with the request ID.
+	message, errType, errCode := buildJSONErrorPayload(status, message)
+	w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
+	w.WriteHeader(status)
 
 	errResp := map[string]any{
 		"error": map[string]any{
@@ -87,6 +98,32 @@ func WriteJSONError(w http.ResponseWriter, status int, message string) {
 	jsonBytes, err := json.Marshal(errResp)
 	if err != nil {
 		w.Write([]byte(`{"error":{"message":"internal error","type":"server_error","code":"internal_server_error"}}`))
+		return
+	}
+	w.Write(jsonBytes)
+}
+
+// WriteAnthropicJSONError writes an Anthropic Messages API compatible error
+// envelope (top-level "type": "error") while keeping error.code for callers.
+func WriteAnthropicJSONError(w http.ResponseWriter, status int, message string) {
+	message, errType, errCode := buildJSONErrorPayload(status, message)
+	if errType == "server_error" {
+		errType = "api_error"
+	}
+	w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
+	w.WriteHeader(status)
+
+	errResp := map[string]any{
+		"type": "error",
+		"error": map[string]any{
+			"type":    errType,
+			"message": message,
+			"code":    errCode,
+		},
+	}
+	jsonBytes, err := json.Marshal(errResp)
+	if err != nil {
+		w.Write([]byte(`{"type":"error","error":{"type":"api_error","message":"internal error","code":"internal_server_error"}}`))
 		return
 	}
 	w.Write(jsonBytes)

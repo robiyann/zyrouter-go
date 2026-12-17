@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+
 	"zyrouter/backend/internal/auth"
 	"zyrouter/backend/internal/handlerutil"
 	"zyrouter/backend/internal/log"
@@ -123,7 +125,7 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		log.Error("chat", "read body failed", "error", err)
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read request body")
+		handlerutil.WriteAnthropicJSONError(w, http.StatusBadRequest, "failed to read request body")
 		return
 	}
 	defer r.Body.Close()
@@ -134,23 +136,23 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.Unmarshal(body, &reqBody); err != nil {
 		log.Error("chat", "parse JSON failed", "error", err)
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid JSON body")
+		handlerutil.WriteAnthropicJSONError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
 
 	if reqBody.Model == "" {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing model")
+		handlerutil.WriteAnthropicJSONError(w, http.StatusBadRequest, "missing model")
 		return
 	}
 
 	modelInfo, err := h.resolveClientModel(reqBody.Model)
 	if err != nil {
 		log.Error("chat", "resolve model failed", "error", err, "model", reqBody.Model)
-		handlerutil.WriteJSONError(w, modelResolutionStatus(err), err.Error())
+		handlerutil.WriteAnthropicJSONError(w, modelResolutionStatus(err), err.Error())
 		return
 	}
 	if err := h.validateRequestPolicy(r, reqBody.Model, modelInfo); err != nil {
-		handlerutil.WriteJSONError(w, http.StatusForbidden, fmt.Sprintf("Forbidden: %v", err))
+		handlerutil.WriteAnthropicJSONError(w, http.StatusForbidden, fmt.Sprintf("Forbidden: %v", err))
 		return
 	}
 	if err := h.validateRequestRateLimit(r); err != nil {
@@ -158,7 +160,7 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 		if !errors.Is(err, auth.ErrRateLimitExceeded) {
 			status = http.StatusInternalServerError
 		}
-		handlerutil.WriteJSONError(w, status, err.Error())
+		handlerutil.WriteAnthropicJSONError(w, status, err.Error())
 		return
 	}
 	translateResponse := true
@@ -257,7 +259,8 @@ func (h *ChatHandler) validateRequestPolicy(r *http.Request, requested string, i
 		}
 		providerAllowed := providerTarget == "" || key.IsProviderAllowed(providerTarget) || key.IsProviderAllowed(modelInfo.Provider)
 		if !providerAllowed {
-			return fmt.Errorf("%w: '%s'", auth.ErrProviderNotAllowed, providerTarget)
+			// Never leak internal provider names or connection IDs to API clients.
+			return auth.ErrProviderNotAllowed
 		}
 		return nil
 	}
@@ -276,7 +279,8 @@ func (h *ChatHandler) validateRequestPolicy(r *http.Request, requested string, i
 	for _, entry := range info.ComboModels {
 		entryInfo, err := h.resolveModel(entry)
 		if err != nil {
-			return fmt.Errorf("resolve combo member %q: %w", entry, err)
+			// Never leak internal combo member provider/model targets to API clients.
+			return fmt.Errorf("%w: model '%s' has an unavailable routing target", auth.ErrModelNotAllowed, requested)
 		}
 		if err := validateProvider(entryInfo); err != nil {
 			return err
@@ -491,6 +495,10 @@ func (h *ChatHandler) HandleModelsInfo(w http.ResponseWriter, r *http.Request) {
 		handlerutil.WriteJSONError(w, modelResolutionStatus(err), err.Error())
 		return
 	}
+	if err := h.validateRequestPolicy(r, modelID, modelInfo); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusForbidden, fmt.Sprintf("Forbidden: %v", err))
+		return
+	}
 
 	ctxLen, maxOut := providers.GetTokenLimitsForModel(modelInfo.Provider, modelInfo.Model)
 
@@ -518,7 +526,10 @@ func (h *ChatHandler) HandleModelsInfo(w http.ResponseWriter, r *http.Request) {
 // HandleModelsByKind returns models filtered by service kind.
 // GET /v1/models/{kind}
 func (h *ChatHandler) HandleModelsByKind(w http.ResponseWriter, r *http.Request) {
-	kind := r.PathValue("kind")
+	kind := chi.URLParam(r, "kind")
+	if kind == "" {
+		kind = r.PathValue("kind")
+	}
 	if kind == "" {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing kind")
 		return
