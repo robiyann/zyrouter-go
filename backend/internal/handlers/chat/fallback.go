@@ -395,6 +395,9 @@ func (h *ChatHandler) tryForwardWithConnection(
 	pipedBody := h.applyTokenSaversForContextWithFormat(ctx, body, detectTokenSaverFormat(provider, endpoint, body))
 	start := time.Now()
 	metrics := &streamMetrics{}
+	if isStream {
+		metrics.ResponseBuf.OnOutputTokens = usagetracker.GetTracker().RecordLiveTokens
+	}
 	var fwdErr error
 
 	usagetracker.GetTracker().TrackPending(modelLabel, providerLabel, connectionID, true, false)
@@ -518,6 +521,7 @@ func (h *ChatHandler) tryForwardWithConnection(
 		logInfo.ClientAPIKey = auditMetadata.ClientAPIKey
 		logInfo.APIKeyID = auditMetadata.APIKeyID
 		logInfo.ClientIdentity = auditMetadata.ClientIdentity
+		logInfo.ClientUser = auditMetadata.ClientUser
 		logInfo.ClientIP = auditMetadata.ClientIP
 		logInfo.ClientSource = auditMetadata.ClientSource
 		h.logUsage(logInfo, usage, latencyMs, body, metrics)
@@ -584,6 +588,7 @@ func (h *ChatHandler) tryForwardWithConnection(
 			PublicModel:      pubModel,
 			ErrorMessage:     detailedErrMsg,
 			ClientIdentity:   auditMetadata.ClientIdentity,
+			ClientUser:       auditMetadata.ClientUser,
 			ClientIP:         auditMetadata.ClientIP,
 			ClientSource:     auditMetadata.ClientSource,
 			APIKeyID:         auditMetadata.APIKeyID,
@@ -599,6 +604,7 @@ func (h *ChatHandler) tryForwardWithConnection(
 			"timestamp":  now.Format("2006-01-02T15:04:05.000Z"),
 			"client": map[string]string{
 				"identity": auditMetadata.ClientIdentity,
+				"user":     auditMetadata.ClientUser,
 				"ip":       auditMetadata.ClientIP,
 				"source":   auditMetadata.ClientSource,
 				"apiKeyId": auditMetadata.APIKeyID,

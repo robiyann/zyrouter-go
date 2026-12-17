@@ -9,12 +9,16 @@
       (() => {
         try {
           const saved = localStorage.getItem('zyrouter.themeMode') || 'auto';
+          const savedPreset = localStorage.getItem('zyrouter.darkPreset') || 'sapphire';
+          const preset = ['sapphire', 'nebula', 'abyss'].includes(savedPreset) ? savedPreset : 'sapphire';
           const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
           const resolved = saved === 'light' || saved === 'dark' ? saved : (prefersDark ? 'dark' : 'light');
+          const darkMeta = { sapphire: '#050814', nebula: '#070511', abyss: '#040c0e' };
           document.documentElement.dataset.themeMode = saved;
           document.documentElement.dataset.theme = resolved;
+          document.documentElement.dataset.darkPreset = preset;
           const meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) meta.setAttribute('content', resolved === 'light' ? '#ecf2fa' : '#060a12');
+          if (meta) meta.setAttribute('content', resolved === 'light' ? '#f1f3f7' : (darkMeta[preset] || '#050814'));
         } catch {}
       })();
     </script>
@@ -35,7 +39,7 @@
       rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,400..600,0..1,0"
     />
-    <link rel="stylesheet" href="./styles.css?v=3.9.0" />
+    <link rel="stylesheet" href="./styles.css?v=3.11.1" />
   </head>
   <body>
     <div class="zy-shell" id="room-shell">
@@ -407,6 +411,6 @@
     <script type="module" src="./ui/telemetry-charts.js?v=3.9.0"></script>
     <script type="module" src="./ui/multiverse-timeline.js?v=3.9.1"></script>
     <script type="module" src="./topology-map.js?v=2.24.1"></script>
-    <script src="./app.js?v=2.25.0"></script>
+    <script src="./app.js?v=2.31.0"></script>
   </body>
 </html>

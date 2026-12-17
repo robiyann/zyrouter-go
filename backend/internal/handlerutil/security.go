@@ -14,14 +14,14 @@ func MaskCredential(value string) string {
 }
 
 // SanitizeClientIdentity removes API-key secrets from historical and newly
-// generated telemetry. Human identities and the synthetic local/dashboard
-// labels remain readable; key-shaped identities are always masked.
+// generated telemetry. Human identities, API key names, and synthetic
+// local/dashboard labels remain readable; key-shaped credentials are always masked.
 func SanitizeClientIdentity(identity, apiKeyID string) string {
 	identity = strings.TrimSpace(identity)
 	if identity == "" || identity == "Dashboard Admin" || identity == "Local Loopback Client" || strings.HasPrefix(identity, "@") || isNumericIdentity(identity) {
 		return identity
 	}
-	if apiKeyID != "" || LooksLikeCredential(identity) {
+	if LooksLikeCredential(identity) {
 		return MaskCredential(identity)
 	}
 	return identity

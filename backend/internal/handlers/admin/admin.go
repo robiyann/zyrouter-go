@@ -1783,17 +1783,19 @@ func (h *AdminHandler) HandleGetModelAliases(w http.ResponseWriter, r *http.Requ
 
 func (h *AdminHandler) HandleSetModelAlias(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Alias         string   `json:"alias"`
-		Target        string   `json:"target"`
-		Provider      string   `json:"provider"`
-		UpstreamModel string   `json:"upstreamModel"`
-		ConnectionID  *string  `json:"connectionId,omitempty"`
-		Capabilities  []string `json:"capabilities,omitempty"`
-		IsActive      *int     `json:"isActive,omitempty"`
-		Kind          string   `json:"kind,omitempty"`
-		ComboName     string   `json:"comboName,omitempty"`
-		Strategy      string   `json:"strategy,omitempty"`
-		Members       []string `json:"members,omitempty"`
+		Alias            string   `json:"alias"`
+		Target           string   `json:"target"`
+		Provider         string   `json:"provider"`
+		UpstreamModel    string   `json:"upstreamModel"`
+		ConnectionID     *string  `json:"connectionId,omitempty"`
+		Capabilities     []string `json:"capabilities,omitempty"`
+		IsActive         *int     `json:"isActive,omitempty"`
+		Kind             string   `json:"kind,omitempty"`
+		ComboName        string   `json:"comboName,omitempty"`
+		Strategy         string   `json:"strategy,omitempty"`
+		Members          []string `json:"members,omitempty"`
+		SystemPrompt     *string  `json:"systemPrompt,omitempty"`
+		SystemPromptMode string   `json:"systemPromptMode,omitempty"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid request body")
@@ -1884,7 +1886,18 @@ func (h *AdminHandler) HandleSetModelAlias(w http.ResponseWriter, r *http.Reques
 			handlerutil.WriteJSONError(w, http.StatusConflict, err.Error())
 			return
 		}
+		if body.SystemPrompt != nil {
+			if len(*body.SystemPrompt) > 65536 {
+				handlerutil.WriteJSONError(w, http.StatusBadRequest, "systemPrompt exceeds 64KB limit")
+				return
+			}
+			_ = h.repo.UpdateModelAliasSystemPrompt(body.Alias, *body.SystemPrompt, body.SystemPromptMode)
+		}
 		handlerutil.WriteJSON(w, http.StatusCreated, map[string]any{"status": "created", "alias": body.Alias, "kind": "composite", "combo": combo})
+		return
+	}
+	if body.SystemPrompt != nil && len(*body.SystemPrompt) > 65536 {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "systemPrompt exceeds 64KB limit")
 		return
 	}
 	var setErr error
@@ -1900,6 +1913,12 @@ func (h *AdminHandler) HandleSetModelAlias(w http.ResponseWriter, r *http.Reques
 	if err := setErr; err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if body.SystemPrompt != nil {
+		if err := h.repo.UpdateModelAliasSystemPrompt(body.Alias, *body.SystemPrompt, body.SystemPromptMode); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }

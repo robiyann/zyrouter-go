@@ -448,10 +448,14 @@ func (r *Repo) ImportDB(backup *DatabaseBackup) error {
 		if updatedAt == "" {
 			updatedAt = now
 		}
-		_, err := tx.Exec(`INSERT INTO modelAliases (id, alias, provider, upstreamModel, connectionId, isActive, capabilities, createdAt, updatedAt)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(alias) DO UPDATE SET provider=excluded.provider, upstreamModel=excluded.upstreamModel, connectionId=excluded.connectionId, isActive=excluded.isActive, capabilities=excluded.capabilities, updatedAt=excluded.updatedAt`,
-			item.ID, item.Alias, item.Provider, item.UpstreamModel, item.ConnectionID, isActive, string(capabilities), createdAt, updatedAt)
+		promptMode := strings.ToLower(strings.TrimSpace(item.SystemPromptMode))
+		if promptMode != "prepend" && promptMode != "override" {
+			promptMode = "append"
+		}
+		_, err := tx.Exec(`INSERT INTO modelAliases (id, alias, provider, upstreamModel, connectionId, isActive, capabilities, systemPrompt, systemPromptMode, createdAt, updatedAt)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(alias) DO UPDATE SET provider=excluded.provider, upstreamModel=excluded.upstreamModel, connectionId=excluded.connectionId, isActive=excluded.isActive, capabilities=excluded.capabilities, systemPrompt=excluded.systemPrompt, systemPromptMode=excluded.systemPromptMode, updatedAt=excluded.updatedAt`,
+			item.ID, item.Alias, item.Provider, item.UpstreamModel, item.ConnectionID, isActive, string(capabilities), item.SystemPrompt, promptMode, createdAt, updatedAt)
 		if err != nil {
 			return fmt.Errorf("restore model alias %s: %w", item.Alias, err)
 		}

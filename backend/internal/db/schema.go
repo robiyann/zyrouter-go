@@ -209,15 +209,17 @@ func EnsureSchema(db *sql.DB) error {
 		);`,
 		`CREATE INDEX IF NOT EXISTS idx_kv_scope ON kv(scope);`,
 		`CREATE TABLE IF NOT EXISTS modelAliases (
-			id            TEXT PRIMARY KEY,
-			alias         TEXT UNIQUE NOT NULL,
-			provider      TEXT NOT NULL,
-			upstreamModel TEXT NOT NULL,
-			connectionId  TEXT,
-			isActive      INTEGER DEFAULT 1,
-			capabilities  TEXT NOT NULL DEFAULT '[]',
-			createdAt     TEXT NOT NULL,
-			updatedAt     TEXT NOT NULL
+			id               TEXT PRIMARY KEY,
+			alias            TEXT UNIQUE NOT NULL,
+			provider         TEXT NOT NULL,
+			upstreamModel    TEXT NOT NULL,
+			connectionId     TEXT,
+			isActive         INTEGER DEFAULT 1,
+			capabilities     TEXT NOT NULL DEFAULT '[]',
+			systemPrompt     TEXT NOT NULL DEFAULT '',
+			systemPromptMode TEXT NOT NULL DEFAULT 'append',
+			createdAt        TEXT NOT NULL,
+			updatedAt        TEXT NOT NULL
 		);`,
 		`CREATE INDEX IF NOT EXISTS idx_model_aliases_provider ON modelAliases(provider);`,
 
@@ -318,6 +320,8 @@ func EnsureSchema(db *sql.DB) error {
 	migrateColumnIfNotExists(db, "userVerificationChallenges", "confirmationExpiresAt", "TEXT")
 	migrateColumnIfNotExists(db, "userVerificationChallenges", "confirmationAttempts", "INTEGER NOT NULL DEFAULT 0")
 	migrateColumnIfNotExists(db, "combos", "strategy", "TEXT DEFAULT 'fallback'")
+	migrateColumnIfNotExists(db, "modelAliases", "systemPrompt", "TEXT NOT NULL DEFAULT ''")
+	migrateColumnIfNotExists(db, "modelAliases", "systemPromptMode", "TEXT NOT NULL DEFAULT 'append'")
 	if _, err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_api_keys_one_active_user ON apiKeys(userId) WHERE userId IS NOT NULL AND isActive = 1`); err != nil {
 		return fmt.Errorf("create user api key uniqueness index: %w", err)
 	}

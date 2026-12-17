@@ -12,12 +12,14 @@ import (
 // ComboModels, when non-empty, lists all "provider/model" entries from a combo.
 // The handler iterates through them on upstream failure.
 type ModelInfo struct {
-	Provider     string
-	Model        string
-	ConnectionID string   // optional — set when the resolver already found a connection
-	ComboModels  []string // non-empty when resolved from a combo; each entry is "provider/model"
-	Strategy     string   // combo routing strategy: "fallback", "round-robin", "sticky", "fusion"
-	StickyLimit  int      // sticky round-robin: consecutive requests per model before rotating (default 1)
+	Provider         string
+	Model            string
+	ConnectionID     string   // optional — set when the resolver already found a connection
+	ComboModels      []string // non-empty when resolved from a combo; each entry is "provider/model"
+	Strategy         string   // combo routing strategy: "fallback", "round-robin", "sticky", "fusion"
+	StickyLimit      int      // sticky round-robin: consecutive requests per model before rotating (default 1)
+	SystemPrompt     string   // optional — opt-in custom model system prompt from modelAliases
+	SystemPromptMode string   // "append" (default), "prepend", or "override"
 }
 
 // ConnectionData holds parsed fields from the providerConnections.data JSON blob.
@@ -47,6 +49,7 @@ type UsageLogInfo struct {
 	ClientAPIKey   string
 	APIKeyID       string
 	ClientIdentity string
+	ClientUser     string
 	ClientIP       string
 	ClientSource   string
 	Endpoint       string
@@ -65,10 +68,14 @@ type ResponseBuf struct {
 	done                   bool
 	sawTerminal            bool
 	sawUpstreamUnavailable bool
+	OnOutputTokens         func(delta int)
+	remOutputBytes         int
+	liveTokensEmitted      int
 }
 
 // Write appends p up to the cap, dropping anything beyond it, while tracking
-// terminal SSE completion markers ([DONE] / message_stop) across the full stream.
+// terminal SSE completion markers ([DONE] / message_stop) and emitting live
+// output token estimates across the full stream.
 func (b *ResponseBuf) Write(p []byte) (int, error) {
 	if len(p) > 0 {
 		if bytes.Contains(p, []byte("upstream_unavailable")) {
@@ -77,6 +84,22 @@ func (b *ResponseBuf) Write(p []byte) (int, error) {
 		} else if !b.sawUpstreamUnavailable && !b.sawTerminal &&
 			(bytes.Contains(p, []byte("[DONE]")) || bytes.Contains(p, []byte("message_stop"))) {
 			b.sawTerminal = true
+		}
+		if b.OnOutputTokens != nil {
+			if deltaBytes := estimateSSEOutputBytes(p); deltaBytes > 0 {
+				b.remOutputBytes += deltaBytes
+				toks := b.remOutputBytes / 4
+				if toks == 0 && b.liveTokensEmitted == 0 {
+					toks = 1
+					b.remOutputBytes = 0
+				} else {
+					b.remOutputBytes %= 4
+				}
+				if toks > 0 {
+					b.liveTokensEmitted += toks
+					b.OnOutputTokens(toks)
+				}
+			}
 		}
 	}
 	if b.done {
@@ -94,6 +117,73 @@ func (b *ResponseBuf) Write(p []byte) (int, error) {
 		b.buf = append(b.buf, p...)
 	}
 	return len(p), nil
+}
+
+// LiveTokensEmitted reports how many streaming output tokens were already pushed live.
+func (b *ResponseBuf) LiveTokensEmitted() int {
+	return b.liveTokensEmitted
+}
+
+var sseDeltaKeys = [][]byte{
+	[]byte(`"content"`),
+	[]byte(`"reasoning_content"`),
+	[]byte(`"thinking"`),
+	[]byte(`"text"`),
+	[]byte(`"arguments"`),
+}
+
+// estimateSSEOutputBytes performs a fast allocation-free scan of SSE JSON chunks
+// to count generated text bytes inside output delta string fields.
+func estimateSSEOutputBytes(p []byte) int {
+	total := 0
+	for _, key := range sseDeltaKeys {
+		rest := p
+		for len(rest) > 0 {
+			idx := bytes.Index(rest, key)
+			if idx < 0 {
+				break
+			}
+			rest = rest[idx+len(key):]
+			i := 0
+			for i < len(rest) && (rest[i] == ' ' || rest[i] == '\t') {
+				i++
+			}
+			if i >= len(rest) || rest[i] != ':' {
+				continue
+			}
+			i++
+			for i < len(rest) && (rest[i] == ' ' || rest[i] == '\t') {
+				i++
+			}
+			if i >= len(rest) || rest[i] != '"' {
+				continue
+			}
+			i++
+			start := i
+			escaped := false
+			for i < len(rest) {
+				c := rest[i]
+				if escaped {
+					escaped = false
+					i++
+					continue
+				}
+				if c == '\\' {
+					escaped = true
+					i++
+					continue
+				}
+				if c == '"' {
+					total += i - start
+					i++
+					break
+				}
+				i++
+			}
+			rest = rest[i:]
+		}
+	}
+	return total
 }
 
 // SawTerminalSentinel reports whether a terminal SSE sentinel ([DONE] or
