@@ -393,8 +393,8 @@ func (r *Repo) ImportDB(backup *DatabaseBackup) error {
 		if kCreatedAt == "" {
 			kCreatedAt = now
 		}
-		_, err := tx.Exec(`INSERT INTO apiKeys (id, key, name, restrictions, isActive, createdAt)
-			VALUES (?, ?, ?, ?, ?, ?)`, id, key, name, restrictions, isActive, kCreatedAt)
+		_, err := tx.Exec(`INSERT INTO apiKeys (id, key, name, restrictions, isActive, createdAt, accountTypeId)
+			VALUES (?, ?, ?, ?, ?, ?, 'administrator')`, id, key, name, restrictions, isActive, kCreatedAt)
 		if err != nil {
 			return fmt.Errorf("restore apiKey %s: %w", id, err)
 		}

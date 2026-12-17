@@ -225,14 +225,15 @@ func (h *ChatHandler) validateRequestPolicy(r *http.Request, requested string, i
 	}
 	// All keys inherit their model access from the account type tier.
 	// Administrator tier bypasses restriction; other tiers require the alias in accountTypeModels.
-	typeID := ""
-	if key.AccountTypeID != nil {
-		typeID = strings.TrimSpace(*key.AccountTypeID)
+	// Unknown type (NULL on key and no owning user) fails closed.
+	typeID, typeErr := h.effectiveAccountType(key)
+	if typeErr != nil {
+		return fmt.Errorf("account type lookup failed: %w", typeErr)
 	}
 	if typeID == "" {
-		typeID = "administrator"
+		return fmt.Errorf("%w: api key has no account type assigned", auth.ErrModelNotAllowed)
 	}
-	if h.Repo != nil && typeID != "" && typeID != "administrator" {
+	if h.Repo != nil && typeID != "administrator" {
 		aliasTarget, err := h.Repo.GetModelAlias(effectiveAlias)
 		if err != nil {
 			return fmt.Errorf("model alias lookup failed: %w", err)
@@ -282,6 +283,22 @@ func (h *ChatHandler) validateRequestPolicy(r *http.Request, requested string, i
 		}
 	}
 	return nil
+}
+
+// effectiveAccountType resolves a key's account type (key first, then owning
+// user). Empty means unknown and must be treated as no access.
+func (h *ChatHandler) effectiveAccountType(key *models.APIKey) (string, error) {
+	if key == nil {
+		return "", nil
+	}
+	direct := ""
+	if key.AccountTypeID != nil {
+		direct = *key.AccountTypeID
+	}
+	if h.Repo == nil {
+		return strings.TrimSpace(direct), nil
+	}
+	return h.Repo.ResolveKeyAccountType(key.ID, direct)
 }
 
 func (h *ChatHandler) validateRequestRateLimit(r *http.Request) error {
@@ -393,8 +410,16 @@ func (h *ChatHandler) handlePublishedAliasModels(w http.ResponseWriter, r *http.
 	}
 	apiKey := middleware.GetAuthenticatedApiKey(r)
 	allowedAccountAliases := map[string]bool(nil)
-	if apiKey != nil && apiKey.AccountTypeID != nil && strings.TrimSpace(*apiKey.AccountTypeID) != "" && strings.TrimSpace(*apiKey.AccountTypeID) != "administrator" {
-		list, listErr := h.Repo.GetAccountTypeModels(strings.TrimSpace(*apiKey.AccountTypeID))
+	listType := ""
+	if apiKey != nil {
+		var tErr error
+		if listType, tErr = h.effectiveAccountType(apiKey); tErr != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to load account model permissions")
+			return
+		}
+	}
+	if apiKey != nil && listType != "administrator" {
+		list, listErr := h.Repo.GetAccountTypeModels(listType)
 		if listErr != nil {
 			handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to load account model permissions")
 			return

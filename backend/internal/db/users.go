@@ -2,6 +2,7 @@ package db
 
 import (
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"fmt"
 	"strings"
@@ -176,4 +177,25 @@ func minInt(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// ResolveKeyAccountType returns the effective account type of an API key.
+// A type stored on the key wins; otherwise the owning user's type is used.
+// An empty result means the type is unknown and callers MUST fail closed.
+func (r *Repo) ResolveKeyAccountType(keyID, direct string) (string, error) {
+	if t := strings.TrimSpace(direct); t != "" {
+		return t, nil
+	}
+	if strings.TrimSpace(keyID) == "" {
+		return "", nil
+	}
+	var typ sql.NullString
+	err := r.db.QueryRow(`SELECT u.accountTypeId FROM apiKeys k JOIN users u ON k.userId = u.id WHERE k.id = ? LIMIT 1`, keyID).Scan(&typ)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(typ.String), nil
 }

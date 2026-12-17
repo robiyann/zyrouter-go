@@ -139,7 +139,7 @@ func TestHandleModels_AllowsModelsForAllowedConnectionID(t *testing.T) {
 	if _, err := database.Exec(`INSERT INTO providerConnections (id, provider, authType, name, priority, isActive, data, createdAt, updatedAt) VALUES ('conn-allowed', 'deepseek', 'apikey', 'Allowed', 1, 1, '{"apiKey":"test"}', '2026-07-18T00:00:00Z', '2026-07-18T00:00:00Z')`); err != nil {
 		t.Fatal(err)
 	}
-	key := &models.APIKey{ID: "model-key", Key: "sk-model-key", IsActive: 1, Restrictions: &restrictions}
+	key := &models.APIKey{ID: "model-key", Key: "sk-model-key", IsActive: 1, Restrictions: &restrictions, AccountTypeID: testAdminType()}
 	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
 	req = req.WithContext(context.WithValue(req.Context(), middleware.ApiKeyContextKey, key))
 	rec := httptest.NewRecorder()
@@ -156,7 +156,7 @@ func TestHandleModels_AllowsProviderPolicyForConnectionModel(t *testing.T) {
 	if _, err := database.Exec(`INSERT INTO apiKeys (id, key, name, isActive, restrictions, createdAt) VALUES ('provider-key', 'sk-provider-key', 'Provider Key', 1, ?, '2026-07-18T00:00:00Z')`, restrictions); err != nil {
 		t.Fatal(err)
 	}
-	key := &models.APIKey{ID: "provider-key", Key: "sk-provider-key", IsActive: 1, Restrictions: &restrictions}
+	key := &models.APIKey{ID: "provider-key", Key: "sk-provider-key", IsActive: 1, Restrictions: &restrictions, AccountTypeID: testAdminType()}
 	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
 	req = req.WithContext(context.WithValue(req.Context(), middleware.ApiKeyContextKey, key))
 	rec := httptest.NewRecorder()
@@ -191,7 +191,7 @@ func TestValidateRequestPolicy_AllowsProviderAliasForCanonicalModel(t *testing.T
 		t.Fatal(err)
 	}
 	restrictions := `{"allowedModels":["free-model"],"allowedProviders":["opencode"]}`
-	key := &models.APIKey{ID: "alias-key", Key: "sk-alias-key", IsActive: 1, Restrictions: &restrictions}
+	key := &models.APIKey{ID: "alias-key", Key: "sk-alias-key", IsActive: 1, Restrictions: &restrictions, AccountTypeID: testAdminType()}
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	req = req.WithContext(context.WithValue(req.Context(), middleware.ApiKeyContextKey, key))
 	h := NewChatHandler(db.NewRepo(database))
@@ -205,12 +205,58 @@ func TestValidateRequestPolicyRejectsCanonicalProviderPrefix(t *testing.T) {
 	database, cleanup := setupChatTestDB(t)
 	defer cleanup()
 	restrictions := `{"allowedModels":["opencode/mimo-v2.5-free"],"allowedProviders":["opencode"]}`
-	key := &models.APIKey{ID: "strict-prefix-key", Key: "sk-strict-prefix-key", IsActive: 1, Restrictions: &restrictions}
+	key := &models.APIKey{ID: "strict-prefix-key", Key: "sk-strict-prefix-key", IsActive: 1, Restrictions: &restrictions, AccountTypeID: testAdminType()}
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	req = req.WithContext(context.WithValue(req.Context(), middleware.ApiKeyContextKey, key))
 	h := NewChatHandler(db.NewRepo(database))
 	info := &ModelInfo{Provider: "opencode", Model: "mimo-v2.5-free"}
 	if err := h.validateRequestPolicy(req, "opencode/mimo-v2.5-free", info); !errors.Is(err, auth.ErrProviderPrefixForbidden) {
 		t.Fatalf("provider prefix must always be rejected, got %v", err)
+	}
+}
+
+func testAdminType() *string { v := "administrator"; return &v }
+
+// A key with no account type (NULL) must never be promoted to administrator.
+func TestValidateRequestPolicy_FailsClosedWithoutAccountType(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	if _, err := database.Exec(`INSERT INTO kv (scope, key, value) VALUES ('modelAliases', 'free-model', '"oc/mimo-v2.5-free"')`); err != nil {
+		t.Fatal(err)
+	}
+	key := &models.APIKey{ID: "untyped", Key: "sk-untyped", IsActive: 1}
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	req = req.WithContext(context.WithValue(req.Context(), middleware.ApiKeyContextKey, key))
+	h := NewChatHandler(db.NewRepo(database))
+	info := &ModelInfo{Provider: "opencode", Model: "mimo-v2.5-free"}
+	if err := h.validateRequestPolicy(req, "free-model", info); !errors.Is(err, auth.ErrModelNotAllowed) {
+		t.Fatalf("untyped key must be denied, got %v", err)
+	}
+}
+
+// A non-admin tier only reaches the aliases enabled for it.
+func TestValidateRequestPolicy_UserTierOnlyAllowedAliases(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	for _, a := range []string{"ok-model", "other-model"} {
+		if _, err := database.Exec(`INSERT INTO kv (scope, key, value) VALUES ('modelAliases', ?, '"oc/mimo-v2.5-free"')`, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo := db.NewRepo(database)
+	if err := repo.SetAccountTypeModels("user", []string{"ok-model"}); err != nil {
+		t.Fatal(err)
+	}
+	tier := "user"
+	key := &models.APIKey{ID: "u1", Key: "sk-u1", IsActive: 1, AccountTypeID: &tier}
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	req = req.WithContext(context.WithValue(req.Context(), middleware.ApiKeyContextKey, key))
+	h := NewChatHandler(repo)
+	info := &ModelInfo{Provider: "opencode", Model: "mimo-v2.5-free"}
+	if err := h.validateRequestPolicy(req, "ok-model", info); err != nil {
+		t.Fatalf("enabled alias must pass: %v", err)
+	}
+	if err := h.validateRequestPolicy(req, "other-model", info); !errors.Is(err, auth.ErrModelNotAllowed) {
+		t.Fatalf("non-enabled alias must be denied, got %v", err)
 	}
 }
