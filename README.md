@@ -9,7 +9,7 @@ Point your OpenAI- or Anthropic-compatible clients at Zyrouter once. Switch prov
 
 [Quick start](#quick-start) · [Dashboard tour](#dashboard-tour) · [API examples](#api-examples) · [Configuration](#configuration)
 
-![Zyrouter overview showing gateway health, usage, and routing topology](docs/screenshots/overview_topology.jpg)
+![Zyrouter overview showing 24h routing SLO, 3D global traffic globe, live routes, and token trends](docs/screenshots/overview_topology.jpg)
 
 _The dashboard in these screenshots uses demo data._
 
@@ -48,6 +48,15 @@ Open [the local dashboard](http://127.0.0.1:20128) and sign in. Add a provider, 
 
 Open a section to see the screen and what it’s for.
 
+<details open>
+<summary><strong>3D Sacred Timeline & Spatial Topology</strong></summary>
+
+Inspect live traffic flows across ingress API keys, routing aliases, combos, and upstream provider regions in an interactive 3D Sacred Timeline or 3D Globe view, paired with a live trace inspector.
+
+![3D Sacred Timeline topology showing live braided routing threads and trace details](docs/screenshots/sacred_timeline_topology.jpg)
+
+</details>
+
 <details>
 <summary><strong>Provider Nodes</strong></summary>
 
@@ -67,11 +76,11 @@ Put several models behind one alias. Start with a fallback route, or choose roun
 </details>
 
 <details>
-<summary><strong>Account Types & Users</strong></summary>
+<summary><strong>Account Types & Tier Limits</strong></summary>
 
-Manage tiers and verified users. Set model permissions, token quotas, and request limits per tier.
+Define access tiers with allowed model aliases, token-saver flags, and default per-API-key request-per-minute (RPM) and daily/monthly token quotas.
 
-![Account Types and Users showing tiers and quota controls](docs/screenshots/account_tiers.jpg)
+![Account Types showing tiers, per-key RPM limits, and token quota controls](docs/screenshots/account_tiers.jpg)
 
 </details>
 
@@ -170,6 +179,7 @@ Environment variables can be supplied via `.env` or systemd / PM2:
 | `FRONTEND_DIR` | Override discovery of the dashboard assets | Auto-detected |
 | `INITIAL_PASSWORD` | Set the dashboard password on first startup | No default |
 | `ENABLED_PROVIDERS` | Comma-separated allowlist for built-in provider routing and the dashboard catalog | `antigravity,mistral,zcode,zcode-pass` |
+| `UPSTREAM_GZIP_HOSTS` | Comma-separated HTTPS upstream hosts verified to accept gzip-compressed POST bodies (`>= 10 KiB`, auto-disables 30m on HTTP `415`) | Empty (disabled) |
 
 Custom OpenAI-compatible and Anthropic-compatible nodes have their own settings. Changing the built-in allowlist takes effect when the server restarts and preserves existing connection and alias records.
 
