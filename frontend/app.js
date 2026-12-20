@@ -2328,11 +2328,11 @@ function renderProviders(payload) {
           ${extraActionHtml}
         </div>
         <div class="category-card-grid">
-          ${items.map((cat) => {
+          ${items.map((cat, idx) => {
             const stats = providerStats[cat.id] || getProviderStats(cat.id, conns);
             const hasConns = stats.total > 0;
             return `
-              <div class="provider-cat-card" data-open-provider="${escapeHtml(cat.id)}">
+              <div class="provider-cat-card usage-row-enter" style="--row-i:${Math.min(idx, 24)}" data-open-provider="${escapeHtml(cat.id)}">
                 <div class="provider-cat-main">
                   ${renderProviderIcon(cat.id, cat.icon)}
                   <div class="provider-cat-info">
@@ -2379,13 +2379,13 @@ function renderProviders(payload) {
           </div>
         ` : `
           <div class="category-card-grid">
-            ${allCustomNodes.map((node) => {
+            ${allCustomNodes.map((node, idx) => {
               const isAnthropic = node.type === 'anthropic-compatible';
               const prefix = node.prefix || node.name || 'custom';
               const stats = providerStats[node.id] || getProviderStats(node.id, conns);
               const hasConns = stats.total > 0;
               return `
-                <div class="provider-cat-card" data-open-provider="${escapeHtml(node.id)}">
+                <div class="provider-cat-card usage-row-enter" style="--row-i:${Math.min(idx, 24)}" data-open-provider="${escapeHtml(node.id)}">
                   <div class="provider-cat-main">
                     <div class="provider-brand-icon-wrapper" style="background:${isAnthropic ? 'var(--amber-dim)' : 'var(--emerald-dim)'}; border-color:${isAnthropic ? 'var(--amber)' : 'var(--emerald)'};">
                       <span style="font-size:11px; font-weight:700; font-family:var(--mono); color:${isAnthropic ? 'var(--amber-text)' : 'var(--emerald)'};">${isAnthropic ? 'AC' : 'OC'}</span>
@@ -2413,7 +2413,7 @@ function renderProviders(payload) {
   }
 
   return `
-    <div class="providers-view-container">
+    <div class="providers-view-container paginated-surface">
       <!-- 1. Custom Compatible Endpoints (Node Types) -->
       ${renderCustomNodesSection()}
 
@@ -2438,8 +2438,14 @@ function renderProviders(payload) {
 // ─────────────────────────────────────────────────────────────
 // 2. PROVIDER DETAIL VIEW (#provider/<id>)
 // ─────────────────────────────────────────────────────────────
-async function renderProviderDetail(provId) {
-  content.innerHTML = '<div class="card generic-empty"><span class="loading-line"></span><p>Loading provider node details...</p></div>';
+async function renderProviderDetail(provId, options = {}) {
+  let restoreScroll = null;
+  if (options.keepContent) {
+    restoreScroll = captureScrollAnchor(options.anchorEl || (options.anchorSelector ? document.querySelector(options.anchorSelector) : null));
+    content.querySelector('.paginated-surface')?.classList.add('is-loading');
+  } else {
+    content.innerHTML = '<div class="card generic-empty"><span class="loading-line"></span><p>Loading provider node details...</p></div>';
+  }
   
   try {
     const [connPayload, poolPayload, settingsPayload, customPayload, prefixPayload, nodesPayload, aliasPayload, cachedInvPayload] = await Promise.all([
@@ -2642,7 +2648,7 @@ async function renderProviderDetail(provId) {
         <div class="detail-grid-layout">
           <!-- 1. Connections / Free Proxy Router Card -->
           ${isFreeProvider ? `
-            <div class="detail-panel card">
+            <div class="detail-panel card paginated-surface">
               <div class="detail-panel-head">
                 <div>
                   <h3>Outbound Proxy &amp; Relay Routing</h3>
@@ -2695,7 +2701,7 @@ async function renderProviderDetail(provId) {
               </div>
             </div>
           ` : `
-            <div class="detail-panel card">
+            <div class="detail-panel card paginated-surface">
               <div class="detail-panel-head">
                 <div>
                   <h3>Connected Accounts</h3>
@@ -2771,7 +2777,7 @@ async function renderProviderDetail(provId) {
                   const boundPoolId = parsed.proxyPoolId || '__none__';
 
                   return `
-                    <div class="detail-conn-row ${conn.isActive === 1 ? '' : 'inactive-card'}">
+                    <div class="detail-conn-row usage-row-enter ${conn.isActive === 1 ? '' : 'inactive-card'}" style="--row-i:${Math.min(idx, 24)}">
                       <div class="conn-left-side">
                         <div class="reorder-btns">
                           <button class="reorder-btn" data-swap-up="${absoluteIdx}" ${absoluteIdx === 0 ? 'disabled' : ''} title="Move Up">&blacktriangle;</button>
@@ -2804,7 +2810,7 @@ async function renderProviderDetail(provId) {
                 }).join('')}
               </div>
               ${accountPageCount > 1 ? `
-                <div class="ui-row-between" style="padding-top:8px; border-top:1px solid var(--line);">
+                <div class="ui-row-between provider-accounts-pagination" style="padding-top:8px; border-top:1px solid var(--line);">
                   <small class="ui-mono-muted">Showing ${accountOffset + 1}-${Math.min(accountOffset + accountPageSize, conns.length)} of ${conns.length} accounts</small>
                   <div class="ui-row">
                     <button type="button" class="alias-page-btn provider-page-btn" data-provider-page="${accountPage - 1}" ${accountPage === 1 ? 'disabled' : ''}>&larr;</button>
@@ -2908,6 +2914,7 @@ async function renderProviderDetail(provId) {
     `;
 
     bindProviderDetailActions(provId, conns, meta, activePrefix, accountOffset);
+    if (restoreScroll) restoreScroll(options.anchorSelector);
   } catch (err) {
     content.innerHTML = emptySurface(`Error loading provider details: ${escapeHtml(err?.message || 'Unknown error')}`);
   }
@@ -3219,7 +3226,7 @@ function bindProviderDetailActions(provId, conns, meta, activePrefix = '', accou
       const nextPage = Number(btn.dataset.providerPage);
       if (nextPage >= 1) {
         providerAccountPages.set(provId, nextPage);
-        renderProviderDetail(provId);
+        renderProviderDetail(provId, { keepContent: true, anchorEl: btn, anchorSelector: '.provider-accounts-pagination' });
       }
     };
   });
@@ -6133,7 +6140,7 @@ function bindProviderGroupActions() {
   document.querySelectorAll('[data-provider-page]').forEach((button) => {
     button.onclick = async () => {
       providerCurrentPage = Math.max(1, Number(button.dataset.providerPage) || 1);
-      await renderView('providers');
+      await renderView('providers', { keepContent: true, anchorEl: button, anchorSelector: '.aliases-pagination-bar' });
     };
   });
 }
@@ -6427,7 +6434,7 @@ function renderKeys(payload) {
         <button type="button" class="secondary-button filter-clear" data-key-filter-clear>Clear</button>
       </div>
     </div>
-    <div class="data-table-container">
+    <div class="data-table-container paginated-surface">
       <table class="data-table">
         <thead>
           <tr>
@@ -6440,8 +6447,8 @@ function renderKeys(payload) {
           </tr>
         </thead>
         <tbody>
-          ${rows.length ? rows.map((item) => `
-            <tr>
+          ${rows.length ? rows.map((item, rowIndex) => `
+            <tr class="usage-row-enter" style="--row-i:${Math.min(rowIndex, 24)}">
               <td>
                 <span class="table-badge ${item.isActive === 1 ? 'active' : 'inactive'}">
                   ${item.isActive === 1 ? 'ACTIVE' : 'INACTIVE'}
@@ -7257,7 +7264,7 @@ function renderAliases(payload) {
       </div>
 
       <!-- 2. Paginated Aliases Table -->
-      <div class="data-table-container card" style="padding:0;">
+      <div class="data-table-container card paginated-surface" style="padding:0;">
         <table class="data-table">
           <thead>
             <tr>
@@ -7279,7 +7286,7 @@ function renderAliases(payload) {
                     : `No model aliases configured yet. Click "+ Create New Alias" to expose a model.`}
                 </td>
               </tr>
-            ` : pageItems.map(([alias, target]) => {
+            ` : pageItems.map(([alias, target], rowIndex) => {
               const record = recordByAlias.get(alias);
               const active = !record || record.isActive !== 0;
               const isCombo = record?.provider === '__combo__' || String(target).startsWith('combo:');
@@ -7298,7 +7305,7 @@ function renderAliases(payload) {
               }
               const provMeta = isCombo ? { label: 'COMBO', title: 'Composite Combo', icon: '🔀' } : formatProviderBadge(targetProv);
               return `
-                <tr id="alias-row-${escapeHtml(alias)}">
+                <tr class="usage-row-enter" style="--row-i:${Math.min(rowIndex, 24)}" id="alias-row-${escapeHtml(alias)}">
                   <td style="text-align:center;">
                     <input type="checkbox" class="alias-row-checkbox" data-select-alias="${escapeHtml(alias)}" ${selectedAliases.has(alias) ? 'checked' : ''} />
                   </td>
@@ -8866,7 +8873,7 @@ function renderUsage(payload) {
 
 
     <!-- Recent Requests Activity Table Card with Pagination -->
-    <div class="card" style="padding:14px;">
+    <div class="card usage-recent-card" style="padding:14px;">
       <div class="card-top" style="margin-bottom:10px;">
         <div>
           <span class="kicker">TELEMETRY STREAM</span>
@@ -8888,7 +8895,7 @@ function renderUsage(payload) {
             </tr>
           </thead>
           <tbody id="usage-recent-tbody">
-              ${pageRecentItems.length ? pageRecentItems.map((item) => {
+              ${pageRecentItems.length ? pageRecentItems.map((item, rowIndex) => {
                 const timeStr = formatWIBTime(item.timestamp);
                 const dateStr = formatWIBDate(item.timestamp);
                 const toks = Number((item.promptTokens || 0) + (item.completionTokens || 0));
@@ -8906,7 +8913,7 @@ function renderUsage(payload) {
                 const clientSource = item.clientSource || '';
                 const clientMeta = [clientIP, clientSource].filter(Boolean).join(' · ') || '--';
                 return `
-                  <tr data-request-key="${escapeHtml(item.id || `${item.timestamp}|${item.provider}|${displayModel}|${item.account || ''}`)}">
+                  <tr class="usage-row-enter" style="--row-i:${Math.min(rowIndex, 24)}" data-request-key="${escapeHtml(item.id || `${item.timestamp}|${item.provider}|${displayModel}|${item.account || ''}`)}">
                     <td>
                       <div style="font-family:var(--mono); line-height:1.2;">
                         <span style="font-size:10px; color:var(--text-bright); font-weight:500;">${escapeHtml(timeStr)}</span>
@@ -8949,6 +8956,24 @@ function renderUsage(payload) {
             <button type="button" class="alias-page-btn" id="btn-usage-recent-next" ${cursorHistory ? (!usageHistoryNextCursor ? 'disabled' : '') : (usageRecentPage >= totalRecentPages ? 'disabled' : '')} style="padding:2px 6px; font-size:9px;">Next &rarr;</button>
           </div>
         </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderUsageSkeleton() {
+  const widths = [[62, 48], [70], [58, 40], [44], [72, 52], [46], [38]];
+  const row = (i) => `
+    <tr class="usage-skeleton-row" style="--row-i:${i}" aria-hidden="true">
+      ${widths.map((w) => `<td>${w.map((pct, j) => `<span class="usage-skel${j ? ' small' : ''}" style="width:${pct - ((i * 7) % 18)}%"></span>`).join('')}</td>`).join('')}
+    </tr>`;
+  return `
+    <div class="usage-summary" aria-hidden="true">
+      ${[0, 1, 2].map((i) => `<div class="usage-metric-card usage-skeleton-card" style="--row-i:${i}"><span class="usage-skel small" style="width:36%"></span><span class="usage-skel big" style="width:48%"></span><span class="usage-skel small" style="width:64%"></span></div>`).join('')}
+    </div>
+    <div class="card usage-recent-card is-loading" style="padding:14px;" role="status" aria-label="Loading usage ledger">
+      <div class="data-table-container">
+        <table class="data-table"><tbody>${Array.from({ length: usageRecentPageSize }, (_, i) => row(i)).join('')}</tbody></table>
       </div>
     </div>
   `;
@@ -9061,8 +9086,8 @@ function renderAuthLogs(payload = {}) {
         <div class="stat-card-v2" style="padding:10px;"><span class="stat-card-kicker">HASHED KEYS</span><strong style="display:block; margin-top:4px; color:var(--lime); font-size:13px;">${escapeHtml(String(security.hashedKeys ?? '--'))}</strong><small style="color:var(--muted); font-size:10px;">Protected keys</small></div>
         <div class="stat-card-v2" style="padding:10px;"><span class="stat-card-kicker">INACTIVE</span><strong style="display:block; margin-top:4px; color:var(--text-bright); font-size:13px;">${escapeHtml(String(security.inactiveKeys ?? '--'))}</strong><small style="color:var(--muted); font-size:10px;">Revoked keys</small></div>
       </div>` : '';
-  const rows = logs.length ? logs.map((entry) => `
-    <tr>
+  const rows = logs.length ? logs.map((entry, rowIndex) => `
+    <tr class="usage-row-enter" style="--row-i:${Math.min(rowIndex, 24)}">
       <td>${escapeHtml(formatWIBTimestamp(entry.timestamp || Date.now()))}</td>
       <td><span class="table-badge ${Number(entry.status) >= 400 ? 'danger' : 'active'}">${escapeHtml(entry.event || '--')}</span></td>
       <td><code>${escapeHtml(entry.ip || '--')}</code></td>
@@ -9073,12 +9098,12 @@ function renderAuthLogs(payload = {}) {
     </tr>`).join('') : `
     <tr><td colspan="7" style="text-align:center; padding:28px; color:var(--muted);">Belum ada auth event.</td></tr>`;
   return `
-    <div class="card" style="padding:16px;">
+    <div class="card paginated-surface" style="padding:16px;">
       ${securityCardMarkup}
       <div class="data-table-container">
         <table class="data-table"><thead><tr><th>Time</th><th>Event</th><th>IP Address</th><th>Request</th><th>Status</th><th>User Agent</th><th>Detail</th></tr></thead><tbody>${rows}</tbody></table>
       </div>
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-top:12px; font:12px var(--mono); color:var(--muted);">
+      <div class="authlogs-pagination-bar" style="display:flex; justify-content:space-between; align-items:center; margin-top:12px; font:12px var(--mono); color:var(--muted);">
           <div>Showing <strong>${logs.length}</strong>${p.total != null ? ` of <strong>${total.toLocaleString()}</strong> events` : ' events'} · Credentials are never stored</div>
           <div style="display:flex; gap:8px; align-items:center;">
           <button type="button" class="secondary-button" id="btn-authlogs-prev" ${authLogCursorStack.length === 0 ? 'disabled' : ''} style="padding:4px 10px; font-size:11px;">Prev</button>
@@ -9090,9 +9115,20 @@ function renderAuthLogs(payload = {}) {
 }
 
 function bindAuthLogs() {
-  document.querySelector('#btn-authlogs-prev')?.addEventListener('click', async () => {
-    if (authLogCursorStack.length > 0) {
+  const loadAuthLogsPage = async (direction, btn) => {
+    if (direction === 'prev' && authLogCursorStack.length === 0) return;
+    if (direction === 'next' && !authLogNextCursor) return;
+    const restoreScroll = captureScrollAnchor(btn);
+    const surface = content.querySelector('.paginated-surface');
+    surface?.classList.add('is-loading');
+    const prevCursor = authLogCursor;
+    if (direction === 'prev') {
       authLogCursor = authLogCursorStack.pop() || '';
+    } else {
+      authLogCursorStack.push(authLogCursor);
+      authLogCursor = authLogNextCursor;
+    }
+    try {
       const [logs, securitySummary] = await Promise.all([
         request(`/api/auth-logs?limit=${authLogsPageSize}&cursor=${encodeURIComponent(authLogCursor)}`),
         request('/api/admin/security/summary').catch(() => ({}))
@@ -9100,20 +9136,18 @@ function bindAuthLogs() {
       authLogNextCursor = logs.nextCursor || '';
       content.innerHTML = renderAuthLogs({ ...logs, securitySummary });
       bindAuthLogs();
+      restoreScroll('.authlogs-pagination-bar');
+    } catch {
+      if (direction === 'prev') authLogCursorStack.push(authLogCursor);
+      else authLogCursorStack.pop();
+      authLogCursor = prevCursor;
+      surface?.classList.remove('is-loading');
     }
-  });
-  document.querySelector('#btn-authlogs-next')?.addEventListener('click', async () => {
-    if (!authLogNextCursor) return;
-    authLogCursorStack.push(authLogCursor);
-    authLogCursor = authLogNextCursor;
-    const [logs, securitySummary] = await Promise.all([
-      request(`/api/auth-logs?limit=${authLogsPageSize}&cursor=${encodeURIComponent(authLogCursor)}`),
-      request('/api/admin/security/summary').catch(() => ({}))
-    ]);
-    authLogNextCursor = logs.nextCursor || '';
-    content.innerHTML = renderAuthLogs({ ...logs, securitySummary });
-    bindAuthLogs();
-  });
+  };
+  const prevBtn = document.querySelector('#btn-authlogs-prev');
+  const nextBtn = document.querySelector('#btn-authlogs-next');
+  prevBtn?.addEventListener('click', () => loadAuthLogsPage('prev', prevBtn));
+  nextBtn?.addEventListener('click', () => loadAuthLogsPage('next', nextBtn));
 }
 
 function getFilteredProxyPools(allRows = []) {
@@ -9191,7 +9225,7 @@ function renderPools(payload) {
   const allOnPageSelected = pagePoolIds.length > 0 && pageSelectedCount === pagePoolIds.length;
 
   const table = filtered.length ? `
-    <div class="data-table-container card" style="padding:0; overflow-x:auto; -webkit-overflow-scrolling:touch; margin-top:10px;">
+    <div class="data-table-container card paginated-surface" style="padding:0; overflow-x:auto; -webkit-overflow-scrolling:touch; margin-top:10px;">
       <table class="data-table" style="min-width:720px; width:100%;">
         <thead>
           <tr>
@@ -9207,7 +9241,7 @@ function renderPools(payload) {
           </tr>
         </thead>
         <tbody>
-          ${pageRows.map((item) => {
+          ${pageRows.map((item, rowIndex) => {
             let d = {};
             try { d = typeof item.data === 'string' ? JSON.parse(item.data) : (item.data || {}); } catch {}
             const poolName = item.name || d.name || item.id;
@@ -9219,7 +9253,7 @@ function renderPools(payload) {
             const isTestErr = testStatus === 'error' || testStatus === 'failed';
             const isChecked = selectedPools.has(String(item.id));
             return `
-              <tr id="row-pool-${escapeHtml(item.id)}" data-pool-id="${escapeHtml(item.id)}">
+              <tr class="usage-row-enter" style="--row-i:${Math.min(rowIndex, 24)}" id="row-pool-${escapeHtml(item.id)}" data-pool-id="${escapeHtml(item.id)}">
                 <td style="text-align:center;">
                   <input type="checkbox" class="pool-row-checkbox" data-select-pool="${escapeHtml(item.id)}" ${isChecked ? 'checked' : ''} />
                 </td>
@@ -10061,16 +10095,48 @@ function bindTopologyMap(payload = {}) {
 // ─────────────────────────────────────────────────────────────
 let activeRenderSeq = 0;
 
-async function renderView(name) {
+function captureScrollAnchor(anchorEl) {
+  const scrollY = window.scrollY;
+  const bar = anchorEl?.closest?.('.aliases-pagination-bar, .authlogs-pagination-bar, .provider-accounts-pagination') || anchorEl || null;
+  const oldTop = bar ? bar.getBoundingClientRect().top : null;
+  const active = document.activeElement;
+  const focusedId = active?.id ? active.id : '';
+  const focusedBarBtnIdx = (!focusedId && bar && active && bar.contains(active))
+    ? Array.from(bar.querySelectorAll('button')).indexOf(active)
+    : -1;
+  return (newAnchorSelector) => {
+    const newBar = newAnchorSelector ? document.querySelector(newAnchorSelector) : null;
+    if (oldTop != null && newBar) {
+      const delta = newBar.getBoundingClientRect().top - oldTop;
+      if (Math.abs(delta) > 0.5) window.scrollBy({ top: delta, behavior: 'instant' });
+    } else {
+      window.scrollTo({ top: scrollY, behavior: 'instant' });
+    }
+    const targetBtn = focusedId
+      ? document.getElementById(focusedId)
+      : (focusedBarBtnIdx >= 0 && newBar ? newBar.querySelectorAll('button')[focusedBarBtnIdx] : null);
+    if (targetBtn && !targetBtn.disabled) targetBtn.focus({ preventScroll: true });
+  };
+}
+
+async function renderView(name, options = {}) {
   if (name === 'overview') return;
   if (name.startsWith('provider/')) {
     const provId = name.split('/')[1];
-    await renderProviderDetail(provId);
+    await renderProviderDetail(provId, options);
     return;
   }
 
   const renderSeq = ++activeRenderSeq;
-  content.innerHTML = '<div class="card generic-empty"><span class="loading-line"></span><p>Reading backend state...</p></div>';
+  let restoreScroll = null;
+  if (options.keepContent) {
+    restoreScroll = captureScrollAnchor(options.anchorEl || (options.anchorSelector ? document.querySelector(options.anchorSelector) : null));
+    content.querySelector('.paginated-surface, .usage-recent-card')?.classList.add('is-loading');
+  } else {
+    content.innerHTML = name === 'usage'
+      ? renderUsageSkeleton()
+      : '<div class="card generic-empty"><span class="loading-line"></span><p>Reading backend state...</p></div>';
+  }
   try {
     let payload;
     payload = await ({
@@ -10175,6 +10241,7 @@ async function renderView(name) {
     if (name === 'logs') bindLogStream();
     if (name === 'authlogs') bindAuthLogs();
     if (name === 'aliases') bindAliasDeckActions();
+    if (restoreScroll) restoreScroll(options.anchorSelector);
   } catch (error) {
     if (renderSeq !== activeRenderSeq) return;
     const isAuthErr = error.status === 401 ||
@@ -10205,13 +10272,49 @@ function bindUsageFilters(activeDays = 'all', activeProv = '', activeModel = '',
   let loading = false;
   const isCurrent = (id) => form.isConnected && location.hash === '#usage' && id === sequence;
   const setStatus = (text) => { if (status) status.textContent = text; };
+  const setLoading = (on) => document.querySelector('.usage-recent-card')?.classList.toggle('is-loading', on);
   const renderResults = (payload, windowDays, provider, model, since) => {
+    const scrollY = window.scrollY;
     const template = document.createElement('template');
     template.innerHTML = renderUsage(payload);
     template.content.querySelector('#usage-filters').remove();
     while (form.nextSibling) form.nextSibling.remove();
     form.after(template.content);
     bindUsageFilters(windowDays, provider, model, since);
+    window.scrollTo({ top: scrollY, behavior: 'instant' });
+  };
+  const renderPageInPlace = (payload, focusedId = '') => {
+    const curCard = document.querySelector('.usage-recent-card');
+    const oldBar = curCard?.querySelector('.aliases-pagination-bar');
+    const oldBarTop = oldBar ? oldBar.getBoundingClientRect().top : null;
+    const scrollY = window.scrollY;
+    const template = document.createElement('template');
+    template.innerHTML = renderUsage(payload);
+    const newCard = template.content.querySelector('.usage-recent-card');
+    if (!curCard || !newCard) {
+      renderResults(payload, activeDays, activeProv, activeModel, activeSince);
+      return;
+    }
+    const curTbody = curCard.querySelector('#usage-recent-tbody');
+    const newTbody = newCard.querySelector('#usage-recent-tbody');
+    if (curTbody && newTbody) curTbody.replaceWith(newTbody);
+    const curBadge = curCard.querySelector('#usage-recent-count-badge');
+    const newBadge = newCard.querySelector('#usage-recent-count-badge');
+    if (curBadge && newBadge) curBadge.textContent = newBadge.textContent;
+    const newBar = newCard.querySelector('.aliases-pagination-bar');
+    if (oldBar && newBar) oldBar.replaceWith(newBar);
+    curCard.classList.remove('is-loading');
+    bindPagination();
+    if (oldBarTop != null && newBar) {
+      const delta = newBar.getBoundingClientRect().top - oldBarTop;
+      if (Math.abs(delta) > 0.5) window.scrollBy({ top: delta, behavior: 'instant' });
+    } else {
+      window.scrollTo({ top: scrollY, behavior: 'instant' });
+    }
+    if (focusedId) {
+      const btn = curCard.querySelector(`#${focusedId}`);
+      if (btn && !btn.disabled) btn.focus({ preventScroll: true });
+    }
   };
   const filterParams = (provider, model, since) => {
     const params = new URLSearchParams();
@@ -10230,9 +10333,12 @@ function bindUsageFilters(activeDays = 'all', activeProv = '', activeModel = '',
     if (loading || timer || !cachedUsagePayload?.usageHistory) return;
     const cursor = direction === 'next' ? usageHistoryNextCursor : usageHistoryStack.at(-1);
     if (cursor == null || (direction === 'next' && !cursor)) return;
+    const activeId = document.activeElement?.id;
+    const focusedId = (activeId === 'btn-usage-recent-prev' || activeId === 'btn-usage-recent-next') ? activeId : '';
     const id = ++sequence;
     loading = true;
     setStatus('Updating…');
+    setLoading(true);
     try {
       const history = await loadHistory(cursor, activeProv, activeModel, activeSince);
       if (!isCurrent(id)) return;
@@ -10240,19 +10346,21 @@ function bindUsageFilters(activeDays = 'all', activeProv = '', activeModel = '',
       else usageHistoryStack.pop();
       usageHistoryCursor = cursor;
       usageHistoryNextCursor = history.nextCursor || '';
-      renderResults({ ...cachedUsagePayload, recentRequests: history.items || [], usageHistory: history },
-        activeDays, activeProv, activeModel, activeSince);
+      renderPageInPlace({ ...cachedUsagePayload, recentRequests: history.items || [], usageHistory: history }, focusedId);
       setStatus('');
     } catch {
-      if (isCurrent(id)) setStatus('Could not load requests. Try again.');
+      if (isCurrent(id)) { setStatus('Could not load requests. Try again.'); setLoading(false); }
     } finally {
       if (isCurrent(id)) loading = false;
     }
   };
-  const prev = document.querySelector('#btn-usage-recent-prev');
-  const next = document.querySelector('#btn-usage-recent-next');
-  if (prev) prev.onclick = () => loadPage('prev');
-  if (next) next.onclick = () => loadPage('next');
+  const bindPagination = () => {
+    const prev = document.querySelector('#btn-usage-recent-prev');
+    const next = document.querySelector('#btn-usage-recent-next');
+    if (prev) prev.onclick = () => loadPage('prev');
+    if (next) next.onclick = () => loadPage('next');
+  };
+  bindPagination();
 
   const apply = async (id) => {
     if (!isCurrent(id)) return;
@@ -10266,6 +10374,7 @@ function bindUsageFilters(activeDays = 'all', activeProv = '', activeModel = '',
     statsParams.set('includeRecent', '0');
     loading = true;
     setStatus('Updating…');
+    setLoading(true);
     try {
       const [stats, history] = await Promise.all([
         request(`/api/usage/stats?${statsParams}`),
@@ -10280,7 +10389,7 @@ function bindUsageFilters(activeDays = 'all', activeProv = '', activeModel = '',
         selectedDays, provider, model, since);
       setStatus('');
     } catch {
-      if (isCurrent(id)) setStatus('Could not update. Showing previous results.');
+      if (isCurrent(id)) { setStatus('Could not update. Showing previous results.'); setLoading(false); }
     } finally {
       if (isCurrent(id)) loading = false;
     }
@@ -10673,7 +10782,7 @@ function bindKeyManagementFilters() {
   document.querySelectorAll('[data-key-page]').forEach((button) => {
     button.onclick = async () => {
       keyCurrentPage = Math.max(1, Number(button.dataset.keyPage) || 1);
-      await renderView('keys');
+      await renderView('keys', { keepContent: true, anchorEl: button, anchorSelector: '.api-keys-pagination' });
     };
   });
 }
@@ -12313,7 +12422,7 @@ function bindAliasDeckActions() {
     pageSizeSelect.onchange = () => {
       aliasPageSize = Number(pageSizeSelect.value) || 25;
       aliasCurrentPage = 1;
-      renderView('aliases');
+      renderView('aliases', { keepContent: true, anchorEl: pageSizeSelect, anchorSelector: '.aliases-pagination-bar' });
     };
   }
 
@@ -12322,7 +12431,7 @@ function bindAliasDeckActions() {
     prevBtn.onclick = () => {
       if (aliasCurrentPage > 1) {
         aliasCurrentPage--;
-        renderView('aliases');
+        renderView('aliases', { keepContent: true, anchorEl: prevBtn, anchorSelector: '.aliases-pagination-bar' });
       }
     };
   }
@@ -12331,7 +12440,7 @@ function bindAliasDeckActions() {
   if (nextBtn) {
     nextBtn.onclick = () => {
       aliasCurrentPage++;
-      renderView('aliases');
+      renderView('aliases', { keepContent: true, anchorEl: nextBtn, anchorSelector: '.aliases-pagination-bar' });
     };
   }
 
@@ -13184,10 +13293,12 @@ function bindDeployButtons() {
   const pageSizeSelect = document.querySelector('#pool-page-size-select');
   if (pageSizeSelect) {
     pageSizeSelect.onchange = () => {
+      const restoreScroll = captureScrollAnchor(pageSizeSelect);
       poolPageSize = Number(pageSizeSelect.value) || 25;
       poolCurrentPage = 1;
       content.innerHTML = renderPools();
       bindDeployButtons();
+      restoreScroll('.aliases-pagination-bar');
     };
   }
 
@@ -13196,9 +13307,11 @@ function bindDeployButtons() {
   if (prevBtn) {
     prevBtn.onclick = () => {
       if (poolCurrentPage > 1) {
+        const restoreScroll = captureScrollAnchor(prevBtn);
         poolCurrentPage--;
         content.innerHTML = renderPools();
         bindDeployButtons();
+        restoreScroll('.aliases-pagination-bar');
       }
     };
   }
@@ -13206,9 +13319,11 @@ function bindDeployButtons() {
   const nextBtn = document.querySelector('#btn-pool-next');
   if (nextBtn) {
     nextBtn.onclick = () => {
+      const restoreScroll = captureScrollAnchor(nextBtn);
       poolCurrentPage++;
       content.innerHTML = renderPools();
       bindDeployButtons();
+      restoreScroll('.aliases-pagination-bar');
     };
   }
 
@@ -14444,6 +14559,21 @@ function sortOverviewProviders(providerPayload = {}, nodesPayload = {}) {
       return a.name.localeCompare(b.name);
     });
 }
+
+function summarizeOverviewDailySlo(window24h) {
+  if (!window24h || typeof window24h !== 'object') {
+    return null;
+  }
+  const successful = Math.max(0, Number(window24h.successfulRequests) || 0);
+  const errorCount = Math.max(0, Number(window24h.errorRequests) || 0);
+  const known = successful + errorCount;
+  return {
+    successful,
+    errorCount,
+    known,
+    successRate: known > 0 ? (successful * 100) / known : null,
+  };
+}
 // === BENTO_HELPERS_END ===
 
 let liveTokDecayTimer = null;
@@ -14658,23 +14788,65 @@ function summarizeOverviewRouting(input) {
     averageMs: durations.length ? durations.reduce((a, b) => a + b, 0) / durations.length : null };
 }
 
-function renderOverviewRoutingHealth(source) {
+function renderOverviewDailyTokens(window24h, fallbackPayload = {}) {
+  const has24h = window24h && typeof window24h === 'object';
+  const promptTokens = has24h
+    ? Number(window24h.promptTokens || 0)
+    : Number(fallbackPayload.promptTokens ?? fallbackPayload.totalPromptTokens ?? 0);
+  const completionTokens = has24h
+    ? Number(window24h.completionTokens || 0)
+    : Number(fallbackPayload.completionTokens ?? fallbackPayload.totalCompletionTokens ?? 0);
+  const totalTokens = has24h
+    ? Number(window24h.totalTokens ?? (promptTokens + completionTokens) ?? 0)
+    : Number(fallbackPayload.totalTokens ?? (promptTokens + completionTokens) ?? 0);
+
+  const totalTokensEl = document.querySelector('#cost-saved-value');
+  if (totalTokensEl) {
+    totalTokensEl.textContent = formatTokenCount(totalTokens);
+    totalTokensEl.title = `${totalTokens.toLocaleString('en-US')} tokens (24h)`;
+  }
+  const tokenRatioEl = document.querySelector('#tokens-in-out-ratio');
+  if (tokenRatioEl) {
+    tokenRatioEl.textContent = (promptTokens > 0 || completionTokens > 0)
+      ? `${formatTokenCount(promptTokens)} in / ${formatTokenCount(completionTokens)} out`
+      : '0 tokens (24h)';
+    tokenRatioEl.title = `${promptTokens.toLocaleString('en-US')} in / ${completionTokens.toLocaleString('en-US')} out (24h)`;
+  }
+  const heroStatTok = document.querySelector('#hero-stat-tokens');
+  if (heroStatTok) {
+    heroStatTok.textContent = `${formatTokenCount(totalTokens)} tok`;
+    heroStatTok.title = `${totalTokens.toLocaleString('en-US')} tokens (24h)`;
+  }
+}
+
+function renderOverviewRoutingHealth(source, window24h = lastOverviewUsagePayload?.window24h) {
   const available = Array.isArray(source);
   const { rows, errors, successful, unknown, successRate, averageMs } = summarizeOverviewRouting(source);
+  const dailySlo = summarizeOverviewDailySlo(window24h);
+  const activeSuccessRate = dailySlo ? dailySlo.successRate : successRate;
   const write = (selector, value) => {
     const el = document.querySelector(selector);
     if (el && el.textContent !== value) el.textContent = value;
   };
   const rate = document.querySelector('#slo-rate-value');
-  if (rate) rate.classList.toggle('is-empty', successRate === null);
-  write('#slo-rate-value', successRate === null ? (available && rows.length === 0 ? 'No data yet' : 'Unavailable') :
-    new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(successRate) + '%');
-  write('#hero-slo-breakdown', !available ? 'Request history unavailable' : !rows.length ? 'Waiting for a completed request' :
-    ` ${successful} successful · ${errors.length} ${errors.length === 1 ? 'error' : 'errors'}${unknown ? ` · ${unknown} unknown` : ''}`.trim());
-  write('#slo-total-reqs', rows.length ? ` ${rows.length} recent`.trim() : '');
-  write('#slo-total-sub', rows.length ? ` Based on ${rows.length} recent requests`.trim() : '');
+  if (rate) rate.classList.toggle('is-empty', activeSuccessRate === null);
+  write('#slo-rate-value', activeSuccessRate === null
+    ? (dailySlo || (available && rows.length === 0) ? 'No data yet' : 'Unavailable')
+    : new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(activeSuccessRate) + '%');
+  if (dailySlo) {
+    write('#hero-slo-breakdown', dailySlo.known === 0
+      ? 'No requests in last 24h'
+      : `${dailySlo.successful.toLocaleString('en-US')} successful · ${dailySlo.errorCount.toLocaleString('en-US')} ${dailySlo.errorCount === 1 ? 'error' : 'errors'}`);
+    write('#slo-total-reqs', dailySlo.known ? `${dailySlo.known.toLocaleString('en-US')} in 24h` : '');
+    write('#slo-total-sub', dailySlo.known ? `Based on ${dailySlo.known.toLocaleString('en-US')} requests in last 24h` : '');
+  } else {
+    write('#hero-slo-breakdown', !available ? 'Request history unavailable' : !rows.length ? 'Waiting for a completed request' :
+      ` ${successful} successful · ${errors.length} ${errors.length === 1 ? 'error' : 'errors'}${unknown ? ` · ${unknown} unknown` : ''}`.trim());
+    write('#slo-total-reqs', rows.length ? ` ${rows.length} recent`.trim() : '');
+    write('#slo-total-sub', rows.length ? ` Based on ${rows.length} recent requests`.trim() : '');
+  }
   const count = document.querySelector('#slo-total-reqs');
-  if (count) count.hidden = !rows.length;
+  if (count) count.hidden = dailySlo ? !dailySlo.known : !rows.length;
   const latency = document.querySelector('#slo-avg-latency');
   if (latency) {
     latency.hidden = averageMs === null;
@@ -14731,7 +14903,7 @@ async function loadOverview() {
   try {
     const [providerPayload, usagePayload, systemPayload, topoPayload] = await Promise.all([
       request('/api/providers?summary=1&includeConnections=0').catch(() => ({ connections: [], nodes: [] })),
-      request('/api/usage/stats?period=all&days=all&includeRecent=0').catch(() => ({})),
+      request('/api/usage/stats?days=30&includeRecent=0').catch(() => ({})),
       request('/api/system/overview').catch(() => ({})),
       request('/api/topology/map').catch(() => ({}))
     ]);
@@ -14805,25 +14977,14 @@ async function loadOverview() {
     updateHeaderLiveDate();
     bindOverviewTrendToggle();
     lastOverviewUsagePayload = { ...usagePayload, recentRequests: recentReqs };
-    renderOverviewRoutingHealth(recentReqs);
+    renderOverviewRoutingHealth(recentReqs, usagePayload.window24h);
     renderOverviewTrendChart(usagePayload, overviewTrendMetric);
     renderOverviewBarChart(usagePayload);
     const sortedOverviewProviders = sortOverviewProviders(providerPayload, nodesPayload);
     renderOverviewProviderHealthTable(sortedOverviewProviders);
 
-    // 2. Real Token Usage from SQLite
-    const totalTokensEl = document.querySelector('#cost-saved-value');
-    if (totalTokensEl) {
-      totalTokensEl.textContent = formatTokenCount(totalTokens);
-      totalTokensEl.title = `${totalTokens.toLocaleString('en-US')} tokens`;
-    }
-    const tokenRatioEl = document.querySelector('#tokens-in-out-ratio');
-    if (tokenRatioEl) {
-      tokenRatioEl.textContent = (promptTokens > 0 || completionTokens > 0)
-        ? `${formatTokenCount(promptTokens)} in / ${formatTokenCount(completionTokens)} out`
-        : '0 tokens';
-      tokenRatioEl.title = `${promptTokens.toLocaleString('en-US')} in / ${completionTokens.toLocaleString('en-US')} out`;
-    }
+    // 2. Real 24h Daily Token Usage from SQLite
+    renderOverviewDailyTokens(usagePayload.window24h, usagePayload);
 
     // 3. Upstream Nodes Card V2
     const nodesCountEl = document.querySelector('#providers-count-v2');
@@ -14839,17 +15000,11 @@ async function loadOverview() {
     if (navBadge) navBadge.textContent = totalUpstreamProviders.size;
 
     // 4. Supplemental gateway metrics
-    const totalToksNum = Number(usagePayload.totalTokens ?? ((Number(usagePayload.promptTokens || 0) + Number(usagePayload.completionTokens || 0)) || 0));
     const heroStatProv = document.querySelector('#hero-stat-providers');
-    const heroStatTok = document.querySelector('#hero-stat-tokens');
     const heroStatKeys = document.querySelector('#hero-stat-keys');
 
     if (heroStatProv) {
       heroStatProv.textContent = `${totalUpstreamProviders.size} Prov · ${activeConnsCount} Acct`;
-    }
-    if (heroStatTok) {
-      heroStatTok.textContent = `${formatTokenCount(totalToksNum)} tok`;
-      heroStatTok.title = `${totalToksNum.toLocaleString('en-US')} tokens`;
     }
     if (heroStatKeys) {
       const activeKeysCount = Number(topoPayload?.ingressSummary?.totalActiveKeys ?? 0);
@@ -15186,13 +15341,24 @@ startStream('/api/usage/stream', (payload) => {
           if (!hasInOverview) {
             lastOverviewUsagePayload.recentRequests.unshift(topReq);
             lastOverviewUsagePayload.totalRequests = (Number(lastOverviewUsagePayload.totalRequests) || 0) + 1;
-            const addedTokens = (Number(topReq.promptTokens) || 0) + (Number(topReq.completionTokens) || 0);
+            const addedPrompt = Number(topReq.promptTokens) || 0;
+            const addedComp = Number(topReq.completionTokens) || 0;
+            const addedTokens = addedPrompt + addedComp;
             lastOverviewUsagePayload.totalTokens = (Number(lastOverviewUsagePayload.totalTokens) || 0) + addedTokens;
-            const totalTokensEl = document.querySelector('#cost-saved-value');
-            if (totalTokensEl) {
-              totalTokensEl.textContent = formatTokenCount(lastOverviewUsagePayload.totalTokens);
-              totalTokensEl.title = `${lastOverviewUsagePayload.totalTokens.toLocaleString('en-US')} tokens`;
+            if (lastOverviewUsagePayload.window24h && typeof lastOverviewUsagePayload.window24h === 'object') {
+              const w24 = lastOverviewUsagePayload.window24h;
+              if (topologyStatus(topReq).tone === 'error') {
+                w24.errorRequests = (Number(w24.errorRequests) || 0) + 1;
+              } else {
+                w24.successfulRequests = (Number(w24.successfulRequests) || 0) + 1;
+              }
+              w24.totalRequests = (Number(w24.successfulRequests) || 0) + (Number(w24.errorRequests) || 0);
+              w24.promptTokens = (Number(w24.promptTokens) || 0) + addedPrompt;
+              w24.completionTokens = (Number(w24.completionTokens) || 0) + addedComp;
+              w24.totalTokens = w24.promptTokens + w24.completionTokens;
             }
+            renderOverviewDailyTokens(lastOverviewUsagePayload.window24h, lastOverviewUsagePayload);
+            renderOverviewRoutingHealth(lastOverviewUsagePayload.recentRequests, lastOverviewUsagePayload.window24h);
             if (!Array.isArray(lastOverviewUsagePayload.daily) || lastOverviewUsagePayload.daily.length < 2) {
               renderOverviewTrendChart(lastOverviewUsagePayload, overviewTrendMetric);
               renderOverviewBarChart(lastOverviewUsagePayload);

@@ -197,6 +197,7 @@ func setupRoutesWithHandlers(r interface {
 // API-key protected routes (all engine + admin routes) on the chi router.
 func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) {
 	r.Use(middleware.CORS)
+	r.Use(middleware.DecompressRequest(middleware.DefaultMaxBodySize))
 
 	chatH := chat.NewChatHandler(repo, ts)
 	adminH := admin.NewAdminHandler(repo)

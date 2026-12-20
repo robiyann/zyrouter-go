@@ -3,6 +3,7 @@ package chat
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"zyrouter/backend/internal/auth"
+	"zyrouter/backend/internal/db"
 	"zyrouter/backend/internal/handlerutil"
 	"zyrouter/backend/internal/log"
 	"zyrouter/backend/internal/middleware"
@@ -305,20 +307,77 @@ func (h *ChatHandler) effectiveAccountType(key *models.APIKey) (string, error) {
 	return h.Repo.ResolveKeyAccountType(key.ID, direct)
 }
 
+func minPositiveInt(a, b int) int {
+	if a > 0 && b > 0 {
+		if a < b {
+			return a
+		}
+		return b
+	}
+	if a > 0 {
+		return a
+	}
+	if b > 0 {
+		return b
+	}
+	return 0
+}
+
+func minPositiveInt64(a, b int64) int64 {
+	if a > 0 && b > 0 {
+		if a < b {
+			return a
+		}
+		return b
+	}
+	if a > 0 {
+		return a
+	}
+	if b > 0 {
+		return b
+	}
+	return 0
+}
+
 func (h *ChatHandler) validateRequestRateLimit(r *http.Request) error {
 	key := middleware.GetAuthenticatedApiKey(r)
 	if key == nil || h.Repo == nil {
 		return nil
 	}
-	restrictions, err := key.ParseRestrictions()
-	if err != nil || restrictions == nil || restrictions.RateLimit == nil {
+
+	var keyRPM int
+	var keyDailyTokens int64
+	if restrictions, err := key.ParseRestrictions(); err == nil && restrictions != nil && restrictions.RateLimit != nil {
+		keyRPM = restrictions.RateLimit.RequestsPerMinute
+		keyDailyTokens = int64(restrictions.RateLimit.TokensPerDay)
+	}
+
+	var tierRPM int
+	var tierDailyTokens, tierMonthlyTokens int64
+	if accountTypeID, err := h.effectiveAccountType(key); err == nil && accountTypeID != "" && accountTypeID != "administrator" {
+		if typ, tErr := h.Repo.GetAccountType(accountTypeID); tErr == nil && typ != nil {
+			tierRPM = typ.RequestsPerMinute
+			if typ.QuotaMode == "custom" {
+				tierDailyTokens = typ.DailyTokenLimit
+				tierMonthlyTokens = typ.MonthlyTokenLimit
+			}
+		}
+	}
+
+	eff := db.EffectiveKeyLimits{
+		RequestsPerMinute: minPositiveInt(tierRPM, keyRPM),
+		DailyTokenLimit:   minPositiveInt64(tierDailyTokens, keyDailyTokens),
+		MonthlyTokenLimit: tierMonthlyTokens,
+	}
+	if eff.RequestsPerMinute <= 0 && eff.DailyTokenLimit <= 0 && eff.MonthlyTokenLimit <= 0 {
 		return nil
 	}
+
 	rateKey := key.ID
 	if rateKey == "" {
 		rateKey = key.Key
 	}
-	ok, err := h.Repo.CheckAPIKeyRateLimit(rateKey, restrictions.RateLimit, time.Now())
+	ok, err := h.Repo.AcquireAPIKeyLimits(rateKey, eff, time.Now())
 	if err != nil {
 		return fmt.Errorf("rate limit lookup failed: %w", err)
 	}
@@ -455,7 +514,36 @@ func (h *ChatHandler) handlePublishedAliasModels(w http.ResponseWriter, r *http.
 		ctxLen, maxOut := providers.GetTokenLimitsForModel(info.Provider, info.Model)
 		data = append(data, modelObj{ID: alias, Object: "model", Created: time.Now().Unix(), OwnedBy: "zyrouter", ContextLength: ctxLen, MaxCompletionTokens: maxOut})
 	}
+	etagHash := sha256.New()
+	for _, item := range data {
+		fmt.Fprintf(etagHash, "%s:%d:%d\n", item.ID, item.ContextLength, item.MaxCompletionTokens)
+	}
+	etag := fmt.Sprintf(`W/"%x"`, etagHash.Sum(nil)[:8])
+	w.Header().Set("ETag", etag)
+	w.Header().Add("Vary", "Authorization")
+	w.Header().Set("Cache-Control", "private, no-cache")
+	if ifNoneMatchMatches(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"object": "list", "data": data})
+}
+
+func ifNoneMatchMatches(headerVal, etag string) bool {
+	if headerVal == "" || etag == "" {
+		return false
+	}
+	norm := func(s string) string {
+		return strings.TrimPrefix(strings.TrimSpace(s), "W/")
+	}
+	want := norm(etag)
+	for _, part := range strings.Split(headerVal, ",") {
+		candidate := strings.TrimSpace(part)
+		if candidate == "*" || norm(candidate) == want {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *ChatHandler) isPublicAliasAllowed(key *models.APIKey, alias string, info *ModelInfo) bool {

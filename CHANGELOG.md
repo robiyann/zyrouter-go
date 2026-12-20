@@ -1,5 +1,21 @@
 # Zyrouter Unified Changelog
 
+### 2026-12-20 · Bandwidth Optimization, 24h Overview Telemetry & Per-Key Tier RPM Enforcement
+
+- Add inbound `Content-Encoding: gzip` request decompression middleware with dual compressed/decompressed size caps (`400`/`413`/`415`), automatic outbound JSON compaction, and selective HTTPS outbound gzip upload (`UPSTREAM_GZIP_HOSTS`) with a 30-minute `415` circuit breaker.
+- Coalesce burst OpenAI text delta SSE events (`0 ms` first-token delay), add `Cache-Control: no-cache, no-transform` and `X-Accel-Buffering: no` to `WriteSSEHeaders`, add private `ETag` (`304 Not Modified`) caching on `/v1/models`, and update Nginx/Caddy deployment examples.
+- Unify Overview HUD telemetry (`Routing success`, `Tokens`, and `Latency p95` with SQLite restart fallback) onto a consistent rolling 24-hour (`24h`) daily window.
+- Fix Account Type Tier `Requests / Minute` and custom daily/monthly token limits to enforce per API key across all inference routes, backed by an atomic sliding-window RPM admission lock that prevents concurrent streaming bursts from bypassing rate limits.
+
+### 2026-12-19 · Usage Ledger loading motion
+
+- Show a pulsing skeleton (summary cards and ten table rows) while the Usage Ledger loads, reveal request rows one by one with a 50ms stagger, and keep previous rows dimmed under a thin progress bar while filters or pages refresh. Live-stream rows keep their own entrance; all of it is disabled under `prefers-reduced-motion`.
+- Preserve scroll position, pagination bar anchor, in-place dimmed loading state, and 50ms staggered row entrance across all paginated views (`#usage`, `#providers`, `#provider/<id>`, `#keys`, `#aliases`, `#authlogs`, `#pools`).
+
+### 2026-12-18 · Launch video pipeline
+
+- Add `demo/launch/`: an isolated fake-data gateway (mock upstream, seeded config and 14-day history, live traffic generator), a GPU Playwright capture of the real dashboard, a seeded 120 BPM soundtrack, a self-contained `renderAt(t)` HTML video, and a Playwright + ffmpeg exporter for a 60 s 1080p60 MP4.
+
 ### 2026-12-17 · Gateway Round-Robin/Failover Hardening, Mistral Vibe Dual-Pool Fix & Dead-Code Cleanup
 
 - Fix multi-account round-robin and failover in `backend/internal/handlers/chat/connections.go` and `fallback.go` so cooled-down (`modelLock`) accounts are never contacted during failover (preventing false consecutive-429 WAF circuit-breaker trips), preserve true rotated ring order without modulo skew when accounts lock, eliminate double proxy-pool rotation on NoAuth providers, and honor `random` intra-pool URL selection.

@@ -161,9 +161,38 @@ func HandleUsageStats(repo *db.Repo) http.HandlerFunc {
 			"totalTokens":      stats.PromptTokens + stats.CompletionTokens,
 			"totalCost":        stats.TotalCost,
 			"daily":            stats.Daily,
+			"window24h":        readWindow24hSummary(repo),
 		}
 		handlerutil.WriteJSON(w, http.StatusOK, response)
 	}
+}
+
+type window24hSummary struct {
+	SuccessfulRequests int `json:"successfulRequests"`
+	ErrorRequests      int `json:"errorRequests"`
+	TotalRequests      int `json:"totalRequests"`
+	PromptTokens       int `json:"promptTokens"`
+	CompletionTokens   int `json:"completionTokens"`
+	TotalTokens        int `json:"totalTokens"`
+}
+
+func readWindow24hSummary(repo *db.Repo) window24hSummary {
+	var out window24hSummary
+	if repo == nil || repo.RawDB() == nil {
+		return out
+	}
+	since := time.Now().UTC().Add(-24 * time.Hour).Format(time.RFC3339Nano)
+	_ = repo.RawDB().QueryRow(
+		`SELECT COUNT(*), COALESCE(SUM(promptTokens), 0), COALESCE(SUM(completionTokens), 0) FROM usageHistory WHERE datetime(timestamp) >= datetime(?)`,
+		since,
+	).Scan(&out.SuccessfulRequests, &out.PromptTokens, &out.CompletionTokens)
+	_ = repo.RawDB().QueryRow(
+		`SELECT COUNT(*) FROM requestDetails WHERE status = 'error' AND datetime(timestamp) >= datetime(?)`,
+		since,
+	).Scan(&out.ErrorRequests)
+	out.TotalRequests = out.SuccessfulRequests + out.ErrorRequests
+	out.TotalTokens = out.PromptTokens + out.CompletionTokens
+	return out
 }
 
 func usageWindowStart(r *http.Request) (time.Time, error) {

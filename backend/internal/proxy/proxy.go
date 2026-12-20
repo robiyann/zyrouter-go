@@ -86,17 +86,45 @@ func extractErrorFromBody(body []byte) string {
 // DoRequest sends an HTTP POST to url with body and auth, returns the raw response.
 // Caller must close resp.Body.
 func DoRequest(ctx context.Context, client *http.Client, method, url string, headers map[string]string, body []byte) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(body))
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
+	if (method == http.MethodPost || method == http.MethodPut) && isJSONContentType(headers) {
+		body = compactJSONBody(body)
 	}
-	req.Header.Set("Content-Type", "application/json")
-	for k, v := range headers {
-		req.Header.Set(k, v)
+	sendBody, hostKey, compressed := body, "", false
+	if method == http.MethodPost || method == http.MethodPut {
+		sendBody, hostKey, compressed = prepareOutboundGzip(url, headers, body)
 	}
-	resp, err := client.Do(req)
+
+	sendOnce := func(payload []byte, useGzip bool) (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(payload))
+		if err != nil {
+			return nil, fmt.Errorf("create request: %w", err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		if useGzip {
+			req.Header.Set("Content-Encoding", "gzip")
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, fmt.Errorf("upstream request: %w", err)
+		}
+		return resp, nil
+	}
+
+	resp, err := sendOnce(sendBody, compressed)
 	if err != nil {
-		return nil, fmt.Errorf("upstream request: %w", err)
+		return nil, err
+	}
+	if compressed && resp.StatusCode == http.StatusUnsupportedMediaType {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
+		resp.Body.Close()
+		disableUpstreamGzip(hostKey, gzipCircuitBreakerTTL)
+		resp, err = sendOnce(body, false)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if resp.StatusCode != http.StatusOK {
 		errBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1*1024*1024))

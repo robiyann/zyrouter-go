@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"os"
+	"zyrouter/backend/internal/auth"
 	"zyrouter/backend/internal/db"
 	"zyrouter/backend/internal/dbtest"
 	"zyrouter/backend/internal/handlerutil"
@@ -122,6 +124,99 @@ func TestChatRequestRateLimitReturns429(t *testing.T) {
 	NewChatHandler(db.NewRepo(database)).HandleChatCompletions(rec, req)
 	if rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("expected HTTP 429, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAccountTypeTierRPMAndConcurrentBurstReturns429(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+
+	// Publish a bare alias and create Tier "share" ("membershare") with QuotaMode="unlimited" and RPM=3 (no per-key override).
+	if _, err := database.Exec(`INSERT INTO kv (scope, key, value) VALUES ('modelAliases', 'share-model', '"oc/mimo-v2.5-free"')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.UpsertAccountType(&models.AccountType{
+		ID:                "share",
+		Name:              "membershare",
+		IsActive:          1,
+		QuotaMode:         "unlimited",
+		RequestsPerMinute: 3,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SetAccountTypeModels("share", []string{"share-model"}); err != nil {
+		t.Fatal(err)
+	}
+
+	tier := "share"
+	keyA := &models.APIKey{ID: "key-member-a", Key: "zy_member_a", IsActive: 1, AccountTypeID: &tier}
+	keyB := &models.APIKey{ID: "key-member-b", Key: "zy_member_b", IsActive: 1, AccountTypeID: &tier}
+	h := NewChatHandler(repo)
+
+	// Simulate 10 concurrent in-flight requests for keyA BEFORE any usageHistory row is written.
+	type res struct{ err error }
+	ch := make(chan res, 10)
+	for i := 0; i < 10; i++ {
+		go func() {
+			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			req = req.WithContext(context.WithValue(req.Context(), middleware.ApiKeyContextKey, keyA))
+			ch <- res{err: h.validateRequestRateLimit(req)}
+		}()
+	}
+	var allowedA, limitedA int
+	for i := 0; i < 10; i++ {
+		r := <-ch
+		if r.err == nil {
+			allowedA++
+		} else if errors.Is(r.err, auth.ErrRateLimitExceeded) {
+			limitedA++
+		} else {
+			t.Fatalf("unexpected rate limit error: %v", r.err)
+		}
+	}
+	if allowedA != 3 || limitedA != 7 {
+		t.Fatalf("keyA burst: allowed=%d limited=%d, want allowed=3 limited=7", allowedA, limitedA)
+	}
+
+	// Per-API-key isolation: keyB in the same "share" tier still gets its own 3 RPM allowance.
+	reqB := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	reqB = reqB.WithContext(context.WithValue(reqB.Context(), middleware.ApiKeyContextKey, keyB))
+	if err := h.validateRequestRateLimit(reqB); err != nil {
+		t.Fatalf("expected keyB to have independent per-key tier RPM allowance, got: %v", err)
+	}
+}
+
+func TestAccountTypeTierCustomTokenQuotaReturns429(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+
+	if err := repo.UpsertAccountType(&models.AccountType{
+		ID:                "share-quota",
+		Name:              "membershare-quota",
+		IsActive:          1,
+		QuotaMode:         "custom",
+		RequestsPerMinute: 20,
+		DailyTokenLimit:   150,
+		MonthlyTokenLimit: 500,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	tier := "share-quota"
+	key := &models.APIKey{ID: "key-q1", Key: "zy_q1", IsActive: 1, AccountTypeID: &tier}
+	h := NewChatHandler(repo)
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	if _, err := database.Exec(`INSERT INTO usageHistory (timestamp, apiKey, promptTokens, completionTokens, cost, status, meta) VALUES (?, 'zy_q1', 100, 60, 0, '200', '{"apiKeyId":"key-q1"}')`, now); err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	req = req.WithContext(context.WithValue(req.Context(), middleware.ApiKeyContextKey, key))
+	if err := h.validateRequestRateLimit(req); !errors.Is(err, auth.ErrRateLimitExceeded) {
+		t.Fatalf("expected ErrRateLimitExceeded after exceeding tier DailyTokenLimit=150, got %v", err)
 	}
 }
 func TestResolveModel_ProviderSlashModel(t *testing.T) {

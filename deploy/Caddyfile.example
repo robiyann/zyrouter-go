@@ -1,0 +1,56 @@
+# Production Caddyfile topology for Zyrouter:
+#   panel.example.com -> admin UI
+#   api.example.com   -> inference gateway (/v1, /models, /health)
+#
+# Matches response Content-Type so SSE (text/event-stream) flushes unbuffered
+# while regular JSON and dashboard assets are gzip-compressed at the edge.
+
+panel.example.com {
+    request_body {
+        max_size 16MB
+    }
+    encode {
+        gzip 4
+        minimum_length 256
+        match {
+            header Content-Type application/json*
+            header Content-Type application/javascript*
+            header Content-Type text/css*
+            header Content-Type text/html*
+            header Content-Type image/svg+xml*
+        }
+    }
+    reverse_proxy 127.0.0.1:20128 {
+        header_up Accept-Encoding identity
+        transport http {
+            compression off
+            dial_timeout 5s
+        }
+    }
+}
+
+api.example.com {
+    request_body {
+        max_size 16MB
+    }
+    encode {
+        gzip 4
+        minimum_length 256
+        match {
+            header Content-Type application/json*
+        }
+    }
+    @allowed path /v1/* /models /models/* /health
+    handle @allowed {
+        reverse_proxy 127.0.0.1:20128 {
+            header_up Accept-Encoding identity
+            transport http {
+                compression off
+                dial_timeout 5s
+            }
+        }
+    }
+    handle {
+        respond 404
+    }
+}

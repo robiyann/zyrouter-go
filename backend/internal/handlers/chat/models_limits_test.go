@@ -382,3 +382,40 @@ func TestResponsesStreamEmitsFullSpecAndPublicAlias(t *testing.T) {
 		t.Fatalf("expected response.completed to include usage, got:\n%s", stream)
 	}
 }
+
+func TestHandleModels_SupportsPrivateETag304NotModified(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	if _, err := database.Exec(`INSERT INTO kv (scope, key, value) VALUES ('modelAliases', 'demo-model', '"oc/mimo-v2.5-free"')`); err != nil {
+		t.Fatal(err)
+	}
+	h := NewChatHandler(db.NewRepo(database))
+
+	req1 := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	rec1 := httptest.NewRecorder()
+	h.HandleModels(rec1, req1)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("first GET /v1/models status = %d, want 200", rec1.Code)
+	}
+	etag := rec1.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("expected non-empty ETag header on /v1/models")
+	}
+	if cc := rec1.Header().Get("Cache-Control"); cc != "private, no-cache" {
+		t.Fatalf("Cache-Control = %q, want %q", cc, "private, no-cache")
+	}
+	if vary := rec1.Header().Get("Vary"); !strings.Contains(vary, "Authorization") {
+		t.Fatalf("Vary = %q, want Authorization", vary)
+	}
+
+	req2 := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	req2.Header.Set("If-None-Match", etag)
+	rec2 := httptest.NewRecorder()
+	h.HandleModels(rec2, req2)
+	if rec2.Code != http.StatusNotModified {
+		t.Fatalf("conditional GET /v1/models status = %d, want 304", rec2.Code)
+	}
+	if rec2.Body.Len() != 0 {
+		t.Fatalf("304 response must have 0-byte body, got %d bytes", rec2.Body.Len())
+	}
+}

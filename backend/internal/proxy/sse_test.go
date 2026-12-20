@@ -3,10 +3,13 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestScanStreamChunks(t *testing.T) {
@@ -191,5 +194,106 @@ func TestSSECopy_SanitizesProviderErrorEvent(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "upstream_unavailable") {
 		t.Fatalf("missing safe SSE error: %s", rec.Body.String())
+	}
+}
+
+func TestWriteSSEHeaders_IncludesNoTransformAndNoAccelBuffering(t *testing.T) {
+	rec := httptest.NewRecorder()
+	_ = WriteSSEHeaders(rec)
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-cache, no-transform" {
+		t.Fatalf("Cache-Control = %q, want %q", cc, "no-cache, no-transform")
+	}
+	if xab := rec.Header().Get("X-Accel-Buffering"); xab != "no" {
+		t.Fatalf("X-Accel-Buffering = %q, want %q", xab, "no")
+	}
+}
+
+func TestSSECopy_CoalescesBatchedTextDeltasPreservingExactText(t *testing.T) {
+	parts := []string{"Hel", "lo ", "band", "width ", "sav", "er!"}
+	var rawBuf strings.Builder
+	for i, part := range parts {
+		roleField := ""
+		if i == 0 {
+			roleField = `"role":"assistant",`
+		}
+		rawBuf.WriteString(`data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1700000000,"model":"demo","choices":[{"index":0,"delta":{` + roleField + `"content":"` + part + `"},"finish_reason":null}]}` + "\n\n")
+	}
+	rawBuf.WriteString(`data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1700000000,"model":"demo","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\n\n")
+	rawBuf.WriteString("data: [DONE]\n\n")
+	raw := rawBuf.String()
+
+	rec := httptest.NewRecorder()
+	if err := SSECopy(rec, strings.NewReader(raw), rec, nil); err != nil {
+		t.Fatalf("SSECopy: %v", err)
+	}
+	out := rec.Body.String()
+	if len(out) >= (len(raw)*3)/4 {
+		t.Fatalf("expected coalesced SSE output to shrink by >25%%, got %d bytes vs %d raw bytes:\n%s", len(out), len(raw), out)
+	}
+
+	var gotText strings.Builder
+	sawStop := false
+	sawDone := false
+	for _, block := range strings.Split(strings.TrimSpace(out), "\n\n") {
+		line := strings.TrimSpace(block)
+		if line == "data: [DONE]" {
+			sawDone = true
+			continue
+		}
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
+		var chunk struct {
+			Choices []struct {
+				Delta struct {
+					Content string `json:"content"`
+				} `json:"delta"`
+				FinishReason *string `json:"finish_reason"`
+			} `json:"choices"`
+		}
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &chunk); err != nil {
+			t.Fatalf("unmarshal emitted chunk %q: %v", line, err)
+		}
+		if len(chunk.Choices) == 1 {
+			gotText.WriteString(chunk.Choices[0].Delta.Content)
+			if chunk.Choices[0].FinishReason != nil && *chunk.Choices[0].FinishReason == "stop" {
+				sawStop = true
+			}
+		}
+	}
+	if gotText.String() != "Hello bandwidth saver!" {
+		t.Fatalf("reconstructed text = %q, want %q", gotText.String(), "Hello bandwidth saver!")
+	}
+	if !sawStop || !sawDone {
+		t.Fatalf("missing terminal markers: sawStop=%v sawDone=%v", sawStop, sawDone)
+	}
+}
+
+func TestSSECopy_CoalescesSeparateRapidReadsAfterInstantFirstToken(t *testing.T) {
+	pr, pw := io.Pipe()
+	go func() {
+		defer pw.Close()
+		tokens := []string{"First ", "sec", "ond ", "thi", "rd ", "fou", "rth!"}
+		for i, tok := range tokens {
+			if i > 0 {
+				time.Sleep(3 * time.Millisecond)
+			}
+			_, _ = pw.Write([]byte(`data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"content":"` + tok + `"},"finish_reason":null}]}` + "\n\n"))
+		}
+		_, _ = pw.Write([]byte("data: [DONE]\n\n"))
+	}()
+
+	rec := httptest.NewRecorder()
+	var emitted int
+	if err := SSECopy(rec, pr, rec, func(chunk []byte) {
+		if !bytes.Contains(chunk, []byte("[DONE]")) {
+			emitted++
+		}
+	}); err != nil {
+		t.Fatalf("SSECopy: %v", err)
+	}
+	// 7 separate token writes at 3ms intervals must coalesce into fewer than 7 SSE frames.
+	if emitted >= 7 {
+		t.Fatalf("expected rapid 3ms token writes to coalesce (< 7 frames), got %d frames", emitted)
 	}
 }

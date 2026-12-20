@@ -316,3 +316,72 @@ func TestHandleUsageStreamTerminatesWhenSessionRevoked(t *testing.T) {
 		t.Fatalf("expected event: auth.expired after session revocation, got %q", line)
 	}
 }
+
+func TestHandleUsageStatsExposesWindow24hDailyCountsAndTokens(t *testing.T) {
+	tmpFile, err := os.CreateTemp("", "usage-window24h-*.sqlite")
+	if err != nil {
+		t.Fatalf("create temp database: %v", err)
+	}
+	path := tmpFile.Name()
+	_ = tmpFile.Close()
+	defer os.Remove(path)
+
+	database, err := db.OpenDatabase(path)
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	defer database.Close()
+	repo := db.NewRepo(database)
+
+	now := time.Now().UTC()
+	oldTS := now.Add(-72 * time.Hour).Format(time.RFC3339)
+	recentOK1 := now.Add(-2 * time.Hour).Format(time.RFC3339)
+	recentOK2 := now.Add(-30 * time.Minute).Format(time.RFC3339)
+	recentErr := now.Add(-15 * time.Minute).Format(time.RFC3339)
+
+	// 1 old huge request (1,000,000 tokens) + 2 today requests (1,000 + 2,000 prompt, 200 + 300 completion)
+	if _, err := database.Exec(
+		`INSERT INTO usageHistory (timestamp, provider, model, promptTokens, completionTokens, status) VALUES (?, 'openai', 'gpt-4o', 900000, 100000, '200'), (?, 'openai', 'gpt-4o', 1000, 200, '200'), (?, 'mistral', 'devstral', 2000, 300, '200')`,
+		oldTS, recentOK1, recentOK2,
+	); err != nil {
+		t.Fatalf("insert usageHistory: %v", err)
+	}
+	// 1 old error + 1 today error
+	if _, err := database.Exec(
+		`INSERT INTO requestDetails (id, timestamp, provider, model, status, data) VALUES ('err-old', ?, 'openai', 'gpt-4o', 'error', '{"status":"error"}'), ('err-today', ?, 'mistral', 'devstral', 'error', '{"status":"error"}')`,
+		oldTS, recentErr,
+	); err != nil {
+		t.Fatalf("insert requestDetails: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/usage/stats?days=30&includeRecent=0", nil)
+	rec := httptest.NewRecorder()
+	HandleUsageStats(repo)(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var payload struct {
+		Window24h *struct {
+			SuccessfulRequests int `json:"successfulRequests"`
+			ErrorRequests      int `json:"errorRequests"`
+			TotalRequests      int `json:"totalRequests"`
+			PromptTokens       int `json:"promptTokens"`
+			CompletionTokens   int `json:"completionTokens"`
+			TotalTokens        int `json:"totalTokens"`
+		} `json:"window24h"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode payload: %v", err)
+	}
+	if payload.Window24h == nil {
+		t.Fatalf("missing window24h in /api/usage/stats response: %s", rec.Body.String())
+	}
+	w24 := payload.Window24h
+	if w24.SuccessfulRequests != 2 || w24.ErrorRequests != 1 || w24.TotalRequests != 3 {
+		t.Fatalf("unexpected 24h request counts: %+v", *w24)
+	}
+	if w24.PromptTokens != 3000 || w24.CompletionTokens != 500 || w24.TotalTokens != 3500 {
+		t.Fatalf("unexpected 24h token totals (old 1M tokens leaked): %+v", *w24)
+	}
+}

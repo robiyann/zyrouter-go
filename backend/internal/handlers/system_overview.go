@@ -21,12 +21,13 @@ func HandleSystemOverview(repo *db.Repo) http.HandlerFunc {
 		var mem runtime.MemStats
 		runtime.ReadMemStats(&mem)
 
+		now := time.Now().UTC()
 		spans := tracing.Recent(0)
-		latency := summarizeLatency(spans)
+		latency := summarizeOverviewLatency24h(spans, repo, now)
 		pools := summarizeProxyPools(repo)
 
 		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
-			"generatedAt": time.Now().UTC().Format(time.RFC3339Nano),
+			"generatedAt": now.Format(time.RFC3339Nano),
 			"uptimeSecs":  tracing.UptimeSecs(),
 			"runtime": map[string]any{
 				"goVersion":  runtime.Version(),
@@ -58,6 +59,40 @@ type latencySummary struct {
 	P95Ms      float64 `json:"p95Ms"`
 	P99Ms      float64 `json:"p99Ms"`
 	WindowSize int     `json:"windowSize"`
+}
+
+func summarizeOverviewLatency24h(spans []tracing.Span, repo *db.Repo, now time.Time) latencySummary {
+	cutoffMs := now.Add(-24 * time.Hour).UnixMilli()
+	fresh := make([]tracing.Span, 0, len(spans))
+	for _, span := range spans {
+		if span.At >= cutoffMs {
+			fresh = append(fresh, span)
+		}
+	}
+	if len(fresh) > 0 {
+		return summarizeLatency(fresh)
+	}
+	if repo == nil || repo.RawDB() == nil {
+		return latencySummary{}
+	}
+	since := now.Add(-24 * time.Hour).Format(time.RFC3339Nano)
+	var persisted []tracing.Span
+	appendFromQuery := func(query, status string) {
+		rows, err := repo.RawDB().Query(query, since)
+		if err != nil {
+			return
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var dur int64
+			if rows.Scan(&dur) == nil && dur > 0 {
+				persisted = append(persisted, tracing.Span{DurationMs: dur, Status: status, At: cutoffMs})
+			}
+		}
+	}
+	appendFromQuery(`SELECT CAST(COALESCE(json_extract(meta, '$.latencyMs'), 0) AS INTEGER) FROM usageHistory WHERE datetime(timestamp) >= datetime(?) ORDER BY datetime(timestamp) DESC LIMIT 2000`, "200")
+	appendFromQuery(`SELECT CAST(COALESCE(json_extract(data, '$.latency.total'), 0) AS INTEGER) FROM requestDetails WHERE status = 'error' AND datetime(timestamp) >= datetime(?) ORDER BY datetime(timestamp) DESC LIMIT 2000`, "502")
+	return summarizeLatency(persisted)
 }
 
 func summarizeLatency(spans []tracing.Span) latencySummary {

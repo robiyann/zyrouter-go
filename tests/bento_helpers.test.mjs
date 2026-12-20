@@ -38,7 +38,7 @@ const sandbox = {
 
 vm.createContext(sandbox);
 vm.runInContext(
-  `${helperSlice}\nthis.__exports = { buildSmoothCurvePath, buildOverviewTrendSeries, buildOverviewBarSeries, sortOverviewProviders };`,
+  `${helperSlice}\nthis.__exports = { buildSmoothCurvePath, buildOverviewTrendSeries, buildOverviewBarSeries, sortOverviewProviders, summarizeOverviewDailySlo };`,
   sandbox
 );
 
@@ -47,11 +47,13 @@ const buildSmoothCurvePath = wrap(sandbox.__exports.buildSmoothCurvePath);
 const buildOverviewTrendSeries = wrap(sandbox.__exports.buildOverviewTrendSeries);
 const buildOverviewBarSeries = wrap(sandbox.__exports.buildOverviewBarSeries);
 const sortOverviewProviders = wrap(sandbox.__exports.sortOverviewProviders);
+const summarizeOverviewDailySlo = wrap(sandbox.__exports.summarizeOverviewDailySlo);
 
 assert.equal(typeof sandbox.__exports.buildSmoothCurvePath, 'function', 'buildSmoothCurvePath must be defined');
 assert.equal(typeof sandbox.__exports.buildOverviewTrendSeries, 'function', 'buildOverviewTrendSeries must be defined');
 assert.equal(typeof sandbox.__exports.buildOverviewBarSeries, 'function', 'buildOverviewBarSeries must be defined');
 assert.equal(typeof sandbox.__exports.sortOverviewProviders, 'function', 'sortOverviewProviders must be defined');
+assert.equal(typeof sandbox.__exports.summarizeOverviewDailySlo, 'function', 'summarizeOverviewDailySlo must be defined');
 
 // 1. Empty points -> flat baseline, zero NaN
 {
@@ -206,6 +208,19 @@ assert.equal(typeof sandbox.__exports.sortOverviewProviders, 'function', 'sortOv
   assert.ok(openCode && openCode.isPublic === true, 'public OpenCode node must be included');
   const customNode = sorted.find((p) => p.provId === 'openai-compatible-demo');
   assert.ok(customNode && customNode.name === 'Local vLLM', 'custom node name must strip parenthetical suffix');
+}
+
+// 8. Daily 24h Overview SLO summary (uncapped beyond 20 recent requests)
+{
+  const daily = summarizeOverviewDailySlo({ successfulRequests: 145, errorRequests: 5 });
+  assert.equal(daily.successful, 145);
+  assert.equal(daily.errorCount, 5);
+  assert.equal(daily.known, 150);
+  assert.ok(Math.abs(daily.successRate - (14500 / 150)) < 0.001);
+
+  const emptyDaily = summarizeOverviewDailySlo({ successfulRequests: 0, errorRequests: 0 });
+  assert.equal(emptyDaily.known, 0);
+  assert.equal(emptyDaily.successRate, null);
 }
 
 console.log('bento helper unit tests passed');

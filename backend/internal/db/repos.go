@@ -5,13 +5,23 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"zyrouter/backend/internal/models"
 )
 
 type Repo struct {
-	db *sql.DB
+	db         *sql.DB
+	rpmMu      sync.Mutex
+	rpmWindows map[string][]time.Time
+}
+
+// EffectiveKeyLimits holds resolved per-API-key rate and token quotas.
+type EffectiveKeyLimits struct {
+	RequestsPerMinute int
+	DailyTokenLimit   int64
+	MonthlyTokenLimit int64
 }
 
 // NewRepo creates a new repository instance using the provided SQL database connection.
@@ -166,8 +176,8 @@ func (r *Repo) CheckAPIKeyRateLimit(keyOrID string, limit *models.KeyRateLimit, 
 	matchClause := `(json_extract(meta, '$.apiKeyId') = ? OR apiKey = ?)`
 	if limit.RequestsPerMinute > 0 {
 		var requests int
-		cutoff := now.UTC().Add(-time.Minute).Format(time.RFC3339)
-		if err := r.db.QueryRow(`SELECT COUNT(*) FROM usageHistory WHERE `+matchClause+` AND timestamp >= ?`, keyOrID, keyOrID, cutoff).Scan(&requests); err != nil {
+		cutoff := now.UTC().Add(-time.Minute).Format(time.RFC3339Nano)
+		if err := r.db.QueryRow(`SELECT COUNT(*) FROM usageHistory WHERE `+matchClause+` AND datetime(timestamp) >= datetime(?)`, keyOrID, keyOrID, cutoff).Scan(&requests); err != nil {
 			return false, err
 		}
 		if requests >= limit.RequestsPerMinute {
@@ -177,11 +187,80 @@ func (r *Repo) CheckAPIKeyRateLimit(keyOrID string, limit *models.KeyRateLimit, 
 	if limit.TokensPerDay > 0 {
 		var tokens sql.NullInt64
 		start := time.Date(now.UTC().Year(), now.UTC().Month(), now.UTC().Day(), 0, 0, 0, 0, time.UTC).Format(time.RFC3339)
-		if err := r.db.QueryRow(`SELECT COALESCE(SUM(promptTokens + completionTokens), 0) FROM usageHistory WHERE `+matchClause+` AND timestamp >= ?`, keyOrID, keyOrID, start).Scan(&tokens); err != nil {
+		if err := r.db.QueryRow(`SELECT COALESCE(SUM(promptTokens + completionTokens), 0) FROM usageHistory WHERE `+matchClause+` AND datetime(timestamp) >= datetime(?)`, keyOrID, keyOrID, start).Scan(&tokens); err != nil {
 			return false, err
 		}
 		if tokens.Int64 >= int64(limit.TokensPerDay) {
 			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// AcquireAPIKeyLimits atomically checks and reserves an RPM slot (blocking concurrent
+// in-flight bursts before usageHistory is written) and enforces daily/monthly token limits.
+func (r *Repo) AcquireAPIKeyLimits(keyOrID string, lim EffectiveKeyLimits, now time.Time) (bool, error) {
+	if lim.RequestsPerMinute <= 0 && lim.DailyTokenLimit <= 0 && lim.MonthlyTokenLimit <= 0 {
+		return true, nil
+	}
+	nowUTC := now.UTC()
+	matchClause := `(json_extract(meta, '$.apiKeyId') = ? OR apiKey = ?)`
+
+	r.rpmMu.Lock()
+	defer r.rpmMu.Unlock()
+
+	if lim.DailyTokenLimit > 0 {
+		var tokens sql.NullInt64
+		dayStart := time.Date(nowUTC.Year(), nowUTC.Month(), nowUTC.Day(), 0, 0, 0, 0, time.UTC).Format(time.RFC3339)
+		if err := r.db.QueryRow(`SELECT COALESCE(SUM(promptTokens + completionTokens), 0) FROM usageHistory WHERE `+matchClause+` AND datetime(timestamp) >= datetime(?)`, keyOrID, keyOrID, dayStart).Scan(&tokens); err != nil {
+			return false, err
+		}
+		if tokens.Int64 >= lim.DailyTokenLimit {
+			return false, nil
+		}
+	}
+	if lim.MonthlyTokenLimit > 0 {
+		var tokens sql.NullInt64
+		monthStart := time.Date(nowUTC.Year(), nowUTC.Month(), 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339)
+		if err := r.db.QueryRow(`SELECT COALESCE(SUM(promptTokens + completionTokens), 0) FROM usageHistory WHERE `+matchClause+` AND datetime(timestamp) >= datetime(?)`, keyOrID, keyOrID, monthStart).Scan(&tokens); err != nil {
+			return false, err
+		}
+		if tokens.Int64 >= lim.MonthlyTokenLimit {
+			return false, nil
+		}
+	}
+	if lim.RequestsPerMinute > 0 {
+		if r.rpmWindows == nil {
+			r.rpmWindows = make(map[string][]time.Time)
+		}
+		cutoffTime := nowUTC.Add(-time.Minute)
+		existing := r.rpmWindows[keyOrID]
+		pruned := existing[:0]
+		for _, ts := range existing {
+			if !ts.Before(cutoffTime) {
+				pruned = append(pruned, ts)
+			}
+		}
+		var dbCount int
+		if err := r.db.QueryRow(`SELECT COUNT(*) FROM usageHistory WHERE `+matchClause+` AND datetime(timestamp) >= datetime(?)`, keyOrID, keyOrID, cutoffTime.Format(time.RFC3339Nano)).Scan(&dbCount); err != nil {
+			return false, err
+		}
+		for len(pruned) < dbCount {
+			pruned = append(pruned, nowUTC)
+		}
+		if len(pruned) >= lim.RequestsPerMinute {
+			r.rpmWindows[keyOrID] = pruned
+			return false, nil
+		}
+		pruned = append(pruned, nowUTC)
+		r.rpmWindows[keyOrID] = pruned
+
+		if len(r.rpmWindows) > 2048 {
+			for k, win := range r.rpmWindows {
+				if len(win) == 0 || win[len(win)-1].Before(cutoffTime) {
+					delete(r.rpmWindows, k)
+				}
+			}
 		}
 	}
 	return true, nil

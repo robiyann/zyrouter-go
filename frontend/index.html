@@ -39,7 +39,7 @@
       rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,400..600,0..1,0"
     />
-    <link rel="stylesheet" href="./styles.css?v=3.11.1" />
+    <link rel="stylesheet" href="./styles.css?v=3.11.4" />
   </head>
   <body>
     <div class="zy-shell" id="room-shell">
@@ -154,8 +154,8 @@
             <article class="zy-hero-hud-card" aria-label="Gateway routing metrics">
               <div class="zy-hero-hud-primary">
                 <span class="zy-hero-slo-val is-empty" id="slo-rate-value">--</span>
-                <span class="zy-hero-slo-label" id="hero-slo-label">Routing success</span>
-                <span class="zy-hero-slo-sub" id="hero-slo-breakdown">Reading recent requests</span>
+                <span class="zy-hero-slo-label" id="hero-slo-label">Routing success (24h)</span>
+                <span class="zy-hero-slo-sub" id="hero-slo-breakdown">Reading 24h requests</span>
               </div>
 
               <hr class="zy-hero-divider" />
@@ -167,11 +167,11 @@
                 </div>
                 <div class="zy-hero-kpi">
                   <span class="zy-hero-kpi-val" id="system-latency-p95">--</span>
-                  <span class="zy-hero-kpi-label">Latency p95</span>
+                  <span class="zy-hero-kpi-label">Latency p95 (24h)</span>
                 </div>
                 <div class="zy-hero-kpi">
                   <span class="zy-hero-kpi-val" id="cost-saved-value">0</span>
-                  <span class="zy-hero-kpi-label" id="tokens-in-out-ratio">Total tokens</span>
+                  <span class="zy-hero-kpi-label" id="tokens-in-out-ratio">Tokens (24h)</span>
                 </div>
                 <div class="zy-hero-kpi">
                   <span class="zy-hero-kpi-val" id="providers-count-v2">0/0</span>
@@ -411,6 +411,6 @@
     <script type="module" src="./ui/telemetry-charts.js?v=3.9.0"></script>
     <script type="module" src="./ui/multiverse-timeline.js?v=3.10.0"></script>
     <script type="module" src="./topology-map.js?v=2.24.1"></script>
-    <script src="./app.js?v=2.33.0"></script>
+    <script src="./app.js?v=2.33.4"></script>
   </body>
 </html>

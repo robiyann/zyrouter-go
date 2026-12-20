@@ -101,36 +101,281 @@ func sanitizeSSEEvent(lines []string) ([]byte, bool) {
 	return []byte(strings.Join(lines, "\n") + "\n\n"), false
 }
 
+const (
+	sseCoalesceWindow   = 16 * time.Millisecond
+	sseCoalesceMaxBytes = 512
+)
+
+type openAIDeltaAcc struct {
+	id                  string
+	hasID               bool
+	object              string
+	hasObject           bool
+	created             any
+	hasCreated          bool
+	model               string
+	hasModel            bool
+	systemFingerprint   any
+	hasSystemFP         bool
+	serviceTier         any
+	hasServiceTier      bool
+	index               int
+	hasIndex            bool
+	hasFinishReasonKey  bool
+	role                string
+	hasRole             bool
+	content             string
+	hasContent          bool
+	reasoningContent    string
+	hasReasoningContent bool
+	reasoning           string
+	hasReasoning        bool
+}
+
+func (a *openAIDeltaAcc) textLen() int {
+	return len(a.content) + len(a.reasoningContent) + len(a.reasoning)
+}
+
+func (a *openAIDeltaAcc) canMerge(next *openAIDeltaAcc) bool {
+	return a != nil && next != nil &&
+		a.id == next.id &&
+		a.object == next.object &&
+		a.model == next.model &&
+		a.index == next.index &&
+		a.hasContent == next.hasContent &&
+		a.hasReasoningContent == next.hasReasoningContent &&
+		a.hasReasoning == next.hasReasoning &&
+		(next.role == "" || a.role == "" || a.role == next.role)
+}
+
+func (a *openAIDeltaAcc) merge(next *openAIDeltaAcc) {
+	if a.role == "" && next.role != "" {
+		a.role = next.role
+		a.hasRole = true
+	}
+	a.content += next.content
+	a.reasoningContent += next.reasoningContent
+	a.reasoning += next.reasoning
+}
+
+func (a *openAIDeltaAcc) encodeFrame() []byte {
+	delta := make(map[string]any, 4)
+	if a.hasRole {
+		delta["role"] = a.role
+	}
+	if a.hasContent {
+		delta["content"] = a.content
+	}
+	if a.hasReasoningContent {
+		delta["reasoning_content"] = a.reasoningContent
+	}
+	if a.hasReasoning {
+		delta["reasoning"] = a.reasoning
+	}
+	choice := make(map[string]any, 3)
+	if a.hasIndex {
+		choice["index"] = a.index
+	}
+	choice["delta"] = delta
+	if a.hasFinishReasonKey {
+		choice["finish_reason"] = nil
+	}
+	root := make(map[string]any, 7)
+	if a.hasID {
+		root["id"] = a.id
+	}
+	if a.hasObject {
+		root["object"] = a.object
+	}
+	if a.hasCreated {
+		root["created"] = a.created
+	}
+	if a.hasModel {
+		root["model"] = a.model
+	}
+	if a.hasSystemFP {
+		root["system_fingerprint"] = a.systemFingerprint
+	}
+	if a.hasServiceTier {
+		root["service_tier"] = a.serviceTier
+	}
+	root["choices"] = []any{choice}
+	encoded, err := json.Marshal(root)
+	if err != nil {
+		return nil
+	}
+	out := make([]byte, 0, len(encoded)+8)
+	out = append(out, "data: "...)
+	out = append(out, encoded...)
+	out = append(out, "\n\n"...)
+	return out
+}
+
+func parseMergeableOpenAIDelta(lines []string) (*openAIDeltaAcc, bool) {
+	if len(lines) != 1 || !strings.HasPrefix(lines[0], "data:") {
+		return nil, false
+	}
+	raw := strings.TrimSpace(strings.TrimPrefix(lines[0], "data:"))
+	if len(raw) < 2 || raw[0] != '{' {
+		return nil, false
+	}
+	for _, skip := range []string{`"tool_calls"`, `"function_call"`, `"error"`, `"audio"`, `"annotations"`} {
+		if strings.Contains(raw, skip) {
+			return nil, false
+		}
+	}
+	var root map[string]any
+	if json.Unmarshal([]byte(raw), &root) != nil || root == nil {
+		return nil, false
+	}
+	acc := &openAIDeltaAcc{}
+	var choicesRaw []any
+	for k, v := range root {
+		switch k {
+		case "id":
+			s, ok := v.(string)
+			if v != nil && !ok {
+				return nil, false
+			}
+			acc.id, acc.hasID = s, v != nil
+		case "object":
+			s, ok := v.(string)
+			if v != nil && (!ok || s != "chat.completion.chunk") {
+				return nil, false
+			}
+			acc.object, acc.hasObject = s, v != nil
+		case "created":
+			acc.created, acc.hasCreated = v, true
+		case "model":
+			s, ok := v.(string)
+			if v != nil && !ok {
+				return nil, false
+			}
+			acc.model, acc.hasModel = s, v != nil
+		case "system_fingerprint":
+			acc.systemFingerprint, acc.hasSystemFP = v, true
+		case "service_tier":
+			acc.serviceTier, acc.hasServiceTier = v, true
+		case "usage":
+			if v != nil {
+				return nil, false
+			}
+		case "choices":
+			arr, ok := v.([]any)
+			if !ok || len(arr) != 1 {
+				return nil, false
+			}
+			choicesRaw = arr
+		default:
+			return nil, false
+		}
+	}
+	if len(choicesRaw) != 1 {
+		return nil, false
+	}
+	choiceMap, ok := choicesRaw[0].(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	var deltaMap map[string]any
+	for k, v := range choiceMap {
+		switch k {
+		case "index":
+			num, ok := v.(float64)
+			if !ok {
+				return nil, false
+			}
+			acc.index, acc.hasIndex = int(num), true
+		case "finish_reason":
+			if v != nil {
+				return nil, false
+			}
+			acc.hasFinishReasonKey = true
+		case "logprobs":
+			if v != nil {
+				return nil, false
+			}
+		case "delta":
+			dm, ok := v.(map[string]any)
+			if !ok {
+				return nil, false
+			}
+			deltaMap = dm
+		default:
+			return nil, false
+		}
+	}
+	if len(deltaMap) == 0 {
+		return nil, false
+	}
+	for k, v := range deltaMap {
+		if v == nil {
+			continue
+		}
+		s, ok := v.(string)
+		if !ok {
+			return nil, false
+		}
+		switch k {
+		case "role":
+			acc.role, acc.hasRole = s, true
+		case "content":
+			acc.content, acc.hasContent = s, true
+		case "reasoning_content":
+			acc.reasoningContent, acc.hasReasoningContent = s, true
+		case "reasoning":
+			acc.reasoning, acc.hasReasoning = s, true
+		default:
+			return nil, false
+		}
+	}
+	if !acc.hasContent && !acc.hasReasoningContent && !acc.hasReasoning {
+		return nil, false
+	}
+	return acc, true
+}
+
 // WriteSSEHeaders sets standard SSE headers on the response and writes HTTP 200.
 // Returns the http.Flusher if the ResponseWriter supports it.
 func WriteSSEHeaders(w http.ResponseWriter) http.Flusher {
 	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Cache-Control", "no-cache, no-transform")
+	w.Header().Set("X-Accel-Buffering", "no")
 	w.Header().Set("Connection", "keep-alive")
 	w.WriteHeader(http.StatusOK)
 	f, _ := w.(http.Flusher)
 	return f
 }
 
-// SSECopy reads from upstream in a raw loop and writes each chunk to the client.
-// A simplified passthrough that does NOT parse SSE framing — use when translation is not needed.
-// onChunk is called for each chunk before writing (for metrics/TTFT tracking).
-// Returns the first upstream or write error so a truncated stream is not
-// reported as a successful completion.
+// SSECopy reads from upstream, sanitizes provider errors, and coalesces burst
+// OpenAI text delta events while keeping first-token delivery immediate.
 func SSECopy(w http.ResponseWriter, upstream io.Reader, flusher http.Flusher, onChunk func([]byte)) error {
-	buf := make([]byte, 4096)
 	var sawDone bool
 	var eventLines []string
 	sawSSEField := false
-	flushEvent := func() error {
-		if len(eventLines) == 0 {
+	firstChunkSent := false
+	var acc *openAIDeltaAcc
+	var coalesceTimer *time.Timer
+	var coalesceCh <-chan time.Time
+
+	stopCoalesceTimer := func() {
+		if coalesceTimer != nil {
+			if !coalesceTimer.Stop() {
+				select {
+				case <-coalesceTimer.C:
+				default:
+				}
+			}
+		}
+		coalesceCh = nil
+	}
+	defer stopCoalesceTimer()
+
+	writeOut := func(out []byte) error {
+		if len(out) == 0 {
 			return nil
 		}
-		out, isError := sanitizeSSEEvent(eventLines)
-		eventLines = eventLines[:0]
-		if bytes.Contains(out, []byte("[DONE]")) {
-			sawDone = true
-		}
+		firstChunkSent = true
 		if onChunk != nil {
 			onChunk(out)
 		}
@@ -143,76 +388,171 @@ func SSECopy(w http.ResponseWriter, upstream io.Reader, flusher http.Flusher, on
 		if flusher != nil {
 			flusher.Flush()
 		}
+		return nil
+	}
+
+	flushAcc := func() error {
+		stopCoalesceTimer()
+		if acc == nil {
+			return nil
+		}
+		frame := acc.encodeFrame()
+		acc = nil
+		return writeOut(frame)
+	}
+
+	flushEvent := func() error {
+		if len(eventLines) == 0 {
+			return nil
+		}
+		lines := eventLines
+		eventLines = nil
+		if parsed, ok := parseMergeableOpenAIDelta(lines); ok {
+			if acc == nil {
+				acc = parsed
+			} else if acc.canMerge(parsed) {
+				acc.merge(parsed)
+			} else {
+				if err := flushAcc(); err != nil {
+					return err
+				}
+				acc = parsed
+			}
+			if acc.textLen() >= sseCoalesceMaxBytes {
+				return flushAcc()
+			}
+			return nil
+		}
+		if err := flushAcc(); err != nil {
+			return err
+		}
+		out, isError := sanitizeSSEEvent(lines)
+		if bytes.Contains(out, []byte("[DONE]")) {
+			sawDone = true
+		}
+		if err := writeOut(out); err != nil {
+			return err
+		}
 		if isError {
 			return io.EOF
 		}
 		return nil
 	}
-	var pending []byte
-	for {
-		n, err := upstream.Read(buf)
-		if n > 0 {
-			pending = append(pending, buf[:n]...)
-			for {
-				idx := bytes.IndexByte(pending, '\n')
-				if idx < 0 {
-					break
-				}
-				line := strings.TrimSuffix(string(pending[:idx]), "\r")
-				if idx+1 == len(pending) {
-					pending = pending[:0]
-				} else {
-					pending = pending[idx+1:]
-				}
-				if line == "" {
-					flushErr := flushEvent()
-					if flushErr == io.EOF || sawDone {
-						return nil
-					}
-					if flushErr != nil {
-						return flushErr
-					}
-					continue
-				}
-				if strings.HasPrefix(line, "data:") || strings.HasPrefix(line, "event:") || strings.HasPrefix(line, ":") {
-					sawSSEField = true
-				}
-				eventLines = append(eventLines, line)
+
+	type readResult struct {
+		data []byte
+		err  error
+	}
+	readCh := make(chan readResult, 2)
+	doneCh := make(chan struct{})
+	defer close(doneCh)
+
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, err := upstream.Read(buf)
+			var chunk []byte
+			if n > 0 {
+				chunk = make([]byte, n)
+				copy(chunk, buf[:n])
+			}
+			select {
+			case readCh <- readResult{data: chunk, err: err}:
+			case <-doneCh:
+				return
+			}
+			if err != nil {
+				return
 			}
 		}
-		if err != nil {
-			if !sawSSEField && len(pending) > 0 {
-				raw := pending
-				pending = nil
-				if IsErrorPayload(raw) {
-					raw = SafeSSEErrorFrame()
-					sawDone = true
+	}()
+
+	var pending []byte
+	for {
+		select {
+		case <-coalesceCh:
+			if err := flushAcc(); err != nil {
+				return err
+			}
+		case res := <-readCh:
+			if len(res.data) > 0 {
+				pending = append(pending, res.data...)
+				for {
+					idx := bytes.IndexByte(pending, '\n')
+					if idx < 0 {
+						break
+					}
+					line := strings.TrimSuffix(string(pending[:idx]), "\r")
+					if idx+1 == len(pending) {
+						pending = pending[:0]
+					} else {
+						pending = pending[idx+1:]
+					}
+					if line == "" {
+						flushErr := flushEvent()
+						if flushErr == io.EOF || sawDone {
+							_ = flushAcc()
+							return nil
+						}
+						if flushErr != nil {
+							return flushErr
+						}
+						continue
+					}
+					if strings.HasPrefix(line, "data:") || strings.HasPrefix(line, "event:") || strings.HasPrefix(line, ":") {
+						sawSSEField = true
+					}
+					eventLines = append(eventLines, line)
 				}
-				if onChunk != nil {
-					onChunk(raw)
+				if acc != nil {
+					if !firstChunkSent {
+						if err := flushAcc(); err != nil {
+							return err
+						}
+					} else if coalesceCh == nil {
+						if coalesceTimer == nil {
+							coalesceTimer = time.NewTimer(sseCoalesceWindow)
+						} else {
+							coalesceTimer.Reset(sseCoalesceWindow)
+						}
+						coalesceCh = coalesceTimer.C
+					}
 				}
-				if _, writeErr := w.Write(raw); writeErr != nil && !sawDone {
-					return fmt.Errorf("write stream to client: %w", writeErr)
+			}
+			if res.err != nil {
+				if err := flushAcc(); err != nil {
+					return err
 				}
-				if flusher != nil {
-					flusher.Flush()
+				if !sawSSEField && len(pending) > 0 {
+					raw := pending
+					pending = nil
+					if IsErrorPayload(raw) {
+						raw = SafeSSEErrorFrame()
+						sawDone = true
+					}
+					if err := writeOut(raw); err != nil {
+						return err
+					}
+					if sawDone || res.err == io.EOF {
+						return nil
+					}
+					return fmt.Errorf("read upstream stream: %w", res.err)
 				}
-				if sawDone || err == io.EOF {
+				if len(pending) > 0 {
+					eventLines = append(eventLines, strings.TrimSuffix(string(pending), "\r"))
+					pending = nil
+				}
+				if flushErr := flushEvent(); flushErr != nil && flushErr != io.EOF {
+					return flushErr
+				}
+				if flushErr := flushAcc(); flushErr != nil {
+					return flushErr
+				}
+				if res.err == io.EOF || sawDone {
 					return nil
 				}
-				return fmt.Errorf("read upstream stream: %w", err)
+				return fmt.Errorf("read upstream stream: %w", res.err)
 			}
-			if len(pending) > 0 {
-				eventLines = append(eventLines, strings.TrimSuffix(string(pending), "\r"))
-				pending = nil
-			}
-			if flushErr := flushEvent(); flushErr != nil && flushErr != io.EOF {
-				return flushErr
-			}
-			if err == io.EOF || sawDone {
-				return nil
-			}
-			return fmt.Errorf("read upstream stream: %w", err)
 		}
 	}
 }
