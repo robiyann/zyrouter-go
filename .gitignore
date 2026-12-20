@@ -1,35 +1,56 @@
-# Local build artifacts
+# Local build artifacts & binaries
 *.exe
 *.exe~
 *.test
 *.out
+/zyrouter
+bin/
+backend/zyrouter
+backend/zyrouter-*
+backend/zyrouter.bak*
+backend/antigravity-quota-bot
 
 # Local databases and SQLite sidecars
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
+*.db
+*.db-shm
+*.db-wal
+tests/e2e_test.sqlite*
 
 # Local runtime data and environment overrides
 .env
+.env.*
+!.env.example
+!backend/.env.example
 .9router/
+.data/
 data/
 backend/data/
 
-# Generated logs and temporary output
+# Dependencies, generated logs, and temporary output
+node_modules/
 *.log
 tmp/
 graphify-out/
-
-# Binary outputs & worker caches
-backend/zyrouter
-backend/antigravity-quota-bot
-*.db
 .wrangler/
+
+# Local demo pipelines, recordings, and media exports
+demo/
+*.mp4
+*.mov
+*.webm
+*.wav
 
 # PM2 process config (env-specific, use ecosystem.config.cjs.example as template)
 ecosystem.config.cjs
-backend/zyrouter.bak*
 
-# Runtime key material & test artifacts
+# Runtime key material, certificates & editor/agent caches
 *.key
-tests/e2e_test.sqlite*
+*.pem
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+.antislop-pixel/
