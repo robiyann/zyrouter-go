@@ -54,3 +54,6 @@ Thumbs.db
 .idea/
 .vscode/
 .antislop-pixel/
+
+# Agent/tool scratch space
+.tmp/

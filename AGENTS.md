@@ -2,15 +2,12 @@
 
 ## Project Structure & Module Organization
 
-zyrouter/ is the active repository. The Go gateway and REST/SSE API live in
+This repository is Zyrouter. The Go gateway and REST/SSE API live in
 backend/; its entry point is backend/cmd/zyrouter/, with implementation
 packages under backend/internal/. The static admin dashboard is in
-frontend/, and the separate consumer portal is in client-portal/.
+frontend/.
 Integration tests, fixtures, and verification scripts belong in tests/.
 Architecture, API, and database contracts are documented in docs/.
-
-9router-custom/ and 9router-go-patched/ are read-only reference projects;
-do not modify them.
 
 ## Build, Test, and Development Commands
 
@@ -21,13 +18,13 @@ Run commands from the relevant directory:
     go test ./... -count=1     # Run all Go tests without cache
     go vet ./...               # Run static analysis
     cd ..
-    powershell -ExecutionPolicy Bypass -File .\tests\verify_plan.ps1
-    node --check .\frontend\app.js
-    cd client-portal; npm run check
+    node --check frontend/app.js
+    node tests/frontend_contract.test.mjs
+    node tests/e2e_proxy_test.mjs
 
-Use .\start.ps1 from zyrouter/ to run the gateway and dashboard locally
-(default 127.0.0.1:20128). Use make dev for a Go development run. The
-verification script also runs frontend contract and mock-upstream E2E tests.
+Use make run from the repository root to build and run the gateway and
+dashboard locally (default 127.0.0.1:20128). Use make dev in backend/ for a
+Go development run.
 
 ## Coding Style & Naming Conventions
 
@@ -44,7 +41,7 @@ Go unit tests use the standard testing package and live beside code as
 *_test.go. Node tests use .test.mjs in tests/; use mock HTTP upstreams
 and isolated SQLite fixtures—never paid provider calls or production data.
 Add regression coverage for changes to routing, auth restrictions, SSE, or
-API contracts. Run the full tests/verify_plan.ps1 suite before submitting.
+API contracts. Run the Go tests and the Node tests in tests/ before submitting.
 
 ## Dashboard Design
 
