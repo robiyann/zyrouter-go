@@ -2,8 +2,10 @@ package translator
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -19,6 +21,17 @@ var (
 // maxPendingJSON bounds a single buffered fragment so a hostile/endless
 // stream cannot grow the map without limit.
 const maxPendingJSON = 1 << 20 // 1 MiB
+
+// streamSessionCounter drives NewStreamSessionKey. Nanosecond timestamps can
+// collide when two streams start on different cores in the same nanosecond,
+// which would interleave their translation state; a monotonically advancing
+// counter cannot collide within a process lifetime.
+var streamSessionCounter atomic.Int64
+
+// NewStreamSessionKey returns a per-process unique SSE stream session key.
+func NewStreamSessionKey() string {
+	return fmt.Sprintf("stream-%d", streamSessionCounter.Add(1))
+}
 
 // isTruncatedJSON reports whether err is json.Unmarshal failing because the
 // input ended mid-value ("unexpected end of JSON input") — i.e. a valid JSON

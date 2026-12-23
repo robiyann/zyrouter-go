@@ -103,7 +103,7 @@ func (h *ChatHandler) handleStreamResponse(ctx context.Context, w http.ResponseW
 		})
 	}
 
-	sessionKey := fmt.Sprintf("stream-%d", time.Now().UnixNano())
+	sessionKey := translator.NewStreamSessionKey()
 	defer translator.ClearStreamState(sessionKey)
 	finished := false
 	streamError := false

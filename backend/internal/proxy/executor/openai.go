@@ -73,7 +73,7 @@ func sseStream(w http.ResponseWriter, upstream io.Reader, translate, anthropicSS
 		})
 	}
 
-	sessionKey := fmt.Sprintf("stream-%d", time.Now().UnixNano())
+	sessionKey := translator.NewStreamSessionKey()
 	defer translator.ClearStreamState(sessionKey)
 	translateChunk := translator.TranslateOpenAIToClaudeStreamSession
 	if anthropicSSE {
