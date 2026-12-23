@@ -4,10 +4,8 @@ import (
 	"database/sql"
 	"os"
 	"testing"
-	"time"
 
 	"zyrouter/backend/internal/handlerutil"
-	"zyrouter/backend/internal/models"
 )
 
 func setupTestDB(t *testing.T) (*sql.DB, func()) {
@@ -82,27 +80,6 @@ func TestValidateApiKey(t *testing.T) {
 	}
 	if keyObj.ID != "1" || keyObj.Key != "valid-key" || *keyObj.Name != "Test Key 1" || keyObj.IsActive != 1 {
 		t.Errorf("unexpected APIKey fields: %+v", keyObj)
-	}
-}
-
-func TestCheckAPIKeyRateLimit(t *testing.T) {
-	database, cleanup := setupTestDB(t)
-	defer cleanup()
-	repo := NewRepo(database)
-	now := time.Now().UTC()
-	if _, err := database.Exec(`INSERT INTO usageHistory (timestamp, apiKey, promptTokens, completionTokens, cost, status) VALUES (?, ?, ?, ?, 0, '200')`, now.Add(-30*time.Second).Format(time.RFC3339), "client-key", 40, 20); err != nil {
-		t.Fatal(err)
-	}
-	allowed, err := repo.CheckAPIKeyRateLimit("client-key", &models.KeyRateLimit{RequestsPerMinute: 2, TokensPerDay: 100}, now)
-	if err != nil || !allowed {
-		t.Fatalf("expected request under limits to pass: allowed=%v err=%v", allowed, err)
-	}
-	if _, err := database.Exec(`INSERT INTO usageHistory (timestamp, apiKey, promptTokens, completionTokens, cost, status) VALUES (?, ?, ?, ?, 0, '200')`, now.Add(-20*time.Second).Format(time.RFC3339), "client-key", 1, 1); err != nil {
-		t.Fatal(err)
-	}
-	allowed, err = repo.CheckAPIKeyRateLimit("client-key", &models.KeyRateLimit{RequestsPerMinute: 2, TokensPerDay: 100}, now)
-	if err != nil || allowed {
-		t.Fatalf("expected request limit to fail: allowed=%v err=%v", allowed, err)
 	}
 }
 

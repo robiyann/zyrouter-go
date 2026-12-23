@@ -307,36 +307,26 @@ func (h *ChatHandler) effectiveAccountType(key *models.APIKey) (string, error) {
 	return h.Repo.ResolveKeyAccountType(key.ID, direct)
 }
 
+// minPositiveInt returns the smaller positive value; zero or negative inputs
+// mean "no limit" and are ignored.
 func minPositiveInt(a, b int) int {
-	if a > 0 && b > 0 {
-		if a < b {
-			return a
-		}
+	if a <= 0 {
 		return b
 	}
-	if a > 0 {
+	if b <= 0 {
 		return a
 	}
-	if b > 0 {
-		return b
-	}
-	return 0
+	return min(a, b)
 }
 
 func minPositiveInt64(a, b int64) int64 {
-	if a > 0 && b > 0 {
-		if a < b {
-			return a
-		}
+	if a <= 0 {
 		return b
 	}
-	if a > 0 {
+	if b <= 0 {
 		return a
 	}
-	if b > 0 {
-		return b
-	}
-	return 0
+	return min(a, b)
 }
 
 func (h *ChatHandler) validateRequestRateLimit(r *http.Request) error {

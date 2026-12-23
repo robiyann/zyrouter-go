@@ -113,11 +113,12 @@ func TestChatRequestRateLimitReturns429(t *testing.T) {
 	database, cleanup := setupChatTestDB(t)
 	defer cleanup()
 	now := time.Now().UTC()
-	if _, err := database.Exec(`INSERT INTO usageHistory (timestamp, apiKey, promptTokens, completionTokens, cost, status) VALUES (?, ?, 1, 1, 0, '200')`, now.Format(time.RFC3339), "limited-key"); err != nil {
+	// Production always records usage with meta.apiKeyId = key ID and a masked apiKey value.
+	if _, err := database.Exec(`INSERT INTO usageHistory (timestamp, apiKey, promptTokens, completionTokens, cost, status, meta) VALUES (?, 'lim***key', 1, 1, 0, '200', '{"apiKeyId":"limited-key-id"}')`, now.Format(time.RFC3339)); err != nil {
 		t.Fatal(err)
 	}
 	restrictions := `{"rateLimit":{"requestsPerMinute":1}}`
-	key := &models.APIKey{Key: "limited-key", IsActive: 1, Restrictions: &restrictions, AccountTypeID: testAdminType()}
+	key := &models.APIKey{ID: "limited-key-id", Key: "limited-key", IsActive: 1, Restrictions: &restrictions, AccountTypeID: testAdminType()}
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"fast-model","messages":[{"role":"user","content":"hello"}]}`))
 	req = req.WithContext(context.WithValue(req.Context(), middleware.ApiKeyContextKey, key))
 	rec := httptest.NewRecorder()
@@ -217,6 +218,42 @@ func TestAccountTypeTierCustomTokenQuotaReturns429(t *testing.T) {
 	req = req.WithContext(context.WithValue(req.Context(), middleware.ApiKeyContextKey, key))
 	if err := h.validateRequestRateLimit(req); !errors.Is(err, auth.ErrRateLimitExceeded) {
 		t.Fatalf("expected ErrRateLimitExceeded after exceeding tier DailyTokenLimit=150, got %v", err)
+	}
+}
+
+// Monthly tier quota must block on its own, even when daily usage is zero
+// (e.g. the first request of a month after last month's burn).
+func TestAccountTypeTierMonthlyTokenQuotaReturns429(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+
+	if err := repo.UpsertAccountType(&models.AccountType{
+		ID:                "share-monthly",
+		Name:              "membershare-monthly",
+		IsActive:          1,
+		QuotaMode:         "custom",
+		RequestsPerMinute: 20,
+		DailyTokenLimit:   1_000_000, // daily stays open
+		MonthlyTokenLimit: 500,       // monthly already burned
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	tier := "share-monthly"
+	key := &models.APIKey{ID: "key-m1", Key: "zy_m1", IsActive: 1, AccountTypeID: &tier}
+	h := NewChatHandler(repo)
+
+	// Usage recorded earlier this month, inside the current monthly window.
+	thisMonth := time.Now().UTC().Format("2006-01") + "-05T12:00:00Z"
+	if _, err := database.Exec(`INSERT INTO usageHistory (timestamp, apiKey, promptTokens, completionTokens, cost, status, meta) VALUES (?, 'zy_m1', 400, 100, 0, '200', '{"apiKeyId":"key-m1"}')`, thisMonth); err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	req = req.WithContext(context.WithValue(req.Context(), middleware.ApiKeyContextKey, key))
+	if err := h.validateRequestRateLimit(req); !errors.Is(err, auth.ErrRateLimitExceeded) {
+		t.Fatalf("expected ErrRateLimitExceeded after exceeding tier MonthlyTokenLimit=500, got %v", err)
 	}
 }
 func TestResolveModel_ProviderSlashModel(t *testing.T) {

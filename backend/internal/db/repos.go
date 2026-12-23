@@ -168,51 +168,26 @@ func (r *Repo) GetApiKeysPageFiltered(page, pageSize int, scope, accountType, cr
 	return keys, total, rows.Err()
 }
 
-// CheckAPIKeyRateLimit checks persisted usage against a key's RPM and daily token limits.
-func (r *Repo) CheckAPIKeyRateLimit(keyOrID string, limit *models.KeyRateLimit, now time.Time) (bool, error) {
-	if limit == nil {
-		return true, nil
-	}
-	matchClause := `(json_extract(meta, '$.apiKeyId') = ? OR apiKey = ?)`
-	if limit.RequestsPerMinute > 0 {
-		var requests int
-		cutoff := now.UTC().Add(-time.Minute).Format(time.RFC3339Nano)
-		if err := r.db.QueryRow(`SELECT COUNT(*) FROM usageHistory WHERE `+matchClause+` AND datetime(timestamp) >= datetime(?)`, keyOrID, keyOrID, cutoff).Scan(&requests); err != nil {
-			return false, err
-		}
-		if requests >= limit.RequestsPerMinute {
-			return false, nil
-		}
-	}
-	if limit.TokensPerDay > 0 {
-		var tokens sql.NullInt64
-		start := time.Date(now.UTC().Year(), now.UTC().Month(), now.UTC().Day(), 0, 0, 0, 0, time.UTC).Format(time.RFC3339)
-		if err := r.db.QueryRow(`SELECT COALESCE(SUM(promptTokens + completionTokens), 0) FROM usageHistory WHERE `+matchClause+` AND datetime(timestamp) >= datetime(?)`, keyOrID, keyOrID, start).Scan(&tokens); err != nil {
-			return false, err
-		}
-		if tokens.Int64 >= int64(limit.TokensPerDay) {
-			return false, nil
-		}
-	}
-	return true, nil
-}
+// keyUsageWhere matches rows for one key by the apiKeyId recorded in meta, and
+// compares timestamps as raw strings: the column always stores RFC3339 UTC
+// (see InsertUsageHistory), so lexicographic order equals chronological order
+// and the query stays a pure index seek. The legacy `apiKey = ?` branch is
+// gone — the column stores masked key prefixes that never equal the key ID.
+const keyUsageWhere = `json_extract(meta, '$.apiKeyId') = ? AND timestamp >= ?`
 
 // AcquireAPIKeyLimits atomically checks and reserves an RPM slot (blocking concurrent
 // in-flight bursts before usageHistory is written) and enforces daily/monthly token limits.
+// Token queries run outside the mutex: they only read usageHistory, never rpmWindows.
 func (r *Repo) AcquireAPIKeyLimits(keyOrID string, lim EffectiveKeyLimits, now time.Time) (bool, error) {
 	if lim.RequestsPerMinute <= 0 && lim.DailyTokenLimit <= 0 && lim.MonthlyTokenLimit <= 0 {
 		return true, nil
 	}
 	nowUTC := now.UTC()
-	matchClause := `(json_extract(meta, '$.apiKeyId') = ? OR apiKey = ?)`
-
-	r.rpmMu.Lock()
-	defer r.rpmMu.Unlock()
 
 	if lim.DailyTokenLimit > 0 {
 		var tokens sql.NullInt64
 		dayStart := time.Date(nowUTC.Year(), nowUTC.Month(), nowUTC.Day(), 0, 0, 0, 0, time.UTC).Format(time.RFC3339)
-		if err := r.db.QueryRow(`SELECT COALESCE(SUM(promptTokens + completionTokens), 0) FROM usageHistory WHERE `+matchClause+` AND datetime(timestamp) >= datetime(?)`, keyOrID, keyOrID, dayStart).Scan(&tokens); err != nil {
+		if err := r.db.QueryRow(`SELECT COALESCE(SUM(promptTokens + completionTokens), 0) FROM usageHistory WHERE `+keyUsageWhere, keyOrID, dayStart).Scan(&tokens); err != nil {
 			return false, err
 		}
 		if tokens.Int64 >= lim.DailyTokenLimit {
@@ -222,7 +197,7 @@ func (r *Repo) AcquireAPIKeyLimits(keyOrID string, lim EffectiveKeyLimits, now t
 	if lim.MonthlyTokenLimit > 0 {
 		var tokens sql.NullInt64
 		monthStart := time.Date(nowUTC.Year(), nowUTC.Month(), 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339)
-		if err := r.db.QueryRow(`SELECT COALESCE(SUM(promptTokens + completionTokens), 0) FROM usageHistory WHERE `+matchClause+` AND datetime(timestamp) >= datetime(?)`, keyOrID, keyOrID, monthStart).Scan(&tokens); err != nil {
+		if err := r.db.QueryRow(`SELECT COALESCE(SUM(promptTokens + completionTokens), 0) FROM usageHistory WHERE `+keyUsageWhere, keyOrID, monthStart).Scan(&tokens); err != nil {
 			return false, err
 		}
 		if tokens.Int64 >= lim.MonthlyTokenLimit {
@@ -230,6 +205,8 @@ func (r *Repo) AcquireAPIKeyLimits(keyOrID string, lim EffectiveKeyLimits, now t
 		}
 	}
 	if lim.RequestsPerMinute > 0 {
+		r.rpmMu.Lock()
+		defer r.rpmMu.Unlock()
 		if r.rpmWindows == nil {
 			r.rpmWindows = make(map[string][]time.Time)
 		}
@@ -242,7 +219,7 @@ func (r *Repo) AcquireAPIKeyLimits(keyOrID string, lim EffectiveKeyLimits, now t
 			}
 		}
 		var dbCount int
-		if err := r.db.QueryRow(`SELECT COUNT(*) FROM usageHistory WHERE `+matchClause+` AND datetime(timestamp) >= datetime(?)`, keyOrID, keyOrID, cutoffTime.Format(time.RFC3339Nano)).Scan(&dbCount); err != nil {
+		if err := r.db.QueryRow(`SELECT COUNT(*) FROM usageHistory WHERE `+keyUsageWhere, keyOrID, cutoffTime.Format(time.RFC3339)).Scan(&dbCount); err != nil {
 			return false, err
 		}
 		for len(pruned) < dbCount {

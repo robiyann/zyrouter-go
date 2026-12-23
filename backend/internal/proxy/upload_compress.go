@@ -20,16 +20,9 @@ const (
 )
 
 var (
-	gzipUploadSem     = make(chan struct{}, maxInt(2, runtime.GOMAXPROCS(0)))
+	gzipUploadSem     = make(chan struct{}, max(2, runtime.GOMAXPROCS(0)))
 	gzipDisabledHosts sync.Map // map[string]time.Time
 )
-
-func maxInt(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
-}
 
 func resetUpstreamGzipStateForTest() {
 	gzipDisabledHosts.Range(func(key, _ any) bool {
