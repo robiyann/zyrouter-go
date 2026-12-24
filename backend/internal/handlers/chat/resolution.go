@@ -208,6 +208,17 @@ func resolveProviderAlias(alias string) string {
 	return alias
 }
 
+// asCombo turns the first member's info into the info for the whole combo. It
+// drops the member's system prompt: a combo injects only the prompt saved on
+// its own public alias, so every member receives the same instructions.
+func asCombo(first *ModelInfo, members []string, strategy string) *ModelInfo {
+	first.ComboModels = members
+	first.Strategy = strategy
+	first.SystemPrompt = ""
+	first.SystemPromptMode = ""
+	return first
+}
+
 // resolveModelEntry parses a single "provider/model" string into a ModelInfo
 // without combo or alias resolution (used when iterating combo entries).
 // If the entry has no "/" (i.e. it's a combo name), it resolves the combo
@@ -220,9 +231,7 @@ func (h *ChatHandler) resolveModelEntry(entry string) *ModelInfo {
 			if err := json.Unmarshal([]byte(combo.Models), &subModels); err == nil && len(subModels) > 0 {
 				first := h.resolveModelEntry(subModels[0])
 				if first != nil {
-					first.ComboModels = subModels
-					first.Strategy = combo.Strategy
-					return first
+					return asCombo(first, subModels, combo.Strategy)
 				}
 			}
 		}
@@ -428,9 +437,7 @@ func (h *ChatHandler) resolveModel(modelStr string) (*ModelInfo, error) {
 					firstInfo, _ = h.resolveModel(flattened[0])
 				}
 				if firstInfo != nil {
-					firstInfo.ComboModels = flattened
-					firstInfo.Strategy = combo.Strategy
-					return firstInfo, nil
+					return asCombo(firstInfo, flattened, combo.Strategy), nil
 				}
 			}
 		}
@@ -494,9 +501,7 @@ func (h *ChatHandler) resolveComboName(name string) (*ModelInfo, error) {
 			return nil, auth.ErrModelAliasRequired
 		}
 	}
-	first.ComboModels = flattened
-	first.Strategy = combo.Strategy
-	return first, nil
+	return asCombo(first, flattened, combo.Strategy), nil
 }
 
 // resolvePrefixProvider checks if a provider name is a providerNode prefix.

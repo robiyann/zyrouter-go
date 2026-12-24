@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"zyrouter/backend/internal/db"
+	"zyrouter/backend/internal/models"
 )
 
 func TestApplyAliasSystemPrompt_EmptyPromptIsZeroOp(t *testing.T) {
@@ -82,5 +85,57 @@ func TestApplyAliasSystemPrompt_ClaudeAndGemini(t *testing.T) {
 	parts := si["parts"].([]any)
 	if txt := parts[0].(map[string]any)["text"].(string); txt != "Gemini persona" {
 		t.Fatalf("unexpected gemini systemInstruction: %q", txt)
+	}
+}
+
+// A combo injects only its own prompt. Prompts saved on member aliases must
+// never reach a combo request, whichever way the combo is resolved.
+func TestComboNeverUsesMemberSystemPrompts(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+	for _, alias := range []string{"persona-a", "persona-b"} {
+		if err := repo.SetModelAliasRecord(alias, "oc", "mimo-v2.5-free", nil, nil, 1); err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.UpdateModelAliasSystemPrompt(alias, "MEMBER "+alias, "override"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	combo := &models.Combo{ID: "combo-1", Name: "route-1", Models: `["persona-a","persona-b"]`, Strategy: "fallback"}
+	if err := repo.CreateCompositeAlias("public-combo", combo, 1); err != nil {
+		t.Fatal(err)
+	}
+	h := NewChatHandler(repo)
+
+	check := func(label string, info *ModelInfo, wantPrompt, wantMode string) {
+		t.Helper()
+		if info == nil || len(info.ComboModels) != 2 {
+			t.Fatalf("%s: combo did not resolve: %+v", label, info)
+		}
+		if info.SystemPrompt != wantPrompt || info.SystemPromptMode != wantMode {
+			t.Fatalf("%s: prompt %q mode %q, want %q mode %q", label, info.SystemPrompt, info.SystemPromptMode, wantPrompt, wantMode)
+		}
+	}
+	resolve := func(name string) *ModelInfo {
+		t.Helper()
+		info, err := h.resolveModel(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info
+	}
+
+	check("public alias", resolve("public-combo"), "", "")
+	check("combo name", resolve("route-1"), "", "")
+	check("combo entry", h.resolveModelEntry("route-1"), "", "")
+
+	if err := repo.UpdateModelAliasSystemPrompt("public-combo", "COMBO", "append"); err != nil {
+		t.Fatal(err)
+	}
+	check("combo prompt set", resolve("public-combo"), "COMBO", "append")
+
+	if direct := resolve("persona-a"); direct.SystemPrompt != "MEMBER persona-a" {
+		t.Fatalf("a member called directly must keep its prompt, got %q", direct.SystemPrompt)
 	}
 }

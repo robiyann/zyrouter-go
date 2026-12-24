@@ -419,3 +419,46 @@ func TestHandleModels_SupportsPrivateETag304NotModified(t *testing.T) {
 		t.Fatalf("304 response must have 0-byte body, got %d bytes", rec2.Body.Len())
 	}
 }
+
+// A custom model is an alias with a system prompt, so account types must gate
+// it exactly like any other alias, in both discovery and inference.
+func TestCustomModelWithSystemPromptFollowsAccountType(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+	if err := repo.SetModelAliasRecord("custom-cs", "oc", "mimo-v2.5-free", nil, nil, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.UpdateModelAliasSystemPrompt("custom-cs", "Answer as support.", "append"); err != nil {
+		t.Fatal(err)
+	}
+	h := NewChatHandler(repo)
+	check := func(tier string, want bool) {
+		t.Helper()
+		key := &models.APIKey{ID: "k-" + tier, Key: "sk-" + tier, IsActive: 1, AccountTypeID: &tier}
+		req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+		req = req.WithContext(context.WithValue(req.Context(), middleware.ApiKeyContextKey, key))
+		rec := httptest.NewRecorder()
+		h.handlePublishedAliasModels(rec, req)
+		if listed := strings.Contains(rec.Body.String(), `"custom-cs"`); listed != want {
+			t.Fatalf("tier %s: listed=%v, want %v: %s", tier, listed, want, rec.Body.String())
+		}
+		info, err := h.resolveEnabledModel("custom-cs")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.SystemPrompt != "Answer as support." {
+			t.Fatalf("system prompt not attached: %q", info.SystemPrompt)
+		}
+		if err := h.validateRequestPolicy(req, "custom-cs", info); (err == nil) != want {
+			t.Fatalf("tier %s: request error %v, want allowed=%v", tier, err, want)
+		}
+	}
+	check("administrator", true)
+	check("user", false)
+	if err := repo.SetAccountTypeModels("user", []string{"custom-cs"}); err != nil {
+		t.Fatal(err)
+	}
+	check("user", true)
+	check("paid_user", false)
+}
