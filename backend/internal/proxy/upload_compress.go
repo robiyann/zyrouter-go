@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"zyrouter/backend/internal/log"
 )
 
 const (
@@ -36,6 +38,7 @@ func disableUpstreamGzip(hostKey string, ttl time.Duration) {
 		return
 	}
 	gzipDisabledHosts.Store(hostKey, time.Now().Add(ttl))
+	log.Warn("proxy", "upstream refused a gzip request body, sending uncompressed", "host", hostKey, "for", ttl.String())
 }
 
 func isJSONContentType(headers map[string]string) bool {
