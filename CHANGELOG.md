@@ -1,5 +1,14 @@
 # Zyrouter Unified Changelog
 
+### 2026-12-25 · The bansos page comes alive
+
+- The public bansos page opens with a falling drop that fills the tank to the real remaining budget while the number counts up. Any tap, key, or scroll skips it, and it plays once per tab and link.
+- The water reacts to the cursor, taps, copied keys, and new usage.
+- Phones get their own layout: a full-screen tank, a "Salin key" bar that stays at the bottom, and the model list in a sheet that can be dragged away.
+- "Cara pasang" types its samples and now starts with OpenCode. Copying always takes the full sample.
+- "Reduce motion" shows everything at once. The page is still one shared copy under 15 KB.
+- Fix the "1 jam lalu" label covering a number on the ruler.
+
 ### 2026-12-25 · Provider names instead of internal IDs
 
 - Custom providers are shown by the name you gave them, such as `coral`, instead of `openai-compatible-crl-56547`. This covers Model Labs, the alias and combo forms, the breadcrumb, topology, and usage.

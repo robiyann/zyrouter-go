@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#050b1f">
 <title>Bansos token AI</title>
@@ -19,31 +19,30 @@
     <div class="ruler" aria-hidden="true"></div>
     <div class="was" aria-hidden="true" hidden><em>1 jam lalu</em></div>
     <div class="wrap">
-      <header class="head">
+      <header class="head rise">
         <div><h1 id="title">Bansos token AI</h1><p id="message"></p></div>
         <div class="time" id="timebox" hidden><b id="time"></b><span id="timenote"></span></div>
       </header>
       <div class="stage">
         <div class="level">
           <div class="num" id="left"></div>
-          <p id="line">Sebentar, lagi ngukur isi tangki.</p>
-          <div class="stats" id="stats" hidden>
+          <p class="rise" id="line">Sebentar, lagi ngukur isi tangki.</p>
+          <div class="stats rise" id="stats" hidden>
             <span id="ratebox">Surut <b id="rate"></b> token per menit</span>
             <span id="etabox">Kira-kira kering <b id="eta"></b></span>
             <span><b id="requests"></b> request sejak dibuka</span>
           </div>
           <p class="stale" id="stale" role="status" hidden>Koneksi putus. Angka ini belum diperbarui.</p>
         </div>
-        <div class="dock open">
-          <div><div class="v"><span>API key</span><code id="key"></code></div><button class="btn main" id="copykey">Salin key</button></div>
+        <div class="dock open rise">
+          <div class="keybar"><div class="v"><span>API key</span><code id="key"></code></div><button class="btn main" id="copykey">Salin key</button></div>
           <div><div class="v"><span>Base URL</span><code id="base"></code></div><button class="btn" id="copybase">Salin</button></div>
+          <button class="opener" id="opensheet" aria-haspopup="dialog"><span id="count"></span></button>
         </div>
-        <section class="panel open">
+        <section class="panel open rise">
           <div class="ph"><h2>Model yang bisa dipakai</h2><button class="btn" id="all">Salin semua</button></div>
-          <p class="sub">Klik model buat nyalin ID-nya.</p>
           <input class="search" type="search" placeholder="Cari model" aria-label="Cari model">
-          <ul class="models" tabindex="0" aria-label="Daftar model"></ul>
-          <button class="more" hidden></button>
+          <ul class="models" tabindex="0" aria-label="Daftar model, klik buat menyalin ID"></ul>
         </section>
       </div>
     </div>
@@ -52,7 +51,12 @@
     <section>
       <h2>Cara pasang</h2>
       <div class="tabs" role="tablist" aria-label="Pilih tools"></div>
-      <div class="snip"><pre></pre><button class="btn" id="snipcopy">Salin contoh</button></div>
+      <div class="snip" id="snip" role="tabpanel">
+        <p id="note"></p>
+        <div class="code"><pre class="typed" aria-hidden="true"></pre></div>
+        <pre class="sr" id="full"></pre>
+        <button class="btn" id="snipcopy">Salin contoh</button>
+      </div>
     </section>
     <section class="feed">
       <h2>Baru aja dipakai</h2>
@@ -61,6 +65,7 @@
     </section>
   </div>
 </main>
+<dialog id="sheet" aria-label="Model yang bisa dipakai"><button class="grip" id="closesheet" aria-label="Tutup daftar model" autofocus></button></dialog>
 <div id="say" class="sr" role="status" aria-live="polite"></div>
 <noscript><p class="wrap">Halaman ini butuh JavaScript buat nampilin sisa token dan API key.</p></noscript>
 </body>

@@ -38,6 +38,8 @@ jobs:
           node --check frontend/app.js
           node --check frontend/ui/bansos.js
           node tests/frontend_contract.test.mjs
+          node --check backend/internal/handlers/bansos/page/page.js
+          node tests/bansos_page.test.mjs
 
       - name: Benchmark script syntax
         run: |
