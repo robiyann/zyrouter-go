@@ -81,10 +81,10 @@ assert.match(app, /btn-fetch-combo-models/, 'combo editor must provide an admin-
   assert.equal(notice({ text: 'ok', reasoning: 'x', finishReason: 'stop' }), '');
   assert.doesNotMatch(app, /stream: true, max_tokens/, 'Model Labs must not set its own output limit');
 }
-for (const path of ['providers/bulk-create', 'providers/bulk-update', 'model-aliases/bulk-create', 'proxy-pools/bulk-delete', 'proxy-pools/bulk-test']) {
+for (const path of ['providers/bulk-create', 'model-aliases/bulk-create', 'proxy-pools/bulk-delete', 'proxy-pools/bulk-test']) {
   assert.ok(app.includes(`'/api/${path}'`), `bulk actions must use one request: ${path}`);
 }
-assert.match(app, /connections\/bulk-delete`, \{ connectionIds: ids \}/, 'deleting accounts must use one request');
+assert.match(app, /connections\/actions`, \{ action, \.\.\.body \}/, 'account actions must use one request');
 assert.match(app, /models\/bulk-delete`/, 'removing models must use one request');
 assert.doesNotMatch(app, /request\('\/api\/settings'\)\.catch\(\(\) => \(\{\}\)\)/, 'settings that could not be read must never be saved back or shown as defaults');
 assert.doesNotMatch(app, /<details class="routing-settings"/, 'routing and proxy settings must stay visible');
@@ -110,20 +110,19 @@ assert.match(app, /btn-start-cline-oauth/, 'Cline OAuth login must be wired');
 assert.match(app, /data-quick-alias/, 'internal inventory must provide an explicit publish-alias action');
 assert.match(app, /\['unpublished', 'Unpublished'/, 'internal provider inventory must show unpublished models before alias publication');
 
-// The providers API caps a page at 100 rows; the detail view must load every page.
+// Accounts: one page at a time, and never a list of every ID.
 {
-  const source = app.match(/async function fetchAllProviderConnections\(provId\) \{[\s\S]*?\n\}/)?.[0];
-  assert.ok(source, 'provider detail must load accounts through fetchAllProviderConnections');
-  const rows = Array.from({ length: 230 }, (_, i) => ({ id: `c${i}` }));
-  const request = async (path) => {
-    const query = new URL(path, 'http://localhost').searchParams;
-    const offset = Number(query.get('offset'));
-    const connections = rows.slice(offset, offset + Math.min(Number(query.get('limit')), 100));
-    return { connections, hasMore: offset + connections.length < rows.length };
-  };
-  const loaded = await new Function('request', `${source}; return fetchAllProviderConnections;`)(request)('p');
-  assert.deepEqual(loaded, rows, 'every account past the first 100 must be loaded, in order');
+  const source = app.match(/const noAccounts = [\s\S]*?\nfunction selectionBody\(selection, state\) \{[\s\S]*?\n\}/)?.[0];
+  assert.ok(source, 'account selection helpers must exist');
+  const { accountSelected, selectionCount, selectionBody } = new Function(`${source}; return { accountSelected, selectionCount, selectionBody };`)();
+  const all = { all: true, ids: new Set(['x']) };
+  assert.equal(accountSelected(all, 'x'), false);
+  assert.equal(accountSelected(all, 'y'), true);
+  assert.equal(selectionCount(all, 100000), 99999);
+  assert.deepEqual(selectionBody(all, { connQuery: ' a ', connStatus: 'all' }), { all: true, q: 'a', status: '', exclude: ['x'] });
+  assert.deepEqual(selectionBody({ all: false, ids: new Set(['x']) }, { connQuery: 'a', connStatus: 'all' }), { ids: ['x'] });
 }
+assert.doesNotMatch(app, /providers\?summary=1['"`]/, 'no page may download every account');
 // System prompt uploads: decode text, refuse anything the API or a model cannot use.
 {
   const source = app.match(/function decodePromptFile\(name, buffer\) \{[\s\S]*?\n\}/)?.[0];

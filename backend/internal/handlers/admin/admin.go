@@ -610,7 +610,7 @@ func (h *AdminHandler) HandleCreateProvider(w http.ResponseWriter, r *http.Reque
 		handlerutil.WriteJSONError(w, http.StatusForbidden, "provider is disabled by ENABLED_PROVIDERS")
 		return
 	}
-	if err := prepareProviderConnection(&conn, func() int { return h.nextProviderPriority(conn.Provider) }); err != nil {
+	if err := prepareProviderConnection(&conn, func() int { return h.nextProviderPriority(conn.Provider) }, h.accountNamer(conn.Provider, "")); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -623,7 +623,7 @@ func (h *AdminHandler) HandleCreateProvider(w http.ResponseWriter, r *http.Reque
 }
 
 // prepareProviderConnection validates a new connection and fills in defaults.
-func prepareProviderConnection(conn *models.ProviderConnection, nextPriority func() int) error {
+func prepareProviderConnection(conn *models.ProviderConnection, nextPriority func() int, nextName func() string) error {
 	if conn.ID == "" {
 		bytes := make([]byte, 8)
 		rand.Read(bytes)
@@ -636,7 +636,13 @@ func prepareProviderConnection(conn *models.ProviderConnection, nextPriority fun
 		return err
 	}
 	if conn.Name == nil || strings.TrimSpace(*conn.Name) == "" {
-		name := generatedConnectionName(conn.Provider, conn.Email, conn.Data)
+		var name string
+		if conn.Email != nil {
+			name = strings.TrimSpace(*conn.Email)
+		}
+		if name == "" {
+			name = nextName()
+		}
 		conn.Name = &name
 	}
 	if conn.Priority == nil || *conn.Priority <= 0 {
@@ -666,40 +672,12 @@ func validateProviderConnectionCredentials(authType, rawData string) error {
 	return fmt.Errorf("OAuth connection requires a non-empty accessToken")
 }
 
-func generatedConnectionName(provider string, email *string, rawData string) string {
-	if email != nil && strings.TrimSpace(*email) != "" {
-		return strings.TrimSpace(*email)
-	}
-	var data map[string]any
-	_ = json.Unmarshal([]byte(rawData), &data)
-	for _, field := range []string{"apiKey", "accessToken", "token", "sessionCookie"} {
-		if value, ok := data[field].(string); ok && strings.TrimSpace(value) != "" {
-			value = strings.TrimSpace(value)
-			suffix := value
-			if len(suffix) > 6 {
-				suffix = suffix[len(suffix)-6:]
-			}
-			return fmt.Sprintf("%s account (%s)", provider, suffix)
-		}
-	}
-	if strings.TrimSpace(provider) != "" {
-		return fmt.Sprintf("%s account", provider)
-	}
-	return "provider account"
-}
-
 func (h *AdminHandler) nextProviderPriority(provider string) int {
-	connections, err := h.repo.GetProviderConnections(provider, false)
+	highest, err := h.repo.MaxConnectionPriority(provider)
 	if err != nil {
 		return 1
 	}
-	next := 1
-	for _, connection := range connections {
-		if connection.Priority != nil && *connection.Priority >= next {
-			next = *connection.Priority + 1
-		}
-	}
-	return next
+	return highest + 1
 }
 
 func (h *AdminHandler) HandleGetProvider(w http.ResponseWriter, r *http.Request) {

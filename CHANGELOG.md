@@ -1,5 +1,13 @@
 # Zyrouter Unified Changelog
 
+### 2026-12-25 · Short account names and lists that scale
+
+- New accounts are named after their provider with a number, such as `coral-1` and `coral-2`. A name typed during a bulk import replaces the provider name. "Rename" in the bulk actions does the same for existing accounts.
+- The account list on the provider page loads 100 accounts at a time while scrolling, and search runs on the server. Provider pages, the alias form, and the combo form no longer download every account, and the account list no longer contains credentials.
+- "Select all" covers every account that matches the search. Enable, disable, proxy, rename, move, and delete send one small request for any number of accounts.
+- Changing an account reloads only the account list instead of the whole page.
+- A health check of many accounts shows its progress and can be stopped.
+
 ### 2026-12-25 · One type scale and real phone layouts
 
 - Text uses one scale with a 12px minimum. About 150 inline sizes of 7-11px are gone. Labels are in sentence case, and the code font is only used for IDs, code, and logs.

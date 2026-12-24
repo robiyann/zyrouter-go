@@ -713,10 +713,17 @@ button:disabled, .solid-button:disabled, .secondary-button:disabled, .cancel-but
 .dense-alias { display: inline-flex; align-items: center; gap: 5px; line-height: 1.35; min-width: 0; color: var(--emerald); font: 500 12px var(--mono); }
 .dense-alias.is-off { color: var(--muted); }
 .dense-actions { display: flex; align-items: center; gap: 4px; }
-.dense-note { flex-basis: 100%; padding: 0 0 8px 58px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-.dense-note.ok { color: var(--emerald); }
-.dense-note.warn { color: var(--amber-text); }
-.dense-note.error { color: var(--danger-text); }
+/* Only the visible rows exist, so every row has the same height. */
+.paged-list { --row-h: 38px; overflow-anchor: none; }
+.paged-list-size { position: relative; min-height: 100%; }
+.paged-list-rows { will-change: transform; }
+.paged-list .dense-row { box-sizing: border-box; height: var(--row-h); min-height: 0; flex-wrap: nowrap; overflow: hidden; }
+.paged-list .dense-row.is-loading span { width: 45%; height: 10px; margin-left: 58px; border-radius: 999px; background: var(--surface-subtle); }
+.paged-list .dense-index { min-width: 28px; }
+.detail-conn-row .dense-main small.conn-health { font-family: var(--sans); }
+.conn-health.ok { color: var(--emerald) !important; }
+.conn-health.warn { color: var(--amber-text) !important; }
+.conn-health.error { color: var(--danger-text) !important; }
 .dense-empty { margin: 0; padding: 24px 8px; color: var(--muted); font-size: 12px; text-align: center; }
 
 /* Bansos */
@@ -3081,6 +3088,9 @@ html[data-theme="light"] .login-gate-backdrop {
   .detail-panel-head { flex-wrap: wrap; }
   .dense-list { max-height: 60dvh; }
   .dense-row { min-height: 48px; }
+  .paged-list { --row-h: 58px; }
+  .paged-list .dense-main { flex-wrap: wrap; align-content: center; padding: 0; }
+  .paged-list .dense-main small:not(.dense-proxy) { max-width: 60% !important; }
   .dense-btn, .dense-menu-btn, .dense-switch { height: 40px; }
   .dense-menu-btn { width: 40px; }
   .dense-switch::before { inset: 11px 0; }

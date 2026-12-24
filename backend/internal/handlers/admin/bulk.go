@@ -54,6 +54,8 @@ func connectionAPIKey(rawData string) string {
 func (h *AdminHandler) HandleBulkCreateProviderConnections(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Connections []*models.ProviderConnection `json:"connections"`
+		// NamePrefix replaces the provider name in generated account names.
+		NamePrefix string `json:"namePrefix"`
 	}
 	if !decodeBulk(w, r, &body, maxBulkItems, func() int { return len(body.Connections) }) {
 		return
@@ -61,6 +63,7 @@ func (h *AdminHandler) HandleBulkCreateProviderConnections(w http.ResponseWriter
 	type providerState struct {
 		keys         map[string]bool
 		nextPriority int
+		nextName     func() string
 	}
 	states := map[string]*providerState{}
 	accepted := make([]*models.ProviderConnection, 0, len(body.Connections))
@@ -85,19 +88,15 @@ func (h *AdminHandler) HandleBulkCreateProviderConnections(w http.ResponseWriter
 		}
 		state := states[conn.Provider]
 		if state == nil {
-			existing, err := h.repo.GetProviderConnections(conn.Provider, false)
+			existing, err := h.repo.GetConnectionImportState(conn.Provider)
 			if err != nil {
 				handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
-			state = &providerState{keys: map[string]bool{}, nextPriority: 1}
-			for _, c := range existing {
-				if k := connectionAPIKey(c.Data); k != "" {
-					state.keys[k] = true
-				}
-				if c.Priority != nil && *c.Priority >= state.nextPriority {
-					state.nextPriority = *c.Priority + 1
-				}
+			state = &providerState{
+				keys:         existing.Keys,
+				nextPriority: existing.MaxPriority + 1,
+				nextName:     h.accountNamer(conn.Provider, body.NamePrefix),
 			}
 			states[conn.Provider] = state
 		}
@@ -105,7 +104,7 @@ func (h *AdminHandler) HandleBulkCreateProviderConnections(w http.ResponseWriter
 			skipped++
 			continue
 		}
-		if err := prepareProviderConnection(conn, func() int { return state.nextPriority }); err != nil {
+		if err := prepareProviderConnection(conn, func() int { return state.nextPriority }, state.nextName); err != nil {
 			fail(err.Error())
 			continue
 		}

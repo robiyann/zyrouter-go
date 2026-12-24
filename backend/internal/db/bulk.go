@@ -83,11 +83,6 @@ func (r *Repo) PatchProviderConnections(patches []ProviderConnectionPatch) (int,
 	return updated, nil
 }
 
-// DeleteProviderConnections removes all listed connections or none.
-func (r *Repo) DeleteProviderConnections(ids []string) (int, error) {
-	return r.deleteByID("DELETE FROM providerConnections WHERE id = ?", ids)
-}
-
 // DeleteProxyPools removes all listed proxy pools or none.
 func (r *Repo) DeleteProxyPools(ids []string) (int, error) {
 	return r.deleteByID("DELETE FROM proxyPools WHERE id = ?", ids)

@@ -2615,7 +2615,7 @@ function renderProviders(payload) {
 function getProviderDetailState(provId) {
   if (!providerDetailStates.has(provId)) {
     providerDetailStates.set(provId, {
-      connQuery: '', connStatus: 'all', connSelected: new Set(), health: new Map(),
+      connQuery: '', connStatus: 'all', connSelected: noAccounts(), health: new Map(),
       modelQuery: '', modelFilter: 'all', modelSelected: new Set(), tests: new Map(),
       addModelOpen: false
     });
@@ -2623,17 +2623,130 @@ function getProviderDetailState(provId) {
   return providerDetailStates.get(provId);
 }
 
-// The API caps a page at 100 rows, so larger providers need several requests.
-async function fetchAllProviderConnections(provId) {
-  const pageSize = 100;
-  const byId = new Map();
-  for (let offset = 0; ; offset += pageSize) {
-    const payload = await request(`/api/providers?provider=${encodeURIComponent(provId)}&limit=${pageSize}&offset=${offset}`);
-    const page = payload.connections || [];
-    page.forEach((conn) => byId.set(conn.id, conn));
-    if (page.length === 0 || !payload.hasMore) break;
-  }
-  return Array.from(byId.values());
+const ACCOUNT_PAGE_SIZE = 100;
+
+// One page of accounts, already filtered and in routing order. The server sends
+// only what a row shows, so providers with 100,000 accounts open as fast as small ones.
+function fetchAccountPage(provId, state, offset = 0, extra = {}) {
+  const query = new URLSearchParams({ limit: ACCOUNT_PAGE_SIZE, offset, ...extra });
+  if (state.connQuery.trim()) query.set('q', state.connQuery.trim());
+  if (state.connStatus !== 'all') query.set('status', state.connStatus);
+  return request(`/api/providers/${encodeURIComponent(provId)}/connections?${query}`);
+}
+
+// Accounts are picked one by one, or as "all that match the search" minus a few.
+// The second form never needs the full list of IDs in the browser.
+const noAccounts = () => ({ all: false, ids: new Set() });
+const accountSelected = (selection, id) => selection.all !== selection.ids.has(id);
+const selectionCount = (selection, matched) => (selection.all ? Math.max(0, matched - selection.ids.size) : selection.ids.size);
+function selectionBody(selection, state) {
+  if (selection.everything) return { all: true };
+  return selection.all
+    ? { all: true, q: state.connQuery.trim(), status: state.connStatus === 'all' ? '' : state.connStatus, exclude: [...selection.ids] }
+    : { ids: [...selection.ids] };
+}
+
+// Shows a list of any length but keeps only the visible rows in the page. Pages
+// are requested when they scroll into view. Every row must be --row-h high.
+function createPagedList({ el, renderRow, fetchPage, onPage }) {
+  const overscan = 8;
+  const maxPages = 30;
+  let pages = new Map();
+  let pending = new Set();
+  let total = 0;
+  let version = 0;
+  let timer = 0;
+  let frame = 0;
+  el.innerHTML = '<div class="paged-list-size"><div class="paged-list-rows" role="list"></div></div>';
+  const size = el.firstElementChild;
+  const rows = size.firstElementChild;
+  const rowHeight = () => parseFloat(getComputedStyle(el).getPropertyValue('--row-h')) || 38;
+  const range = () => {
+    const h = rowHeight();
+    const first = Math.max(0, Math.floor(el.scrollTop / h) - overscan);
+    return { h, first, last: Math.min(total, Math.ceil((el.scrollTop + el.clientHeight) / h) + overscan) };
+  };
+  const itemAt = (index) => pages.get(Math.floor(index / ACCOUNT_PAGE_SIZE))?.[index % ACCOUNT_PAGE_SIZE];
+
+  const render = () => {
+    // The height comes first: the list grows with it, and range() measures the list.
+    size.style.height = total ? `${total * rowHeight()}px` : '';
+    const { h, first, last } = range();
+    if (!total) {
+      rows.style.transform = '';
+      rows.innerHTML = '<p class="dense-empty">No accounts match this filter.</p>';
+      return;
+    }
+    const focusedId = rows.contains(document.activeElement) ? document.activeElement.id : '';
+    let html = '';
+    for (let i = first; i < last; i += 1) {
+      const item = itemAt(i);
+      html += item ? renderRow(item, i, total) : '<div class="dense-row is-loading" role="listitem" aria-label="Loading"><span></span></div>';
+    }
+    rows.style.transform = `translateY(${first * h}px)`;
+    rows.innerHTML = html;
+    if (focusedId) document.getElementById(focusedId)?.focus({ preventScroll: true });
+  };
+
+  const load = async (index) => {
+    if (pages.has(index) || pending.has(index)) return;
+    const startedAt = version;
+    pending.add(index);
+    try {
+      const payload = await fetchPage(index * ACCOUNT_PAGE_SIZE);
+      if (startedAt !== version || !el.isConnected) return;
+      store(index, payload);
+      render();
+    } catch (err) {
+      if (startedAt === version) showToast(`Could not load accounts: ${err.message}`, 'error');
+    } finally {
+      if (startedAt === version) pending.delete(index);
+    }
+  };
+  const store = (index, payload) => {
+    pages.delete(index);
+    pages.set(index, payload.items || []);
+    // Oldest pages go first, so a long scroll does not grow memory without limit.
+    while (pages.size > maxPages) pages.delete(pages.keys().next().value);
+    total = payload.matched || 0;
+    onPage(payload);
+  };
+  const loadVisible = () => {
+    const { first, last } = range();
+    if (last <= first) return;
+    for (let page = Math.floor(first / ACCOUNT_PAGE_SIZE); page <= Math.floor((last - 1) / ACCOUNT_PAGE_SIZE); page += 1) load(page);
+  };
+  el.onscroll = () => {
+    if (!frame) frame = requestAnimationFrame(() => { frame = 0; render(); });
+    // Pages that only fly past while the scrollbar is dragged are not requested.
+    clearTimeout(timer);
+    timer = setTimeout(loadVisible, 90);
+  };
+  new ResizeObserver(() => { if (pages.size) { render(); loadVisible(); } }).observe(el);
+  return {
+    render,
+    items: () => [...pages.values()].flat(),
+    show(payload) { store(0, payload); render(); loadVisible(); },
+    // Reads the visible part again. Rows stay on screen until the new ones arrive.
+    async reload({ toTop = false } = {}) {
+      version += 1;
+      const startedAt = version;
+      pending = new Set();
+      if (toTop) el.scrollTop = 0;
+      const page = Math.floor(range().first / ACCOUNT_PAGE_SIZE);
+      let payload = await fetchPage(page * ACCOUNT_PAGE_SIZE);
+      if (startedAt !== version || !el.isConnected) return;
+      pages = new Map();
+      store(page, payload);
+      if (page && !payload.items?.length && total) {
+        payload = await fetchPage(0);
+        if (startedAt !== version || !el.isConnected) return;
+        store(0, payload);
+      }
+      render();
+      loadVisible();
+    }
+  };
 }
 
 const postJSON = (path, body) => request(path, {
@@ -2658,24 +2771,8 @@ function middleTruncate(text, tailLength = 10) {
   return `<span class="mid-trunc" title="${escapeHtml(value)}"><span>${escapeHtml(value.slice(0, splitAt))}</span><span>${escapeHtml(value.slice(splitAt))}</span></span>`;
 }
 
-function parseConnectionData(conn) {
-  try { return (typeof conn.data === 'string' ? JSON.parse(conn.data) : conn.data) || {}; } catch { return {}; }
-}
-
 function proxyPoolLabel(pool) {
   return `${pool.name || pool.proxyUrl || pool.id} (${(pool.type || 'http').toUpperCase()})`;
-}
-
-function filterProviderConnections(conns, state) {
-  const query = state.connQuery.trim().toLowerCase();
-  return conns.filter((conn) => {
-    if (state.connStatus === 'active' && !isItemActive(conn)) return false;
-    if (state.connStatus === 'disabled' && isItemActive(conn)) return false;
-    if (!query) return true;
-    const data = parseConnectionData(conn);
-    return [conn.name, conn.id, conn.email, data.apiKey, data.baseUrl]
-      .some((field) => String(field || '').toLowerCase().includes(query));
-  });
 }
 
 // 1048576 and 1000000 both read as 1M, 131072 as 131K.
@@ -2769,27 +2866,24 @@ function filterProviderModels(rows, state) {
   });
 }
 
-function connectionRowMarkup(conn, index, state, proxyPools) {
-  const data = parseConnectionData(conn);
-  const name = conn.name || conn.id;
-  const hint = data.apiKey ? maskKey(data.apiKey) : (data.baseUrl || conn.email || conn.authType || '');
-  const active = isItemActive(conn);
-  const pool = data.proxyPoolId && data.proxyPoolId !== '__none__'
-    ? (proxyPools.find((p) => p.id === data.proxyPoolId) || { id: data.proxyPoolId })
-    : null;
+function connectionRowMarkup(conn, index, total, state, proxyPools) {
+  const active = conn.isActive;
+  const pool = conn.proxyPoolId ? (proxyPools.find((p) => p.id === conn.proxyPoolId) || { id: conn.proxyPoolId }) : null;
   const health = state.health.get(conn.id);
+  const healthText = health ? `${health.label}${health.message ? `: ${health.message}` : ''}` : '';
+  const filtered = state.connQuery.trim() || state.connStatus !== 'all';
+  const position = filtered ? (conn.priority ?? '-') : index + 1;
   return `
-    <div class="dense-row detail-conn-row ${active ? '' : 'is-off'}" role="listitem">
-      <input type="checkbox" class="zy-check" data-select-conn="${escapeHtml(conn.id)}" aria-label="Select ${escapeHtml(name)}" ${state.connSelected.has(conn.id) ? 'checked' : ''} />
-      <span class="dense-index" title="Priority order">${index + 1}</span>
+    <div class="dense-row detail-conn-row ${active ? '' : 'is-off'}" role="listitem" aria-posinset="${index + 1}" aria-setsize="${total}">
+      <input type="checkbox" class="zy-check" id="conn-check-${escapeHtml(conn.id)}" data-select-conn="${escapeHtml(conn.id)}" aria-label="Select ${escapeHtml(conn.name)}" ${accountSelected(state.connSelected, conn.id) ? 'checked' : ''} />
+      <span class="dense-index" title="Priority order">${position}</span>
       <div class="dense-main">
-        <strong>${middleTruncate(name, 12)}</strong>
-        <small>${escapeHtml(hint)}</small>
+        <strong>${middleTruncate(conn.name, 12)}</strong>
+        ${health ? `<small class="conn-health ${health.tone}" title="${escapeHtml(healthText)}">${escapeHtml(healthText)}</small>` : `<small>${escapeHtml(conn.hint)}</small>`}
         ${pool ? `<small class="dense-proxy" title="Account proxy: ${escapeHtml(proxyPoolLabel(pool))}">via ${escapeHtml(pool.name || pool.id)}</small>` : ''}
       </div>
-      <button type="button" class="dense-switch" role="switch" id="conn-toggle-${escapeHtml(conn.id)}" aria-checked="${active}" data-toggle-conn="${escapeHtml(conn.id)}" aria-label="${escapeHtml(name)} enabled" title="${active ? 'Enabled. Click to disable.' : 'Disabled. Click to enable.'}"></button>
-      <button type="button" class="dense-menu-btn" id="conn-menu-${escapeHtml(conn.id)}" data-conn-menu="${escapeHtml(conn.id)}" aria-haspopup="menu" aria-label="Actions for ${escapeHtml(name)}">⋯</button>
-      ${health ? `<div class="dense-note ${health.tone}">${escapeHtml(health.label)}${health.message ? `: ${escapeHtml(health.message)}` : ''}</div>` : ''}
+      <button type="button" class="dense-switch" role="switch" id="conn-toggle-${escapeHtml(conn.id)}" aria-checked="${active}" data-toggle-conn="${escapeHtml(conn.id)}" aria-label="${escapeHtml(conn.name)} enabled" title="${active ? 'Enabled. Click to disable.' : 'Disabled. Click to enable.'}"></button>
+      <button type="button" class="dense-menu-btn" id="conn-menu-${escapeHtml(conn.id)}" data-conn-menu="${escapeHtml(conn.id)}" aria-haspopup="menu" aria-label="Actions for ${escapeHtml(conn.name)}">⋯</button>
     </div>`;
 }
 
@@ -2878,6 +2972,8 @@ function openRowMenu(trigger, items) {
   window.addEventListener('hashchange', onViewportChange);
 }
 
+const accountCountText = ({ active, total }) => `${active.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} enabled`;
+
 async function renderProviderDetail(provId, options = {}) {
   let restoreScroll = null;
   if (options.keepContent) {
@@ -2888,8 +2984,8 @@ async function renderProviderDetail(provId, options = {}) {
   }
   
   try {
-    const [allConns, poolPayload, settingsPayload, customPayload, prefixPayload, nodesPayload, aliasPayload, cachedInvPayload] = await Promise.all([
-      fetchAllProviderConnections(provId),
+    const [accounts, poolPayload, settingsPayload, customPayload, prefixPayload, nodesPayload, aliasPayload, cachedInvPayload] = await Promise.all([
+      fetchAccountPage(provId, getProviderDetailState(provId), 0, { models: 1 }),
       // Fail visibly: defaults here would look like lost routing and proxy settings.
       request('/api/proxy-pools'),
       request('/api/settings'),
@@ -2900,7 +2996,6 @@ async function renderProviderDetail(provId, options = {}) {
       request(`/api/providers/${encodeURIComponent(provId)}/models?cached=1`).catch(() => ({ models: [], inventory: {} }))
     ]);
 
-    const conns = allConns.filter((c) => (c.provider || '').toLowerCase() === provId.toLowerCase());
     const proxyPools = poolPayload.proxyPools || [];
     const customNodes = nodesPayload.nodes || [];
     const matchedNode = customNodes.find((n) => n.id === provId);
@@ -2931,13 +3026,8 @@ async function renderProviderDetail(provId, options = {}) {
     const activePrefix = (prefixPayload.prefixes || {})[provId] || matchedNode?.prefix || meta.alias || provId;
     const providerStrategy = (settingsPayload.providerStrategies || {})[provId] || {};
     let freeBoundPoolId = providerStrategy.proxyPoolId || '__none__';
-    if (freeBoundPoolId === '__none__' && conns[0]) {
-      try {
-        const cd = typeof conns[0].data === 'string' ? JSON.parse(conns[0].data) : (conns[0].data || {});
-        if (cd.proxyPoolId) freeBoundPoolId = cd.proxyPoolId;
-      } catch {}
-    }
-    
+    if (freeBoundPoolId === '__none__' && accounts.items[0]?.proxyPoolId) freeBoundPoolId = accounts.items[0].proxyPoolId;
+
     // Extract unique clean models for this provider (preserve internal slashes for sub-path models like f/mimo-v2.5-free)
     const modelSet = new Set();
     const customModelIdsSet = new Set();
@@ -2969,28 +3059,18 @@ async function renderProviderDetail(provId, options = {}) {
       });
     }
 
-    conns.forEach((c) => {
-      let d = {};
-      try { d = typeof c.data === 'string' ? JSON.parse(c.data) : (c.data || {}); } catch {}
-      if (d.defaultModel) {
-        let rawId = String(d.defaultModel).trim();
-        if (rawId.startsWith(`${activePrefix}/`)) rawId = rawId.slice(activePrefix.length + 1);
-        if (rawId) {
-          modelSet.add(rawId);
-          if (!modelSourceMap.has(rawId)) modelSourceMap.set(rawId, 'custom');
-        }
-      }
-      if (Array.isArray(d.customModels)) {
-        d.customModels.forEach((cm) => {
-          let rawId = String(cm).trim();
-          if (rawId.startsWith(`${activePrefix}/`)) rawId = rawId.slice(activePrefix.length + 1);
-          if (rawId) {
-            modelSet.add(rawId);
-            customModelIdsSet.add(rawId);
-            modelSourceMap.set(rawId, 'custom');
-          }
-        });
-      }
+    const withoutPrefix = (id) => {
+      const rawId = String(id).trim();
+      return rawId.startsWith(`${activePrefix}/`) ? rawId.slice(activePrefix.length + 1) : rawId;
+    };
+    accounts.defaultModels.map(withoutPrefix).filter(Boolean).forEach((rawId) => {
+      modelSet.add(rawId);
+      if (!modelSourceMap.has(rawId)) modelSourceMap.set(rawId, 'custom');
+    });
+    accounts.customModels.map(withoutPrefix).filter(Boolean).forEach((rawId) => {
+      modelSet.add(rawId);
+      customModelIdsSet.add(rawId);
+      modelSourceMap.set(rawId, 'custom');
     });
 
     const modelLimitMap = new Map((cachedInvPayload?.models || []).filter((m) => m?.limit).map((m) => [m.id, m.limit]));
@@ -3055,9 +3135,7 @@ async function renderProviderDetail(provId, options = {}) {
     });
     const publishedCount = modelRows.filter((row) => row.published).length;
     const state = getProviderDetailState(provId);
-    const connIds = new Set(conns.map((c) => c.id));
     const modelIds = new Set(modelRows.map((row) => row.model));
-    state.connSelected.forEach((id) => { if (!connIds.has(id)) state.connSelected.delete(id); });
     state.modelSelected.forEach((id) => { if (!modelIds.has(id)) state.modelSelected.delete(id); });
     const activePools = proxyPools.filter(isItemActive);
     const providerProxyMode = providerStrategy.rotateStrategy && providerStrategy.rotateStrategy !== 'none'
@@ -3089,7 +3167,7 @@ async function renderProviderDetail(provId, options = {}) {
               </button>
             ` : ''}
             <button class="secondary-button" id="btn-provider-error-rules" type="button">Error Rules</button>
-            ${!isFreeProvider && conns.length > 0 ? `<button class="secondary-button" id="btn-batch-health-check" type="button">Batch Health Check</button>` : ''}
+            ${!isFreeProvider && accounts.total > 0 ? `<button class="secondary-button" id="btn-batch-health-check" type="button">Batch Health Check</button>` : ''}
             <button class="secondary-button" data-reset-health="${escapeHtml(provId)}">Reset Health</button>
             ${!isFreeProvider ? `<button class="solid-button" data-add-account="${escapeHtml(provId)}"><span>+</span> Add Account</button>` : ''}
           </div>
@@ -3155,7 +3233,7 @@ async function renderProviderDetail(provId, options = {}) {
               <div class="detail-panel-head">
                 <div>
                   <h3>Connected accounts</h3>
-                  <span class="kicker">${conns.filter(isItemActive).length} of ${conns.length} enabled</span>
+                  <span class="kicker" id="conn-count">${accountCountText(accounts)}</span>
                 </div>
               </div>
 
@@ -3175,7 +3253,7 @@ async function renderProviderDetail(provId, options = {}) {
                         ${activePools.map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === providerStrategy.proxyPoolId ? 'selected' : ''}>${escapeHtml(proxyPoolLabel(p))}</option>`).join('')}
                       </select>
                       <button type="button" class="secondary-button" id="btn-save-provider-proxy">Save</button>
-                      ${activePools.length >= 2 && conns.length > 0 ? `<button type="button" class="secondary-button" id="btn-distribute-proxies" title="Assign the active proxies to all accounts in turn">Distribute 1:1</button>` : ''}
+                      ${activePools.length >= 2 && accounts.total > 0 ? `<button type="button" class="secondary-button" id="btn-distribute-proxies" title="Assign the active proxies to all accounts in turn">Distribute 1:1</button>` : ''}
                     </div>
                     <small>Any choice other than "Use each account's proxy" overrides the proxy set on individual accounts.</small>
                   </div>
@@ -3203,13 +3281,13 @@ async function renderProviderDetail(provId, options = {}) {
               </section>
 
               <div id="provider-health-banner" class="prov-hero-banner" style="display:none; --accent-color:var(--accent);"></div>
-              ${conns.length === 0 ? `
+              ${accounts.total === 0 ? `
                 <div class="generic-empty">
                   <p>No accounts connected yet. Use <strong>Add Account</strong> above to connect one.</p>
                 </div>
               ` : `
                 <div class="dense-toolbar">
-                  <input type="checkbox" class="zy-check" id="conn-select-all" aria-label="Select all shown accounts" title="Select all shown accounts" />
+                  <input type="checkbox" class="zy-check" id="conn-select-all" aria-label="Select all matching accounts" title="Select all matching accounts" />
                   <input type="search" id="conn-search" placeholder="Search name or key" aria-label="Search accounts" value="${escapeHtml(state.connQuery)}" />
                   <select id="conn-status-filter" class="console-prov-select" aria-label="Filter accounts by status">
                     <option value="all" ${state.connStatus === 'all' ? 'selected' : ''}>All statuses</option>
@@ -3217,13 +3295,14 @@ async function renderProviderDetail(provId, options = {}) {
                     <option value="disabled" ${state.connStatus === 'disabled' ? 'selected' : ''}>Disabled</option>
                   </select>
                 </div>
-                <div class="dense-list" id="prov-conn-list" role="list"></div>
+                <div class="dense-list paged-list" id="prov-conn-list" tabindex="0" aria-label="Connected accounts"></div>
                 <div class="selection-bar" id="conn-selection-bar" hidden>
                   <strong id="conn-selected-count"></strong>
                   <div class="ui-row">
                     <button type="button" class="secondary-button" data-conn-bulk="check">Check</button>
                     <button type="button" class="secondary-button" data-conn-bulk="enable">Enable</button>
                     <button type="button" class="secondary-button" data-conn-bulk="disable">Disable</button>
+                    <button type="button" class="secondary-button" data-conn-bulk="rename" title="Replace the names with numbered ones">Rename</button>
                     <button type="button" class="danger-button" data-conn-bulk="delete">Delete</button>
                     <button type="button" class="text-button" data-conn-bulk="clear">Clear</button>
                   </div>
@@ -3248,7 +3327,7 @@ async function renderProviderDetail(provId, options = {}) {
                 <span class="kicker">Clients can only call published models</span>
               </div>
               <div class="ui-row">
-                ${conns.length > 0 || isFreeProvider ? `<button type="button" class="secondary-button" id="btn-import-models-upstream" title="Fetch the model list from the provider">Fetch models</button>` : ''}
+                ${accounts.total > 0 || isFreeProvider ? `<button type="button" class="secondary-button" id="btn-import-models-upstream" title="Fetch the model list from the provider">Fetch models</button>` : ''}
                 <button type="button" class="secondary-button" id="btn-toggle-add-model" aria-expanded="${state.addModelOpen}" aria-controls="form-add-provider-model">Add model</button>
                 <button type="button" class="secondary-button" id="btn-batch-provider-alias">Batch publish</button>
                 <button type="button" class="solid-button" id="btn-add-provider-alias">Publish alias</button>
@@ -3287,7 +3366,7 @@ async function renderProviderDetail(provId, options = {}) {
       </div>
     `;
 
-    bindProviderDetailActions(provId, conns, meta, { modelRows, proxyPools, state });
+    bindProviderDetailActions(provId, accounts, meta, { modelRows, proxyPools, state });
     listScroll.forEach(([selector, top]) => {
       const list = content.querySelector(selector);
       if (list) list.scrollTop = top;
@@ -3596,7 +3675,7 @@ function openBatchAliasModal(provId, preselectedModels = null) {
   init().catch((err) => showToast(err.message || 'Gagal membuka Batch Alias', 'error'));
 }
 
-function bindProviderDetailActions(provId, conns, meta, { modelRows, proxyPools, state }) {
+function bindProviderDetailActions(provId, accounts, meta, { modelRows, proxyPools, state }) {
   const refresh = () => renderProviderDetail(provId, { keepContent: true });
   // Runs one bulk change, reports the result, then reloads.
   const applyChange = async (change, successText) => {
@@ -3608,30 +3687,59 @@ function bindProviderDetailActions(provId, conns, meta, { modelRows, proxyPools,
     }
     await refresh();
   };
-  const updateConns = (updates, successText) => applyChange(
-    () => postInChunks(updates, '/api/providers/bulk-update', (part) => ({ updates: part })), successText);
-  const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
-
-  const connList = document.querySelector('#prov-conn-list');
+  const plural = (count, noun) => `${count.toLocaleString('en-US')} ${noun}${count === 1 ? '' : 's'}`;
   const syncSelectAll = (box, shownIds, selected) => {
     if (!box) return;
     const count = shownIds.filter((id) => selected.has(id)).length;
     box.checked = count > 0 && count === shownIds.length;
     box.indeterminate = count > 0 && count < shownIds.length;
   };
+
+  const connList = document.querySelector('#prov-conn-list');
+  let matched = accounts.matched;
+  let accountTotal = accounts.total;
   const syncConnSelection = () => {
     const bar = document.querySelector('#conn-selection-bar');
     if (!bar) return;
-    bar.hidden = state.connSelected.size === 0;
-    document.querySelector('#conn-selected-count').textContent = `${plural(state.connSelected.size, 'account')} selected`;
-    syncSelectAll(document.querySelector('#conn-select-all'), filterProviderConnections(conns, state).map((c) => c.id), state.connSelected);
+    const count = selectionCount(state.connSelected, matched);
+    bar.hidden = count === 0;
+    document.querySelector('#conn-selected-count').textContent = `${plural(count, 'account')} selected`;
+    const box = document.querySelector('#conn-select-all');
+    box.checked = count > 0 && count === matched && state.connSelected.all;
+    box.indeterminate = count > 0 && !box.checked;
   };
-  const renderConnRows = () => {
-    if (!connList) return;
-    const shown = new Set(filterProviderConnections(conns, state));
-    connList.innerHTML = conns.map((conn, index) => (shown.has(conn) ? connectionRowMarkup(conn, index, state, proxyPools) : '')).join('')
-      || '<p class="dense-empty">No accounts match this filter.</p>';
-    syncConnSelection();
+  const accountList = connList && createPagedList({
+    el: connList,
+    fetchPage: (offset) => fetchAccountPage(provId, state, offset),
+    renderRow: (conn, index, total) => connectionRowMarkup(conn, index, total, state, proxyPools),
+    onPage: (payload) => {
+      ({ matched, total: accountTotal } = payload);
+      document.querySelector('#conn-count').textContent = accountCountText(payload);
+      syncConnSelection();
+    }
+  });
+  const renderConnRows = () => { accountList?.render(); syncConnSelection(); };
+  const reloadAccounts = async (options) => {
+    try {
+      await accountList.reload(options);
+      // The page has no list, filters, or bulk actions once the last account is gone.
+      if (accountTotal === 0) await refresh();
+    } catch (err) {
+      showToast(`Could not load accounts: ${err.message}`, 'error');
+    }
+  };
+  // One request for any number of accounts.
+  const accountAction = async (action, body, successText) => {
+    try {
+      const { updated } = await postJSON(`/api/providers/${encodeURIComponent(provId)}/connections/actions`, { action, ...body });
+      if (successText) showToast(successText(plural(updated, 'account')), 'success');
+      return true;
+    } catch (err) {
+      showToast(err.message, 'error');
+      return false;
+    } finally {
+      await reloadAccounts();
+    }
   };
 
   // Add account button
@@ -3718,7 +3826,8 @@ function bindProviderDetailActions(provId, conns, meta, { modelRows, proxyPools,
             const delData = await delRes.json();
             if (!delRes.ok) throw new Error(delData.error || 'Gagal menghapus key');
             showToast(`${delData.deleted || unhealthyIds.length} key bermasalah dihapus.`, 'success');
-            await refresh();
+            banner.style.display = 'none';
+            await reloadAccounts();
           } catch (err) {
             showToast(err.message, 'error');
             delBtn.disabled = false;
@@ -3729,33 +3838,52 @@ function bindProviderDetailActions(provId, conns, meta, { modelRows, proxyPools,
     }
   };
 
-  const runHealthCheck = async (connectionIds, triggerBtn, idleLabel, isBatch) => {
-    if (triggerBtn) {
-      triggerBtn.disabled = true;
-      triggerBtn.textContent = 'Checking...';
+  // Checks are slow, so they run 20 accounts at a time to stay below proxy
+  // timeouts. The button shows the progress and stops the run when clicked again.
+  let stopHealthCheck = null;
+  const runHealthCheck = async (selection, count, triggerBtn, isBatch) => {
+    if (stopHealthCheck) return stopHealthCheck();
+    if (count > 100) {
+      const confirmed = await showConfirmModal({
+        title: `Check ${plural(count, 'account')}`,
+        kicker: meta.name,
+        message: 'Every account gets at least two small test requests, which can use some quota. You can stop the check at any time.',
+        confirmText: 'Start check'
+      });
+      if (!confirmed) return;
     }
+    const idleLabel = triggerBtn?.textContent;
+    let stopped = false;
+    stopHealthCheck = () => { stopped = true; if (triggerBtn) triggerBtn.textContent = 'Stopping'; };
+    const body = selectionBody(selection, state);
+    const payload = { results: [], summary: {} };
     try {
-      // Checks are slow, so large lists are split to stay below proxy timeouts.
-      const ids = connectionIds?.length ? connectionIds : conns.map((c) => c.id);
-      const parts = await postInChunks(ids, `/api/providers/${encodeURIComponent(provId)}/health-check`, (part) => ({ connectionIds: part, probes: 2, delayMs: 700 }), 20);
-      const payload = { probes: parts[0]?.probes, results: parts.flatMap((part) => part.results || []), summary: {} };
-      parts.forEach((part) => Object.entries(part.summary || {}).forEach(([name, count]) => {
-        payload.summary[name] = (payload.summary[name] || 0) + count;
-      }));
-      applyHealthResults(payload, isBatch);
+      for (let offset = 0; offset < count && !stopped && document.body.contains(connList); offset += 20) {
+        if (triggerBtn) triggerBtn.textContent = `Stop (${offset} of ${count})`;
+        const target = body.all ? { ...body, limit: 20, offset } : { connectionIds: body.ids.slice(offset, offset + 20) };
+        const part = await postJSON(`/api/providers/${encodeURIComponent(provId)}/health-check`, { ...target, probes: 2, delayMs: 700 });
+        payload.probes = part.probes;
+        payload.results.push(...(part.results || []));
+        Object.entries(part.summary || {}).forEach(([name, number]) => {
+          payload.summary[name] = (payload.summary[name] || 0) + number;
+        });
+        applyHealthResults(payload, isBatch);
+      }
     } catch (err) {
       showToast(err.message, 'error');
     } finally {
-      if (triggerBtn) {
-        triggerBtn.disabled = false;
-        triggerBtn.textContent = idleLabel;
-      }
+      stopHealthCheck = null;
+      if (triggerBtn) triggerBtn.textContent = idleLabel;
     }
   };
 
   const batchHealthBtn = document.querySelector('#btn-batch-health-check');
   if (batchHealthBtn) {
-    batchHealthBtn.onclick = () => runHealthCheck([], batchHealthBtn, 'Batch Health Check', true);
+    batchHealthBtn.onclick = () => {
+      if (stopHealthCheck) return stopHealthCheck();
+      // All accounts, whatever the search shows.
+      return runHealthCheck({ all: true, ids: new Set(), everything: true }, accountTotal, batchHealthBtn, true);
+    };
   }
 
   // Per-Provider Error Rules Modal
@@ -3896,30 +4024,27 @@ function bindProviderDetailActions(provId, conns, meta, { modelRows, proxyPools,
   }
 
   // Accounts: rows, filters, and bulk actions
-  const deleteConns = async (ids) => {
+  const deleteAccounts = async (body, count) => {
+    const label = count === 1 ? 'Delete account' : `Delete ${plural(count, 'account')}`;
     const confirmed = await showConfirmModal({
-      title: ids.length === 1 ? 'Delete account' : `Delete ${ids.length} accounts`,
+      title: label,
       kicker: meta.name,
-      message: `This removes ${plural(ids.length, 'account')} and the stored credentials. It cannot be undone.`,
-      confirmText: ids.length === 1 ? 'Delete account' : `Delete ${ids.length} accounts`,
+      message: `This removes ${plural(count, 'account')} and the stored credentials. It cannot be undone.`,
+      confirmText: label,
       danger: true
     });
     if (!confirmed) return;
-    await applyChange(() => postJSON(`/api/providers/${encodeURIComponent(provId)}/connections/bulk-delete`, { connectionIds: ids }), `Deleted ${plural(ids.length, 'account')}`);
-  };
-  // Rewrites every priority that differs from its new position, so ties and gaps cannot scramble the order.
-  const moveConn = async (from, to) => {
-    const order = [...conns];
-    order.splice(to, 0, ...order.splice(from, 1));
-    const changed = order.map((conn, i) => ({ conn, priority: i + 1 })).filter(({ conn, priority }) => conn.priority !== priority);
-    await updateConns(changed.map(({ conn, priority }) => ({ id: conn.id, priority })), '');
+    if (body.all) state.connSelected = noAccounts();
+    else body.ids.forEach((id) => state.connSelected.ids.delete(id));
+    await accountAction('delete', body, (n) => `Deleted ${n}`);
   };
 
-  if (connList) {
+  if (accountList) {
     connList.onchange = (event) => {
       const id = event.target.dataset.selectConn;
       if (!id) return;
-      if (event.target.checked) state.connSelected.add(id); else state.connSelected.delete(id);
+      const { ids, all } = state.connSelected;
+      if (event.target.checked !== all) ids.add(id); else ids.delete(id);
       syncConnSelection();
     };
     connList.onclick = async (event) => {
@@ -3928,70 +4053,83 @@ function bindProviderDetailActions(provId, conns, meta, { modelRows, proxyPools,
         // Not disabled while saving: that would drop keyboard focus.
         if (toggle.getAttribute('aria-busy') === 'true') return;
         toggle.setAttribute('aria-busy', 'true');
-        const enable = toggle.getAttribute('aria-checked') !== 'true';
-        await updateConns([{ id: toggle.dataset.toggleConn, isActive: enable }], '');
+        await accountAction(toggle.getAttribute('aria-checked') === 'true' ? 'disable' : 'enable', { ids: [toggle.dataset.toggleConn] });
         return;
       }
       const menuBtn = event.target.closest('[data-conn-menu]');
       if (!menuBtn) return;
-      const index = conns.findIndex((c) => c.id === menuBtn.dataset.connMenu);
-      const conn = conns[index];
+      const conn = accountList.items().find((c) => c.id === menuBtn.dataset.connMenu);
+      if (!conn) return;
+      const move = (position) => () => accountAction(position, { ids: [conn.id] });
       openRowMenu(menuBtn, [
-        { label: 'Check health', run: () => { showToast(`Checking ${conn.name || conn.id}...`, 'info'); runHealthCheck([conn.id], null, '', false); } },
+        { label: 'Check health', run: () => { showToast(`Checking ${conn.name}...`, 'info'); runHealthCheck({ all: false, ids: new Set([conn.id]) }, 1, null, false); } },
         { label: 'Set proxy', run: () => {
-          state.connSelected = new Set([conn.id]);
+          state.connSelected = { all: false, ids: new Set([conn.id]) };
           renderConnRows();
           const select = document.querySelector('#conn-bulk-proxy');
-          select.value = parseConnectionData(conn).proxyPoolId || '__none__';
+          select.value = conn.proxyPoolId || '__none__';
           select.dispatchEvent(new Event('change'));
           select.closest('.zy-select-wrap')?.querySelector('.zy-select-trigger')?.focus();
         } },
-        { label: 'Move to top', disabled: index === 0, run: () => moveConn(index, 0) },
-        { label: 'Move up', disabled: index === 0, run: () => moveConn(index, index - 1) },
-        { label: 'Move down', disabled: index === conns.length - 1, run: () => moveConn(index, index + 1) },
-        { label: 'Delete account', danger: true, run: () => deleteConns([conn.id]) }
+        { label: 'Move to top', run: move('top') },
+        { label: 'Move up', run: move('up') },
+        { label: 'Move down', run: move('down') },
+        { label: 'Delete account', danger: true, run: () => deleteAccounts({ ids: [conn.id] }, 1) }
       ]);
     };
-    document.querySelector('#conn-search').oninput = (event) => { state.connQuery = event.target.value; renderConnRows(); };
-    document.querySelector('#conn-status-filter').onchange = (event) => { state.connStatus = event.target.value; renderConnRows(); };
+    // A new search changes what "all matching accounts" means, so that selection ends.
+    const applyFilter = () => {
+      if (state.connSelected.all) state.connSelected = noAccounts();
+      return reloadAccounts({ toTop: true });
+    };
+    let searchTimer = 0;
+    document.querySelector('#conn-search').oninput = (event) => {
+      state.connQuery = event.target.value;
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(applyFilter, 250);
+    };
+    document.querySelector('#conn-status-filter').onchange = (event) => { state.connStatus = event.target.value; applyFilter(); };
     document.querySelector('#conn-select-all').onchange = (event) => {
-      filterProviderConnections(conns, state).forEach((c) => {
-        if (event.target.checked) state.connSelected.add(c.id); else state.connSelected.delete(c.id);
-      });
+      state.connSelected = { all: event.target.checked, ids: new Set() };
       renderConnRows();
     };
     document.querySelectorAll('[data-conn-bulk]').forEach((btn) => {
       btn.onclick = async () => {
-        const ids = conns.map((c) => c.id).filter((id) => state.connSelected.has(id));
         const action = btn.dataset.connBulk;
+        const count = selectionCount(state.connSelected, matched);
+        const body = selectionBody(state.connSelected, state);
         if (action === 'clear') {
-          state.connSelected.clear();
+          state.connSelected = noAccounts();
           renderConnRows();
           return;
         }
-        if (action === 'check') return runHealthCheck(ids, btn, 'Check', true);
-        if (action === 'delete') return deleteConns(ids);
+        if (action === 'check') return runHealthCheck(state.connSelected, count, btn, true);
+        if (action === 'delete') return deleteAccounts(body, count);
+        if (action === 'rename') {
+          const confirmed = await showConfirmModal({
+            title: `Rename ${plural(count, 'account')}`,
+            kicker: meta.name,
+            message: 'The current names are replaced with the provider name and a number, in the order shown. Accounts with an email keep their name.',
+            confirmText: 'Rename'
+          });
+          if (!confirmed) return;
+        }
         btn.disabled = true;
         try {
-          if (action === 'enable' || action === 'disable') {
-            await updateConns(ids.map((id) => ({ id, isActive: action === 'enable' })), `${action === 'enable' ? 'Enabled' : 'Disabled'} ${plural(ids.length, 'account')}`);
-          } else if (action === 'proxy') {
+          if (action === 'proxy') {
             const poolId = document.querySelector('#conn-bulk-proxy').value;
-            await updateConns(ids.map((id) => ({ id, proxyPoolId: poolId === '__none__' ? null : poolId })), `Proxy updated for ${plural(ids.length, 'account')}`);
-          } else if (action === 'distribute') {
-            await distributeProxies(ids);
+            await accountAction('proxy', { ...body, proxyPoolId: poolId === '__none__' ? '' : poolId }, (n) => `Proxy updated for ${n}`);
+          } else {
+            const done = { enable: 'Enabled', disable: 'Disabled', rename: 'Renamed' }[action];
+            await accountAction(action, body, (n) => (done ? `${done} ${n}` : `Spread ${n} across the active proxies`));
           }
         } finally {
           btn.disabled = false;
         }
       };
     });
-    renderConnRows();
+    accountList.show(accounts);
   }
-  const distributeProxies = async (ids) => {
-    const pools = proxyPools.filter(isItemActive);
-    await updateConns(ids.map((id, i) => ({ id, proxyPoolId: pools[i % pools.length].id })), `Spread ${plural(ids.length, 'account')} across ${Math.min(ids.length, pools.length)} proxies`);
-  };
   const distributeBtn = document.querySelector('#btn-distribute-proxies');
   if (distributeBtn) {
     distributeBtn.onclick = async () => {
@@ -4000,10 +4138,10 @@ function bindProviderDetailActions(provId, conns, meta, { modelRows, proxyPools,
       const confirmed = await showConfirmModal({
         title: 'Distribute proxies',
         kicker: meta.name,
-        message: `This replaces the proxy of all ${plural(conns.length, 'account')} with the active proxies in turn.${overridden ? ' It has no effect until Provider proxy is saved as "Use each account\'s proxy".' : ''}`,
+        message: `This replaces the proxy of all ${plural(accountTotal, 'account')} with the active proxies in turn.${overridden ? ' It has no effect until Provider proxy is saved as "Use each account\'s proxy".' : ''}`,
         confirmText: 'Distribute'
       });
-      if (confirmed) await distributeProxies(conns.map((c) => c.id));
+      if (confirmed) await accountAction('distribute', { all: true }, (n) => `Spread ${n} across the active proxies`);
     };
   }
 
@@ -5223,7 +5361,7 @@ async function openProviderModal(provId = 'antigravity') {
   form.querySelectorAll('input[name="name"], input[name="priority"]').forEach((input) => {
     input.value = '';
     input.required = false;
-    input.placeholder = input.name === 'name' ? 'Auto-generated from email/key' : 'Auto (next priority)';
+    input.placeholder = input.name === 'name' ? 'Automatic, such as mistral-1' : 'Auto (next priority)';
   });
 
   const submitBtn = form.querySelector('button[type="submit"]');
@@ -6229,7 +6367,7 @@ async function openProviderModal(provId = 'antigravity') {
       }
 
       try {
-        const connections = lines.map((line, i) => {
+        const connections = lines.map((line) => {
           const split = line.indexOf('|');
           const bulkData = { apiKey: (split < 0 ? line : line.slice(split + 1)).trim() };
           if (selectedProv === 'mistral') {
@@ -6237,13 +6375,13 @@ async function openProviderModal(provId = 'antigravity') {
           }
           return {
             provider: selectedProv,
-            name: split < 0 ? `${values.name || selectedProv} #${i + 1}` : line.slice(0, split).trim(),
+            name: split < 0 ? '' : line.slice(0, split).trim(),
             authType: 'apikey',
             priority: values.priority ? Number(values.priority) : undefined,
             data: JSON.stringify(bulkData)
           };
         });
-        const parts = await postInChunks(connections, '/api/providers/bulk-create', (part) => ({ connections: part }));
+        const parts = await postInChunks(connections, '/api/providers/bulk-create', (part) => ({ connections: part, namePrefix: values.name || '' }));
         const sum = (field) => parts.reduce((total, part) => total + (part[field] || 0), 0);
         const failures = parts.flatMap((part) => part.errors || []);
         const summary = [
@@ -6804,7 +6942,6 @@ function renderKeys(payload) {
   `;
 }
 
-let cachedProviderConnections = [];
 
 function renderAccountTypes(payload) {
   const accountTypes = (payload && payload.accountTypes) || [];
@@ -10603,16 +10740,14 @@ async function renderView(name, options = {}) {
         },
         pools: () => request('/api/proxy-pools'),
         aliases: async () => {
-          let [aliasRes, provRes, nodesRes] = await Promise.all([
+          let [aliasRes, nodesRes] = await Promise.all([
             request(`/api/model-aliases?${new URLSearchParams({ page: aliasCurrentPage, pageSize: aliasPageSize, q: aliasSearchQuery, provider: aliasProviderFilter })}`),
-            request('/api/providers?summary=1').catch(() => ({ connections: [] })),
             request('/api/provider-nodes').catch(() => ({ nodes: [] }))
           ]);
           if (aliasRes.page > 1 && (!aliasRes.records || aliasRes.records.length === 0) && Number(aliasRes.total || 0) > 0) {
             aliasCurrentPage = Math.max(1, Number(aliasRes.totalPages) || 1);
             aliasRes = await request(`/api/model-aliases?${new URLSearchParams({ page: aliasCurrentPage, pageSize: aliasPageSize, q: aliasSearchQuery, provider: aliasProviderFilter })}`);
           }
-          cachedProviderConnections = provRes.connections || [];
           cachedProviderNodes = nodesRes.nodes || [];
           return { ...aliasRes, nodes: nodesRes.nodes || [] };
         },
@@ -12079,7 +12214,7 @@ function setupComboBuilderInteractions(combo = {}, isNew = false, closeModal = (
 function openCreateComboModal(comboId = null) {
   Promise.all([
     request('/api/combos').catch(() => ({ combos: [] })),
-    request('/api/providers?summary=1').catch(() => ({ connections: [] })),
+    request('/api/providers?summary=1&includeConnections=0').catch(() => ({ providerStats: {} })),
     request('/models').catch(() => ({ data: [] })),
     request('/api/model-aliases').catch(() => ({ aliases: {} })),
     request('/api/provider-nodes').catch(() => ({ nodes: [] }))
@@ -12087,7 +12222,7 @@ function openCreateComboModal(comboId = null) {
     // Combos cannot contain other combos, so their aliases are not offered.
     const allActiveModels = (modelPayload.data || []).map((model) => typeof model === 'string' ? model : model.id)
       .filter((alias) => alias && !String(aliasPayload.aliases?.[alias] || '').startsWith('combo:')).sort();
-    const connectedIds = new Set((provPayload.connections || []).map((connection) => connection.provider).filter(Boolean));
+    const connectedIds = new Set(Object.keys(provPayload.providerStats || {}));
     const providerMap = new Map();
     (typeof KNOWN_PROVIDER_CATALOG !== 'undefined' ? KNOWN_PROVIDER_CATALOG : []).forEach((provider) => {
       providerMap.set(provider.id, { id: provider.id, label: `${provider.name || provider.id} (${provider.id})` });
@@ -12097,9 +12232,7 @@ function openCreateComboModal(comboId = null) {
       const friendly = node.name || node.prefix || 'Custom Provider Node';
       providerMap.set(node.id, { id: node.id, label: `${friendly} (custom node)` });
     });
-    (provPayload.connections || []).forEach((connection) => {
-      const id = connection.provider;
-      if (!id) return;
+    connectedIds.forEach((id) => {
       if (!providerMap.has(id)) providerMap.set(id, { id, label: `${id} (configured provider)` });
     });
     const providerOptions = Array.from(providerMap.values()).map((provider) => ({ ...provider, connected: connectedIds.has(provider.id) })).sort((a, b) => a.label.localeCompare(b.label));
@@ -12139,18 +12272,18 @@ function bindComboEditors() {
 
 async function openCreateAliasModal(editAlias = '', editTarget = '', editActive = 1, editConnectionID = '', editCapabilities = []) {
   const [provPayload, nodesPayload, aliasPayload] = await Promise.all([
-    request('/api/providers?summary=1').catch(() => ({ connections: [] })),
+    request('/api/providers?summary=1&includeConnections=0').catch(() => ({ providerStats: {} })),
     request('/api/provider-nodes').catch(() => ({ nodes: [] })),
     request('/api/model-aliases').catch(() => ({ aliases: {}, records: [] }))
   ]);
-  const connections = provPayload.connections || [];
+  const accountCount = (provider) => provPayload.providerStats?.[provider]?.total || 0;
   const customNodes = (nodesPayload.nodes || []).slice();
   cachedProviderNodes = customNodes;
   const publishedAliasRecords = Array.isArray(aliasPayload.records) ? aliasPayload.records : [];
 
   const customNodeIds = new Set(customNodes.map((n) => n.id));
   const connectedProviders = Array.from(new Set(
-    connections.map((c) => c.provider).filter((p) => p && !customNodeIds.has(p))
+    Object.keys(provPayload.providerStats || {}).filter((p) => p && !customNodeIds.has(p))
   )).sort();
   const connectedSet = new Set(connectedProviders);
   const otherCatalogProviders = (typeof KNOWN_PROVIDER_CATALOG !== 'undefined' && Array.isArray(KNOWN_PROVIDER_CATALOG))
@@ -12183,7 +12316,7 @@ async function openCreateAliasModal(editAlias = '', editTarget = '', editActive 
   const providerMenuItems = [];
   connectedProviders.forEach((pId) => {
     const cat = (typeof KNOWN_PROVIDER_CATALOG !== 'undefined') ? KNOWN_PROVIDER_CATALOG.find((p) => p.id === pId) : null;
-    const count = connections.filter((c) => c.provider === pId).length;
+    const count = accountCount(pId);
     const name = cat?.name || pId.toUpperCase();
     providerMenuItems.push({
       id: pId,
@@ -12198,7 +12331,7 @@ async function openCreateAliasModal(editAlias = '', editTarget = '', editActive 
 
   customNodes.forEach((node) => {
     const isAnthropic = node.type === 'anthropic-compatible';
-    const count = connections.filter((c) => c.provider === node.id).length;
+    const count = accountCount(node.id);
     const name = node.name || 'Custom Node';
     providerMenuItems.push({
       id: node.id,
@@ -12353,8 +12486,9 @@ async function openCreateAliasModal(editAlias = '', editTarget = '', editActive 
               <span class="alias-field-label">Pin Specific Account (Optional)</span>
               <select name="connectionId" id="alias-connection-input" class="alias-modal-select">
                 <option value="">Auto / strategy routing (any active account)</option>
-                ${connections.filter((conn) => String(conn.provider || '') === selectedProvider).map((conn) => `<option value="${escapeHtml(conn.id)}" ${conn.id === editConnectionID ? 'selected' : ''}>${escapeHtml(conn.name || conn.id)}</option>`).join('')}
+                ${editConnectionID ? `<option value="${escapeHtml(editConnectionID)}" selected>${escapeHtml(editConnectionID)}</option>` : ''}
               </select>
+              <input type="search" id="alias-connection-search" class="alias-modal-input" placeholder="Search accounts by name or key" aria-label="Search accounts to pin" hidden />
             </label>
 
             <div class="alias-field">
@@ -12490,7 +12624,7 @@ async function openCreateAliasModal(editAlias = '', editTarget = '', editActive 
     if (!hintEl) return;
     const node = customNodes.find((n) => n.id === provId);
     if (node) {
-      const acctCount = connections.filter((c) => c.provider === node.id).length;
+      const acctCount = accountCount(node.id);
       hintEl.innerHTML = `
         <span style="color:var(--lime); font-weight:600;">Custom Node: ${escapeHtml(node.name || 'node')}</span>
         <span style="color:var(--line);">&bull;</span>
@@ -12501,7 +12635,7 @@ async function openCreateAliasModal(editAlias = '', editTarget = '', editActive 
     }
     const cat = (typeof KNOWN_PROVIDER_CATALOG !== 'undefined') ? KNOWN_PROVIDER_CATALOG.find((p) => p.id === provId) : null;
     if (cat) {
-      const acctCount = connections.filter((c) => c.provider === provId).length;
+      const acctCount = accountCount(provId);
       hintEl.innerHTML = `
         <span style="color:var(--text-bright); font-weight:600;">${cat.icon || '⚡'} ${escapeHtml(cat.name)}</span>
         ${acctCount > 0 ? `<span style="color:var(--line);">&bull;</span><span class="ui-text-accent">${acctCount} account${acctCount > 1 ? 's' : ''}</span>` : ''}
@@ -12695,14 +12829,37 @@ async function openCreateAliasModal(editAlias = '', editTarget = '', editActive 
     `;
   };
 
+  // Large providers show the first page of accounts plus a search field.
+  const connectionSearch = form.querySelector('#alias-connection-search');
+  let accountsRequest = 0;
+  const loadPinnableAccounts = async (prov) => {
+    if (!connectionSelect) return;
+    accountsRequest += 1;
+    const startedAt = accountsRequest;
+    const query = connectionSearch?.value || '';
+    const payload = await fetchAccountPage(prov, { connQuery: query, connStatus: 'all' }).catch(() => ({ items: [], total: 0 }));
+    if (startedAt !== accountsRequest) return;
+    const pinned = connectionSelect.value;
+    const pinnedLabel = connectionSelect.selectedOptions[0]?.textContent;
+    const items = payload.items.map((conn) => [conn.id, conn.name]);
+    if (pinned && !items.some(([id]) => id === pinned)) items.unshift([pinned, pinnedLabel || pinned]);
+    connectionSelect.innerHTML = '<option value="">Auto / strategy routing (any active account)</option>'
+      + items.map(([id, name]) => `<option value="${escapeHtml(id)}" ${id === pinned ? 'selected' : ''}>${escapeHtml(name)}</option>`).join('');
+    if (connectionSearch) connectionSearch.hidden = payload.total <= ACCOUNT_PAGE_SIZE;
+  };
+  if (connectionSearch) {
+    let timer = 0;
+    connectionSearch.oninput = () => { clearTimeout(timer); timer = setTimeout(() => loadPinnableAccounts(providerSelect?.value || selectedProvider), 250); };
+  }
+  loadPinnableAccounts(selectedProvider);
+
   const applyProviderSelection = (prov) => {
     if (providerSelect) providerSelect.value = prov;
     syncProviderTrigger(prov);
     updateProviderHint(prov);
-    if (connectionSelect) {
-      connectionSelect.innerHTML = '<option value="">Auto / strategy routing (any active account)</option>' +
-        connections.filter((conn) => String(conn.provider || '') === prov).map((conn) => `<option value="${escapeHtml(conn.id)}">${escapeHtml(conn.name || conn.id)}</option>`).join('');
-    }
+    if (connectionSelect) connectionSelect.value = '';
+    if (connectionSearch) connectionSearch.value = '';
+    loadPinnableAccounts(prov);
     targetModelInput.value = '';
     selectedModelDisplay.textContent = 'Pick a model on the left';
     testPickedModelBtn.style.display = 'none';

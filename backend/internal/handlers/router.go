@@ -91,6 +91,8 @@ func setupRoutesWithHandlers(r interface {
 	r.Put("/api/providers/{id}/error-rules", adminH.HandleUpdateProviderErrorRules)
 	r.Post("/api/providers/{id}/health-check", adminH.HandleHealthCheckProviderConnections)
 	r.Post("/api/providers/{id}/connections/bulk-delete", adminH.HandleBulkDeleteProviderConnections)
+	r.Get("/api/providers/{id}/connections", adminH.HandleListConnections)
+	r.Post("/api/providers/{id}/connections/actions", adminH.HandleConnectionAction)
 	r.Get("/api/combos", adminH.HandleGetCombos)
 	r.Post("/api/combos", adminH.HandleCreateCombo)
 	r.Put("/api/combos/{id}", adminH.HandleUpdateCombo)

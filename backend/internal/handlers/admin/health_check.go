@@ -23,8 +23,12 @@ import (
 
 type healthCheckRequest struct {
 	ConnectionIDs []string `json:"connectionIds,omitempty"`
-	Probes        int      `json:"probes,omitempty"`
-	DelayMs       int      `json:"delayMs,omitempty"`
+	// With all set, one page of the matching accounts is checked.
+	connectionSelection
+	Limit   int `json:"limit,omitempty"`
+	Offset  int `json:"offset,omitempty"`
+	Probes  int `json:"probes,omitempty"`
+	DelayMs int `json:"delayMs,omitempty"`
 }
 
 type connectionHealthResult struct {
@@ -197,23 +201,7 @@ func (h *AdminHandler) HandleBulkDeleteProviderConnections(w http.ResponseWriter
 		return
 	}
 
-	conns, err := h.repo.GetProviderConnections(canonical, false)
-	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	allowed := make(map[string]bool, len(conns))
-	for _, c := range conns {
-		allowed[c.ID] = true
-	}
-
-	ids := make([]string, 0, len(body.ConnectionIDs))
-	for _, id := range body.ConnectionIDs {
-		if allowed[id] {
-			ids = append(ids, id)
-		}
-	}
-	deleted, err := h.repo.DeleteProviderConnections(ids)
+	deleted, err := h.repo.DeleteConnections(db.ConnectionFilter{Provider: canonical, IDs: body.ConnectionIDs})
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -264,25 +252,18 @@ func (h *AdminHandler) HandleHealthCheckProviderConnections(w http.ResponseWrite
 		delayMs = 3000
 	}
 
-	allConns, err := h.repo.GetProviderConnections(canonical, false)
+	filter := db.ConnectionFilter{Provider: canonical}
+	limit := 0
+	if req.All {
+		filter, _ = req.filter(canonical)
+		limit = max(req.Limit, 0)
+	} else if len(req.ConnectionIDs) > 0 {
+		filter.IDs = req.ConnectionIDs
+	}
+	targets, err := h.repo.ListConnections(filter, limit, max(req.Offset, 0))
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
-	}
-
-	filterSet := make(map[string]bool, len(req.ConnectionIDs))
-	for _, id := range req.ConnectionIDs {
-		if strings.TrimSpace(id) != "" {
-			filterSet[strings.TrimSpace(id)] = true
-		}
-	}
-
-	targets := make([]*models.ProviderConnection, 0, len(allConns))
-	for _, c := range allConns {
-		if len(filterSet) > 0 && !filterSet[c.ID] {
-			continue
-		}
-		targets = append(targets, c)
 	}
 
 	chatH := chat.NewChatHandler(h.repo, nil)
