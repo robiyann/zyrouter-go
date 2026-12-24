@@ -96,13 +96,15 @@ assert.match(app, /\['unpublished', 'Unpublished'/, 'internal provider inventory
 {
   const source = app.match(/function decodePromptFile\(name, buffer\) \{[\s\S]*?\n\}/)?.[0];
   assert.ok(source, 'system prompt uploads must go through decodePromptFile');
-  const decode = new Function(`${source}; return decodePromptFile;`)();
+  const cap = app.match(/const MAX_SYSTEM_PROMPT_BYTES = [^;]+;/)?.[0];
+  assert.ok(cap, 'system prompt uploads must share one size cap');
+  const decode = new Function(`${cap} ${source}; return decodePromptFile;`)();
   const utf8 = (text) => new TextEncoder().encode(text).buffer;
   assert.equal(decode('a.md', utf8('\uFEFF# Halo\r\nbaris 2 \u{1F600}\r\n')), '# Halo\nbaris 2 \u{1F600}');
   assert.equal(decode('A.TXT', new Uint8Array([0xff, 0xfe, 0x48, 0, 0x69, 0]).buffer), 'Hi', 'UTF-16 text from Notepad must load');
-  assert.equal(decode('max.txt', utf8('a'.repeat(65536))).length, 65536);
-  assert.throws(() => decode('big.txt', utf8('a'.repeat(65537))), /64 KB/);
-  assert.throws(() => decode('emoji.txt', utf8('\u{1F600}'.repeat(16385))), /64 KB/, 'the cap counts bytes, not characters');
+  assert.equal(decode('max.txt', utf8('a'.repeat(1048576))).length, 1048576);
+  assert.throws(() => decode('big.txt', utf8('a'.repeat(1048577))), /1 MB/);
+  assert.throws(() => decode('emoji.txt', utf8('\u{1F600}'.repeat(262145))), /1 MB/, 'the cap counts bytes, not characters');
   assert.throws(() => decode('a.pdf', utf8('x')), /\.md or \.txt/);
   assert.throws(() => decode('a.txt', new Uint8Array([0x89, 0x50, 0x4e, 0x47]).buffer), /readable text/);
   assert.throws(() => decode('a.txt', new Uint8Array([65, 0, 66]).buffer), /not a text file/);

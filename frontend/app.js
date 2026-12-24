@@ -655,7 +655,10 @@ function renderFullLoginGate() {
   };
 }
 
-// Decodes an uploaded system prompt. The 64 KB cap matches the model-aliases API.
+// Matches maxSystemPromptBytes in the model-aliases API.
+const MAX_SYSTEM_PROMPT_BYTES = 1024 * 1024;
+
+// Decodes an uploaded system prompt.
 function decodePromptFile(name, buffer) {
   if (!/\.(md|markdown|txt)$/i.test(name)) throw new Error('Use a .md or .txt file');
   const bytes = new Uint8Array(buffer);
@@ -671,20 +674,20 @@ function decodePromptFile(name, buffer) {
   if (text.includes('\0')) throw new Error(`${name} is not a text file`);
   text = text.replace(/\r\n?/g, '\n').trim();
   if (!text) throw new Error(`${name} is empty`);
-  if (new TextEncoder().encode(text).length > 65536) throw new Error(`${name} is larger than 64 KB`);
+  if (new TextEncoder().encode(text).length > MAX_SYSTEM_PROMPT_BYTES) throw new Error(`${name} is larger than 1 MB`);
   return text;
 }
 
 async function loadPromptFile(field, file) {
   if (!field || !file) return;
   try {
-    if (file.size > 1024 * 1024) throw new Error(`${file.name} is larger than 64 KB`);
+    if (file.size > MAX_SYSTEM_PROMPT_BYTES * 2 + 2) throw new Error(`${file.name} is larger than 1 MB`);
     const text = decodePromptFile(file.name, await file.arrayBuffer());
     if (field.value.trim() && field.value.trim() !== text && !confirm(`Replace the current system prompt with ${file.name}?`)) return;
     field.value = text;
     field.dispatchEvent(new Event('input', { bubbles: true }));
     field.scrollTop = 0;
-    showToast(`Loaded ${file.name} (${text.length.toLocaleString()} characters)`, 'success');
+    showToast(`Loaded ${file.name}: about ${Math.ceil(text.length / 4).toLocaleString()} tokens, sent with every request`, 'success');
   } catch (err) {
     showToast(err.message || `Could not read ${file.name}`, 'error');
   }
@@ -794,7 +797,7 @@ function bindSystemPromptFields(form) {
   return () => {
     if (input.disabled) return {};
     const systemPrompt = input.value.trim();
-    if (new TextEncoder().encode(systemPrompt).length > 65536) throw new Error('System prompt is larger than 64 KB');
+    if (new TextEncoder().encode(systemPrompt).length > MAX_SYSTEM_PROMPT_BYTES) throw new Error('System prompt is larger than 1 MB');
     return { systemPrompt, systemPromptMode: mode.value };
   };
 }

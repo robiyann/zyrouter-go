@@ -10,7 +10,7 @@
 
 - Add an optional system prompt and injection mode to the Create/Edit Alias and Create/Edit Combo forms, and mark aliases and combos that carry one. Previously this was only possible in Model Labs.
 - Combos now inject only their own system prompt. Previously the first member's saved prompt was applied to every model in the combo.
-- Load system prompts from a `.md` or `.txt` file (upload or drop, up to 64 KB) or with a Paste button, in the alias form and in Model Labs.
+- Load system prompts from a `.md` or `.txt` file (upload or drop, up to 1 MB) or with a Paste button, in the alias form and in Model Labs.
 - Fix overlapping text in the Model Labs model picker: models are now a single-column list that shows the full ID.
 
 ### 2026-12-24 · Dense provider detail for large account and model lists

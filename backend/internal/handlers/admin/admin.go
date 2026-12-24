@@ -41,6 +41,9 @@ func decodeJSON(r *http.Request, dst any) error {
 	return handlerutil.DecodeJSON(r, dst)
 }
 
+// maxSystemPromptBytes matches MAX_SYSTEM_PROMPT_BYTES in frontend/app.js.
+const maxSystemPromptBytes = 1024 * 1024
+
 type AdminHandler struct {
 	repo       *db.Repo
 	chatTester ChatTester
@@ -1900,8 +1903,8 @@ func (h *AdminHandler) HandleSetModelAlias(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		if body.SystemPrompt != nil {
-			if len(*body.SystemPrompt) > 65536 {
-				handlerutil.WriteJSONError(w, http.StatusBadRequest, "systemPrompt exceeds 64KB limit")
+			if len(*body.SystemPrompt) > maxSystemPromptBytes {
+				handlerutil.WriteJSONError(w, http.StatusBadRequest, "systemPrompt exceeds 1MB limit")
 				return
 			}
 			_ = h.repo.UpdateModelAliasSystemPrompt(body.Alias, *body.SystemPrompt, body.SystemPromptMode)
@@ -1909,8 +1912,8 @@ func (h *AdminHandler) HandleSetModelAlias(w http.ResponseWriter, r *http.Reques
 		handlerutil.WriteJSON(w, http.StatusCreated, map[string]any{"status": "created", "alias": body.Alias, "kind": "composite", "combo": combo})
 		return
 	}
-	if body.SystemPrompt != nil && len(*body.SystemPrompt) > 65536 {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, "systemPrompt exceeds 64KB limit")
+	if body.SystemPrompt != nil && len(*body.SystemPrompt) > maxSystemPromptBytes {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "systemPrompt exceeds 1MB limit")
 		return
 	}
 	var setErr error
