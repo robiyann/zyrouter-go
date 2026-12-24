@@ -16,34 +16,27 @@
 <main>
   <section class="tank">
     <canvas aria-hidden="true"></canvas>
-    <div class="ruler" aria-hidden="true"></div>
-    <div class="was" aria-hidden="true" hidden><em>1 jam lalu</em></div>
     <div class="wrap">
-      <header class="head rise">
-        <div><h1 id="title">Bansos token AI</h1><p id="message"></p></div>
-        <div class="time" id="timebox" hidden><b id="time"></b><span id="timenote"></span></div>
-      </header>
-      <div class="stage">
-        <div class="level">
-          <div class="num" id="left"></div>
-          <p class="rise" id="line">Sebentar, lagi ngukur isi tangki.</p>
-          <div class="stats rise" id="stats" hidden>
-            <span id="ratebox">Surut <b id="rate"></b> token per menit</span>
-            <span id="etabox">Kira-kira kering <b id="eta"></b></span>
-            <span><b id="requests"></b> request sejak dibuka</span>
-          </div>
-          <p class="stale" id="stale" role="status" hidden>Koneksi putus. Angka ini belum diperbarui.</p>
-        </div>
-        <div class="dock open rise">
-          <div><div class="v"><span>API key</span><code id="key"></code></div><button class="btn main" id="copykey">Salin key</button></div>
-          <div><div class="v"><span>Base URL</span><code id="base"></code></div><button class="btn" id="copybase">Salin</button></div>
-        </div>
-        <section class="panel open rise">
-          <div class="ph"><h2>Model yang bisa dipakai</h2><button class="btn" id="all">Salin semua</button></div>
-          <input class="search" type="search" placeholder="Cari model" aria-label="Cari model">
-          <ul class="models" tabindex="0" aria-label="Daftar model, klik buat menyalin ID"></ul>
-        </section>
+      <div class="level">
+        <header class="head rise"><h1 id="title">Bansos token AI</h1><p id="message"></p></header>
+        <div class="num" id="left"></div>
+        <p class="line rise" id="line">Sebentar, lagi ngukur isi tangki.</p>
+        <dl class="facts rise">
+          <div id="timebox" hidden><dt id="timenote"></dt><dd id="time"></dd></div>
+          <div id="etabox" hidden><dt>Kira-kira habis</dt><dd id="eta"></dd></div>
+          <div id="ratebox" hidden><dt>Terpakai per menit</dt><dd id="rate"></dd></div>
+          <div id="reqbox" hidden><dt>Request masuk</dt><dd id="requests"></dd></div>
+        </dl>
+        <p class="stale" id="stale" role="status" hidden>Koneksi putus. Angka ini belum diperbarui.</p>
       </div>
+      <section class="card open rise" aria-label="Akses">
+        <div class="cred"><h2>API key</h2><code id="key"></code><button class="peek" id="peek" aria-pressed="false">Lihat</button></div>
+        <button class="btn main" id="copykey">Salin key</button>
+        <div class="cred"><h2>Base URL</h2><code id="base"></code><button class="btn" id="copybase">Salin</button></div>
+        <div class="ph"><h2>Model</h2><button class="peek" id="all">Salin semua</button></div>
+        <input class="search" type="search" placeholder="Cari model" aria-label="Cari model">
+        <ul class="models" tabindex="0" aria-label="Daftar model, klik buat menyalin ID"></ul>
+      </section>
     </div>
   </section>
   <div class="wrap body open">
@@ -58,11 +51,14 @@
     </section>
     <section class="feed">
       <h2>Baru aja dipakai</h2>
-      <p class="sub">Isi chat nggak disimpan di router ini. Budget dihitung termasuk token cache.</p>
       <ul></ul>
     </section>
   </div>
 </main>
+<footer class="wrap open">
+  <p>Key ini dipakai bareng dan bisa diganti kapan aja. Isi chat nggak disimpan di router ini, tapi jangan kirim data rahasia lewat sini.</p>
+  <p>Budget dihitung termasuk token cache.</p>
+</footer>
 <div id="say" class="sr" role="status" aria-live="polite"></div>
 <noscript><p class="wrap">Halaman ini butuh JavaScript buat nampilin sisa token dan API key.</p></noscript>
 </body>

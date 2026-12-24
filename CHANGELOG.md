@@ -2,13 +2,12 @@
 
 ### 2026-12-25 · The bansos page comes alive
 
-- The public bansos page opens with a falling drop that fills the tank to the real remaining budget while the number counts up. Any tap, key, or scroll skips it, and it plays on every load.
+- The remaining tokens are the tank: water fills the number itself up to the real budget. The page opens with a drop that falls into it on every load, and any tap, key, or scroll skips that.
 - The water reacts to the cursor, taps, copied keys, and new usage.
-- Phones get their own layout: a full-screen tank, one card with the key and base URL, and the full model list right below it. "Cara pasang" is a list of tools, and the sample opens under the chosen one.
-- "Cara pasang" types its samples and now starts with OpenCode. Copying always takes the full sample.
-- "Baru aja dipakai" is a card, and new usage lights up as it slides in.
+- The key, base URL, and models share one card next to the number, or below it on phones. The key is shown shortened with a "Lihat" button; copying always gives the full key, also from selected text.
+- "Cara pasang" starts with OpenCode. Each sample is typed once in about a second, then shown at once. On phones it is a list of tools, and the sample opens under the chosen one.
+- "Baru aja dipakai" is a card, and new usage lights up as it slides in. A footer says that the key is shared and not meant for secret data.
 - "Reduce motion" shows everything at once. The page is still one shared copy under 15 KB.
-- Fix the "1 jam lalu" label covering a number on the ruler.
 
 ### 2026-12-25 · Provider names instead of internal IDs
 

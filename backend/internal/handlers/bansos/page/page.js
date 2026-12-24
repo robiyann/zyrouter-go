@@ -32,9 +32,22 @@ async function copy(target, value) {
   const ok = await put(value);
   label.textContent = ok ? 'Tersalin' : 'Gagal'; label.classList.toggle('ok', ok);
   text('#say', ok ? 'Tersalin: ' + value.slice(0, 80) : 'Gagal menyalin');
-  if (ok) { const box = label.getBoundingClientRect(); splash(box.x + box.width / 2, 7); }
+  if (ok) { const box = label.getBoundingClientRect(); splash(box.x + box.width / 2, 5); }
   clearTimeout(label._t); label._t = setTimeout(() => { label.textContent = before; label.classList.remove('ok'); }, 1500);
 }
+
+/* Key tampil tersamar biar nggak ikut ke screenshot; menyalin tetap dapat yang utuh */
+let bare = false;
+const cover = () => bare || !info.key ? info.key : info.key.slice(0, 7) + '•'.repeat(8) + info.key.slice(-4);
+document.addEventListener('copy', (e) => {
+  const picked = String(getSelection());
+  if (!info?.key || bare || !picked.includes(cover())) return;
+  e.clipboardData.setData('text/plain', picked.replaceAll(cover(), info.key)); e.preventDefault();
+});
+$('#peek').onclick = () => {
+  bare = !bare; text('#key', cover()); text('#peek', bare ? 'Tutup' : 'Lihat'); $('#peek').setAttribute('aria-pressed', bare);
+  showSample(); paint(1e9);
+};
 
 /* Contoh pemasangan */
 function samples({ baseUrl, key, models }) {
@@ -55,11 +68,12 @@ function samples({ baseUrl, key, models }) {
 }
 const typed = $('.typed');
 let sample = null, typing = 0, seen = false;
+const done = new Set(); // tiap contoh cuma diketik sekali
 // Yang belum diketik tetap ada tapi tak terlihat, jadi baris nggak loncat.
 function paint(n) {
-  const mine = [info.key, info.baseUrl, info.models[0]?.id].filter(Boolean), out = [], rest = [];
+  const mine = [cover(), info.baseUrl, info.models[0]?.id].filter(Boolean), out = [], rest = [];
   let left = n;
-  for (let s = sample.code; s;) {
+  for (let s = sample.view; s;) {
     let at = s.length, hit = '';
     for (const word of mine) { const i = s.indexOf(word); if (i >= 0 && (i < at || (i === at && word.length > hit.length))) { at = i; hit = word; } }
     for (const [part, tag] of [[s.slice(0, at), 'span'], [hit, 'b']]) {
@@ -75,10 +89,11 @@ function paint(n) {
 }
 function type() {
   cancelAnimationFrame(typing);
-  if (still.matches) return paint(1e9);
+  if (still.matches || done.has(tab)) return paint(1e9);
+  done.add(tab);
   let t = 0;
-  const times = [...sample.code].map((c, i, all) => t += all[i - 1] === '\n' ? 7 : c === ' ' ? .3 : .4 + Math.random() * 1.4);
-  const speed = Math.min(26, 2900 / t), from = performance.now();
+  const times = [...sample.view].map((c, i, all) => t += all[i - 1] === '\n' ? 7 : c === ' ' ? .3 : .4 + Math.random() * 1.4);
+  const speed = Math.min(12, 1300 / t), from = performance.now();
   const step = (now) => {
     const at = (now - from) / speed, n = times.findIndex((x) => x > at);
     paint(n < 0 ? 1e9 : n);
@@ -99,7 +114,7 @@ function dress() {
 }
 function pick(i, focus) {
   const buttons = [...document.querySelectorAll('.tool')], b = buttons[i], before = b.getBoundingClientRect().top;
-  tab = i; sample = samples(info)[i];
+  tab = i; sample = samples(info)[i]; sample.view = sample.code.replaceAll(info.key, cover());
   text('#note', sample.note); text('#full', sample.code);
   $('.code').scrollLeft = 0;
   dress();
@@ -118,7 +133,7 @@ function showSample() {
     b.setAttribute('aria-controls', 'snip'); return b;
   }));
   // Semua contoh ditumpuk tak terlihat, jadi tinggi kotak sama di tiap tab.
-  $('.code').replaceChildren(...all.map(({ code }) => { const g = el('pre', { className: 'ghost', textContent: code }); g.setAttribute('aria-hidden', true); return g; }), typed);
+  $('.code').replaceChildren(...all.map(({ code }) => { const g = el('pre', { className: 'ghost', textContent: code.replaceAll(info.key, cover()) }); g.setAttribute('aria-hidden', true); return g; }), typed);
   cancelAnimationFrame(typing);
   pick(tab); paint(seen || still.matches ? 1e9 : 0);
 }
@@ -146,27 +161,15 @@ function showInfo() {
   document.body.classList.remove('loading'); document.body.classList.toggle('closed', !open);
   if (open) {
     info.models ||= [];
-    text('#key', info.key); text('#base', info.baseUrl + '/v1');
+    text('#key', cover()); text('#base', info.baseUrl + '/v1');
     // Pencarian dan salin semua cuma berguna kalau modelnya banyak.
     $('.search').hidden = info.models.length < 7; $('#all').hidden = info.models.length < 2;
     showModels(); showSample();
   }
-  $('.ruler').replaceChildren(...(info.budget && open ? Array.from({ length: 21 }, (_, i) => {
-    const major = i % 5 === 0, line = el('i', { className: major ? 'maj' : '' }), top = yOf(i * 5) + '%';
-    line.style.top = top;
-    if (!major) return [line];
-    const label = el('span', { textContent: tokens(info.budget * i / 20) }); label.style.top = top; label._p = i * 5;
-    return [line, label];
-  }).flat() : []));
 }
 
-/* Di HP daftar model pindah ke bawah tangki, supaya tinggi air tetap pas satu layar */
-const panel = $('.panel'), phone = matchMedia('(max-width: 640px)');
-function place() {
-  if (phone.matches) $('.body').prepend(panel); else $('.stage').append(panel);
-  dress();
-}
-phone.addEventListener('change', place); place();
+const phone = matchMedia('(max-width: 640px)');
+phone.addEventListener('change', dress);
 addEventListener('resize', markTab);
 document.fonts?.ready.then(markTab);
 
@@ -182,27 +185,22 @@ function showLive(fresh = 0) {
   if (info.status === 'expired' && !info.budget) pct = 0;
   life = open ? 1 + Math.min(.7, Math.log10(1 + live.perMinute) / 10) : 1;
   roll(info.budget ? left : live.used);
-  text('#line', ENDINGS[info.status] || (info.budget ? `token tersisa dari ${tokens(info.budget)}` : 'token udah terpakai, budgetnya tanpa batas'));
-  $('#stats').hidden = !open;
-  $('#ratebox').hidden = !live.perMinute;
+  text('#line', ENDINGS[info.status] || (info.budget ? live.used ? `token tersisa dari ${tokens(info.budget)}` : 'token, belum ada yang kepakai' : 'token udah terpakai, budgetnya tanpa batas'));
+  $('#ratebox').hidden = !open || !live.perMinute; $('#reqbox').hidden = !open || !live.requests;
   text('#rate', tokens(live.perMinute));
   const minutes = info.budget && live.perMinute ? left / live.perMinute : 0;
-  $('#etabox').hidden = !minutes || minutes > 60 * 24 * 60;
+  $('#etabox').hidden = !open || !minutes || minutes > 60 * 24 * 60;
   text('#eta', minutes < 60 ? `${Math.max(1, Math.round(minutes))} menit lagi` : minutes < 2880 ? `${num(minutes / 60, 1)} jam lagi` : `${num(minutes / 1440)} hari lagi`);
   text('#requests', num(live.requests));
-  const was = $('.was'), before = info.budget && live.hourAgo != null ? Math.max(0, info.budget - live.hourAgo) / info.budget * 100 : 0;
-  was.hidden = !open || before - pct < 2;
-  was.style.top = yOf(before) + '%';
-  for (const label of document.querySelectorAll('.ruler span')) label.classList.toggle('off', !was.hidden && Math.abs(label._p - before) < 4);
   showFeed(fresh);
-  if (!phase) for (let i = 0; i < Math.min(fresh, 3); i++) setTimeout(() => drip(W * (.1 + Math.random() * .8), -20, 4), i * 260);
+  if (!phase) for (let i = 0; i < Math.min(fresh, 3); i++) setTimeout(() => drip(box.x + box.w * (.1 + Math.random() * .8), -20, 4), i * 260);
 }
 function ago(s) { return s < 5 ? 'barusan' : s < 60 ? `${s} dtk lalu` : s < 3600 ? `${s / 60 | 0} mnt lalu` : `${s / 3600 | 0} jam lalu`; }
 function showFeed(fresh) {
   $('.feed ul').replaceChildren(...(live.recent.length ? live.recent.map((r, i) => {
     const li = el('li', { className: i < fresh ? 'in' : '' }, el('code', { textContent: r.m }), el('b', {}, tokens(r.t), el('small', { textContent: 'token' })), el('span', { className: 'ago' }));
     li.style.setProperty('--i', i); return li;
-  }) : [el('li', { className: 'none', textContent: 'Belum ada pemakaian baru.' })]));
+  }) : [el('li', { className: 'none' }, 'Belum ada request. Yang masuk bakal muncul di sini.')]));
   showAges();
 }
 function showAges() {
@@ -211,10 +209,10 @@ function showAges() {
 }
 function showClock() {
   $('#timebox').hidden = info.status !== 'active' && info.status !== 'paused';
-  if (!info.expiresAt) { text('#time', 'Sampai habis'); text('#timenote', 'tanpa batas waktu'); return; }
+  if (!info.expiresAt) { text('#timenote', 'Masa aktif'); text('#time', 'Sampai habis'); return; }
   const s = Math.max(0, (Date.parse(info.expiresAt) - Date.now() - clockSkew) / 1000 | 0), days = s / 86400 | 0, two = (n) => String(n | 0).padStart(2, '0');
   text('#time', (days ? `${days} hari ` : '') + `${two(s % 86400 / 3600)}:${two(s % 3600 / 60)}:${two(s % 60)}`);
-  text('#timenote', 'lagi selesai');
+  text('#timenote', 'Ditutup dalam');
   if (!s && info.status === 'active' && !failed && Date.now() - liveAt > 3000) refresh();
 }
 
@@ -261,17 +259,18 @@ async function refresh() {
 function missing() {
   finish();
   info = null; pct = 0; count = null; document.body.className = 'closed';
-  text('#title', 'Bansos nggak ketemu'); text('#message', ''); text('#left', ''); $('#stats').hidden = $('#timebox').hidden = $('.was').hidden = true;
+  text('#title', 'Bansos nggak ketemu'); text('#message', ''); write(''); for (const e of document.querySelectorAll('.facts div')) e.hidden = true;
   text('#line', 'Link ini salah ketik atau bansosnya udah dihapus. Coba minta link barunya ke yang ngasih.');
 }
 
-/* Air: permukaan pegas, tetes, dan pembuka */
-const TOP = 16, BOTTOM = 98.5, yOf = (p) => TOP + (BOTTOM - TOP) * (1 - p / 100), CELL = 8;
+/* Angka adalah tangkinya: air digambar di dalam bentuk angka */
+const CELL = 6, TRACK = -.045, FACE = "'Plus Jakarta Sans',system-ui,sans-serif";
 const canvas = $('canvas'), ctx = canvas.getContext('2d'), numeral = $('#left');
-const WAVES = [[.5, 15, .004, .00045, '#1346a0'], [.75, 11, .0058, -.0006, '#184fb4'], [1, 8, .0076, .0008, '#1c5dd0']];
-let pct = 0, lv = 0, lvSpeed = 0, life = 1, W = innerWidth, H = innerHeight;
+const WAVES = [[.55, .03, 2.2, .0011, '#5b9bff', '#2458c8'], [1, .02, 3.4, -.0016, '#a8d0ff', '#2f6cf0']];
+let pct = 0, lv = 0, lvSpeed = 0, life = 1, label = '';
 let high = [], speed = [], beads = [], rings = [], count = null, shown = 0;
-let phase = '', phaseAt = 0, clock = 0, last = 0, frame = 0, visible = true, drawn = '';
+let phase = '', phaseAt = 0, clock = 0, last = 0, frame = 0, visible = true, sized = '', drawn = '';
+let box = { x: 0, w: 0, top: 0, base: 0, size: 0 };
 
 // Refresh selalu mulai dari atas dengan pembukanya.
 history.scrollRestoration = 'manual';
@@ -283,62 +282,71 @@ function finish(gentle) {
   if (gentle) { document.body.classList.add('opened'); setTimeout(() => document.body.classList.remove('opened'), 2600); return; }
   if (!info) return;
   lv = pct; lvSpeed = 0; high.fill(0); speed.fill(0);
-  if (count) { numeral.textContent = tokens(count.to); shown = count.to; count = null; }
+  if (count) { shown = count.to; write(tokens(shown)); count = null; }
 }
+function write(v) { if (v !== label) numeral.textContent = label = v; }
 function roll(to) {
-  if (still.matches || (!phase && !shown) || !visible) { count = null; shown = to; numeral.textContent = tokens(to); return; }
+  if (still.matches || (!phase && !shown) || !visible) { count = null; shown = to; write(tokens(to)); return; }
   if (to !== (count ? count.to : shown)) count = { from: shown, to, at: phase === 'hang' || phase === 'fall' ? 0 : clock, ms: phase ? 1500 : 900 };
 }
 
-const surface = (x) => yOf(lv) / 100 * H + (high[Math.round(x / CELL)] || 0);
+function glyphs(word, size) {
+  ctx.font = `700 ${size}px ${FACE}`;
+  let x = 0; const out = [...word].map((c) => { const at = x; x += ctx.measureText(c).width + TRACK * size; return [c, at]; });
+  return [out, Math.max(0, x - TRACK * size)];
+}
+// Ukuran dipas sekali untuk angka terlebar, jadi nggak berubah selama menghitung.
+function measure(tank) {
+  const at = numeral.getBoundingClientRect(), wide = Math.max(glyphs('888M', 100)[1], glyphs(count ? tokens(count.to) : label, 100)[1]);
+  const size = Math.min(parseFloat(getComputedStyle(numeral).height) / .8, at.width / wide * 100), top = at.top - tank.top + (at.height - size * .8) / 2;
+  box = { x: at.left - tank.left - size * .04, w: glyphs(label || '888M', size)[1], top: top + size * .04, base: top + size * .76, size };
+}
+const inside = (x) => x > box.x && x < box.x + box.w;
+const surface = (x) => box.base - (box.base - box.top) * (pct ? Math.max(lv, 4) : lv) / 100 * 1.07 + (high[Math.round(x / CELL)] || 0);
 // Dorongan yang jumlahnya nol, jadi riak nggak menambah isi air.
 function disturb(x, force, wide = 3) {
   const c = Math.round(x / CELL);
   for (let i = -wide * 3; i <= wide * 3; i++) if (c + i >= 0 && c + i < speed.length) { const u = i * i / (wide * wide); speed[c + i] += force * (1 - 2 * u) * Math.exp(-u); }
 }
 function drip(x, y, r) { if (!still.matches && visible && beads.length < 60) beads.push({ x, y, vx: 0, vy: 0, r }); }
-function splash(x, force, drops = 5) {
-  if (still.matches || !visible) return;
+function splash(at, force, drops = 5) {
+  if (still.matches || !visible || !pct) return;
+  const x = Math.min(box.x + box.w * .9, Math.max(box.x + box.w * .1, at)), y = surface(x);
   disturb(x, force);
-  const y = surface(x);
-  for (let i = 0; i < drops; i++) beads.push({ x, y: y - 4, vx: (Math.random() - .5) * force * 45, vy: -force * (22 + Math.random() * 34), r: 1.5 + Math.random() * 2.5, spray: true });
+  for (let i = 0; i < drops; i++) beads.push({ x, y: y - 4, vx: (Math.random() - .5) * force * 55, vy: -force * (30 + Math.random() * 45), r: 1.5 + Math.random() * 2.5, spray: true });
 }
 function step(dt) {
-  // Permukaan
   for (let pass = 0; pass < 2; pass++) {
     const n = high.length;
-    for (let i = 0; i < n; i++) speed[i] = (speed[i] + ((high[i - 1] ?? high[i]) + (high[i + 1] ?? high[i]) - 2 * high[i]) * .3 - high[i] * .0012) * .988;
+    for (let i = 0; i < n; i++) speed[i] = (speed[i] + ((high[i - 1] ?? high[i]) + (high[i + 1] ?? high[i]) - 2 * high[i]) * .3 - high[i] * .002) * .986;
     for (let i = 0; i < n; i++) high[i] = (high[i] + speed[i]) * .997;
   }
-  // Tinggi air
   if (phase !== 'hang' && phase !== 'fall') {
     lvSpeed += ((pct - lv) * 16 - lvSpeed * 5.6) * dt; lv = Math.max(0, lv + lvSpeed * dt);
     if (Math.abs(pct - lv) < .02 && Math.abs(lvSpeed) < .02) { lv = pct; lvSpeed = 0; }
   }
-  // Tetes
   beads = beads.filter((b) => {
     if (b.main && phase === 'hang') return true;
-    b.vy += (b.main ? 5200 : 1500) * dt; b.x += b.vx * dt; b.y += b.vy * dt;
-    if (b.main) { if (b.y < H - 6) return true; land(b.x); return false; }
-    if (b.vy < 0 || b.y < surface(b.x)) return b.y < H + 20;
-    disturb(b.x, b.spray ? b.r * .25 : b.r * .8, b.spray ? 1 : 2);
-    if (!b.spray) rings.push({ x: b.x, at: clock, size: 60 });
+    b.vy += (b.main ? 4200 : 1500) * dt; b.x += b.vx * dt; b.y += b.vy * dt;
+    if (b.main) { if (b.y < box.base) return true; land(b.x); return false; }
+    if (b.vy < 0 || !inside(b.x) || b.y < surface(b.x)) return b.y < canvas.clientHeight + 20;
+    disturb(b.x, b.spray ? b.r * .15 : b.r * .5, b.spray ? 1 : 2);
     return false;
   });
-  rings = rings.filter((r) => clock - r.at < 1100);
+  rings = rings.filter((r) => clock - r.at < 1200);
 }
 function land(x) {
   phase = 'rise'; phaseAt = clock; lv = 0; lvSpeed = 0;
-  if (count) count.at = clock;
-  disturb(x, 30, 9); splash(x, 13, 14);
-  rings.push({ x, at: clock, size: W * .5 });
+  if (count) { count.at = clock; write('0'); }
+  disturb(x, box.size * .05, 7); splash(x, 11, 16);
+  rings.push({ x, at: clock, size: box.size * 1.9 });
 }
 function open() {
   if (phase === 'hang') {
     let main = beads.find((b) => b.main);
-    if (!main) { phaseAt = clock; beads.push(main = { x: W / 2, y: H * .3, vx: 0, vy: 0, r: 0, main: true }); }
+    if (!main) { phaseAt = clock; beads.push(main = { vx: 0, vy: 0, r: 0, main: true }); }
     const age = clock - phaseAt, grow = Math.min(1, age / 450);
-    main.x = W / 2; main.y = H * .3;
+    main.x = box.x + box.w / 2; main.y = Math.max(40, box.top - box.size * .35);
     main.r = 12 * (1 - (1 - grow) ** 3) + Math.sin(age / 260) * 1.2 * grow;
     if (info && age > 650) phase = 'fall';
   } else if (phase === 'rise' && clock - phaseAt > 700) finish(true);
@@ -352,14 +360,34 @@ function bead({ x, y, vy, r, main }) {
   const g = ctx.createLinearGradient(x, y - r * 2, x, y + r);
   g.addColorStop(0, '#d8e8ff'); g.addColorStop(1, '#2f78ee'); ctx.fillStyle = g; ctx.fill();
 }
+const mask = document.createElement('canvas');
+let masked = '';
+// Bentuk angka digambar sekali per nilai; destination-in lalu membuang air di luar bentuknya.
+function shape(d) {
+  const key = [label, box.size, d, document.fonts?.status].join(), pad = box.size * .1, w = box.w + pad * 2, h = box.size * 1.1;
+  if (key !== masked) {
+    masked = key; mask.width = Math.ceil(w * d); mask.height = Math.ceil(h * d);
+    const m = mask.getContext('2d'); m.scale(d, d); m.font = `700 ${box.size}px ${FACE}`;
+    for (const [c, x] of glyphs(label, box.size)[0]) m.fillText(c, pad + x, box.size * .8);
+  }
+  ctx.globalCompositeOperation = 'destination-in';
+  ctx.drawImage(mask, box.x - pad, box.base - box.size * .8, mask.width / d, mask.height / d);
+  ctx.globalCompositeOperation = 'destination-over'; ctx.fillStyle = '#465b92';
+  for (const [c, x] of glyphs(label, box.size)[0]) ctx.fillText(c, box.x + x, box.base);
+  ctx.globalCompositeOperation = 'source-over';
+}
 function draw(t) {
   frame = visible ? requestAnimationFrame(draw) : 0;
-  const w = canvas.clientWidth, h = canvas.clientHeight, d = Math.min(devicePixelRatio, 2), size = `${w} ${h} ${d}`, resized = drawn !== size;
+  const tank = canvas.getBoundingClientRect(), w = canvas.clientWidth, h = canvas.clientHeight, d = Math.min(devicePixelRatio, 2);
   const calm = !phase && !count && !beads.length && !rings.length && lv === pct && !speed.some((v) => Math.abs(v) > .02);
-  if (!resized && (still.matches ? lv === pct : calm && t - last < 32)) return;
-  const passed = Math.min(64, t - last); last = t; W = w; H = h;
-  if (resized) {
-    drawn = size; canvas.width = Math.round(w * d); canvas.height = Math.round(h * d);
+  if (calm && t - last < 32) return;
+  const passed = Math.min(64, t - last); last = t;
+  measure(tank);
+  const now = [w, h, d, label, pct, box.x, box.top, box.size, document.fonts?.status].join();
+  if (still.matches && now === drawn) return;
+  drawn = now;
+  if (sized !== `${w} ${h} ${d}`) {
+    sized = `${w} ${h} ${d}`; canvas.width = Math.round(w * d); canvas.height = Math.round(h * d);
     const n = Math.ceil(w / CELL) + 2; high = Array.from({ length: n }, (_, i) => high[i] || 0); speed = Array.from({ length: n }, (_, i) => speed[i] || 0);
   }
   if (still.matches) lv = pct;
@@ -369,52 +397,48 @@ function draw(t) {
   }
   if (count?.at) {
     const p = Math.min(1, (clock - count.at) / count.ms), ease = 1 - (1 - p) ** 4;
-    shown = p < 1 ? count.from + (count.to - count.from) * ease : count.to; numeral.textContent = tokens(shown);
+    shown = p < 1 ? count.from + (count.to - count.from) * ease : count.to; write(tokens(shown));
     if (p === 1) count = null;
+    box.w = glyphs(label, box.size)[1];
   }
   ctx.setTransform(d, 0, 0, d, 0, 0); ctx.clearRect(0, 0, w, h);
-  const base = yOf(lv) / 100 * h + (pct ? 0 : (1 - Math.min(1, lv / 2)) * h * .05), wet = phase !== 'hang' && phase !== 'fall' && info && base < h + 12;
-  if (wet) WAVES.forEach(([alpha, amp, k, pace, color], i) => {
-    const rough = amp * life * Math.min(1, lv / 8), edge = (x) => base + (i - 2) * 9 + Math.sin(x * k + clock * pace) * rough + Math.sin(x * k * 2.4 + clock * pace * 1.8) * rough * .35 + (high[x / CELL] || 0) * (.4 + i * .3);
-    const g = ctx.createLinearGradient(0, base - 20, 0, h);
-    g.addColorStop(0, color); g.addColorStop(.45, '#0f3c92'); g.addColorStop(1, '#050b1f');
-    ctx.globalAlpha = alpha; ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(0, h);
-    for (let x = 0; x <= w + CELL; x += CELL) ctx.lineTo(x, edge(x));
-    ctx.lineTo(w + CELL, h); ctx.fill();
-    if (i < 2) return;
-    ctx.globalAlpha = .7; ctx.strokeStyle = '#b9d7ff'; ctx.lineWidth = 1.5; ctx.beginPath();
-    for (let x = 0; x <= w + CELL; x += CELL) ctx.lineTo(x, edge(x));
-    ctx.stroke();
-  });
+  if (label && phase !== 'hang' && phase !== 'fall') {
+    const from = Math.floor(box.x / CELL - 1) * CELL, to = box.x + box.w + CELL * 2, { size } = box;
+    if (pct || lv > .05) for (const [alpha, amp, k, pace, light, deep] of WAVES) {
+      const g = ctx.createLinearGradient(0, surface(0) - high[0], 0, box.base + size * .1);
+      g.addColorStop(0, light); g.addColorStop(.3, '#4d8dfb'); g.addColorStop(1, deep);
+      ctx.globalAlpha = alpha; ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(from, h);
+      for (let x = from; x <= to; x += CELL) ctx.lineTo(x, surface(x) - (alpha < 1 ? size * .035 : 0) + Math.sin(x / size * k + clock * pace) * size * amp * life);
+      ctx.lineTo(to, h); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    shape(d);
+  }
   for (const r of rings) {
-    const p = (clock - r.at) / 1100, wide = r.size * (1 - (1 - p) ** 3);
-    ctx.globalAlpha = (1 - p) * .5; ctx.strokeStyle = '#b9d7ff'; ctx.lineWidth = 1.5;
-    for (const k of [1, .6]) { ctx.beginPath(); ctx.ellipse(r.x, surface(r.x) + 6, wide * k, wide * k * .09, 0, 0, Math.PI * 2); ctx.stroke(); }
+    const p = (clock - r.at) / 1200, wide = r.size * (1 - (1 - p) ** 3);
+    ctx.globalAlpha = (1 - p) * .6; ctx.strokeStyle = '#8cbcff'; ctx.lineWidth = 1.5;
+    for (const k of [1, .6]) { ctx.beginPath(); ctx.ellipse(r.x, box.base + box.size * .05, wide * k, wide * k * .08, 0, 0, Math.PI * 2); ctx.stroke(); }
   }
   ctx.globalAlpha = 1; beads.forEach(bead);
-  const bob = high[Math.round(w * .2 / CELL)] || 0;
-  numeral.style.translate = Math.abs(bob) > .3 ? `0 ${Math.max(-14, Math.min(14, bob * .5)).toFixed(1)}px` : '';
 }
 new IntersectionObserver(([e]) => {
   visible = e.isIntersecting;
-  if (!visible) { finish(); if (count) { shown = count.to; numeral.textContent = tokens(shown); count = null; } }
+  if (!visible) { finish(); if (count) { shown = count.to; write(tokens(shown)); count = null; } }
   else if (!frame) { last = performance.now(); frame = requestAnimationFrame(draw); }
 }).observe($('.tank'));
 
 let pointer = null;
+const spot = (e) => { const at = canvas.getBoundingClientRect(); return { x: e.clientX - at.x, y: e.clientY - at.y }; };
 $('.tank').addEventListener('pointermove', (e) => {
   if (e.pointerType !== 'mouse' || still.matches || phase) return;
-  const box = canvas.getBoundingClientRect(), x = e.clientX - box.x, y = e.clientY - box.y;
-  if (pointer) {
-    const near = Math.exp(-Math.abs(y - surface(x)) / 110), push = Math.min(40, Math.hypot(x - pointer.x, y - pointer.y));
-    if (near > .05) disturb(x, (y >= pointer.y ? 1 : -1) * push * near * .045, 2);
-  }
+  const { x, y } = spot(e);
+  if (pointer && inside(x) && y > box.top - 40 && y < box.base + 40) disturb(x, (y >= pointer.y ? 1 : -1) * Math.min(40, Math.hypot(x - pointer.x, y - pointer.y)) * .035, 2);
   pointer = { x, y };
 });
 $('.tank').addEventListener('click', (e) => {
-  if (e.target.closest('button,input,code,.panel') || phase || !info || !pct) return;
-  const box = canvas.getBoundingClientRect(), x = e.clientX - box.x, y = e.clientY - box.y;
-  if (y < surface(x) - 10) drip(x, y, 7); else splash(x, 5, 4);
+  const { x, y } = spot(e);
+  if (e.target.closest('.card') || phase || !info || !inside(x)) return;
+  if (y < surface(x) - 10) drip(x, y, 7); else splash(x, 4, 4);
 });
 
 $('.search').oninput = showModels;
