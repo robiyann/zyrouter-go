@@ -18,7 +18,7 @@ func TestModelAliasMetadataSurvivesBackupRoundTrip(t *testing.T) {
 	if err := repo.DeleteModelAlias("fast-chat"); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.ImportDB(backup); err != nil {
+	if _, err := repo.ImportDB(backup); err != nil {
 		t.Fatal(err)
 	}
 	restored, err := repo.GetModelAliasRecord("fast-chat")

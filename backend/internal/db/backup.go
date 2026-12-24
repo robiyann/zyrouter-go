@@ -11,18 +11,20 @@ import (
 
 // DatabaseBackup matches the exact 9router exportDb/importDb JSON schema.
 type DatabaseBackup struct {
-	Settings            *SettingsData        `json:"settings,omitempty"`
-	ProviderConnections []map[string]any     `json:"providerConnections"`
-	ProviderNodes       []map[string]any     `json:"providerNodes"`
-	ProxyPools          []map[string]any     `json:"proxyPools"`
-	APIKeys             []map[string]any     `json:"apiKeys"`
-	Combos              []map[string]any     `json:"combos"`
-	ModelAliases        map[string]any       `json:"modelAliases"`
-	ModelAliasRecords   []*models.ModelAlias `json:"modelAliasRecords,omitempty"`
-	CustomModels        []CustomModelEntry   `json:"customModels"`
-	ProviderPrefixes    map[string]string    `json:"providerPrefixes,omitempty"`
-	MitmAlias           map[string]any       `json:"mitmAlias,omitempty"`
-	Pricing             map[string]any       `json:"pricing,omitempty"`
+	Settings            *SettingsData         `json:"settings,omitempty"`
+	ProviderConnections []map[string]any      `json:"providerConnections"`
+	ProviderNodes       []map[string]any      `json:"providerNodes"`
+	ProxyPools          []map[string]any      `json:"proxyPools"`
+	APIKeys             []map[string]any      `json:"apiKeys"`
+	AccountTypes        []*models.AccountType `json:"accountTypes,omitempty"`
+	AccountTypeModels   map[string][]string   `json:"accountTypeModels,omitempty"`
+	Combos              []map[string]any      `json:"combos"`
+	ModelAliases        map[string]any        `json:"modelAliases"`
+	ModelAliasRecords   []*models.ModelAlias  `json:"modelAliasRecords,omitempty"`
+	CustomModels        []CustomModelEntry    `json:"customModels"`
+	ProviderPrefixes    map[string]string     `json:"providerPrefixes,omitempty"`
+	MitmAlias           map[string]any        `json:"mitmAlias,omitempty"`
+	Pricing             map[string]any        `json:"pricing,omitempty"`
 }
 
 // ExportDB exports the complete SQLite database matching 9router's backup payload.
@@ -119,32 +121,9 @@ func (r *Repo) ExportDB() (*DatabaseBackup, error) {
 		}
 	}
 
-	// 5. API Keys
-	if rows, err := r.db.Query("SELECT id, key, name, restrictions, isActive, createdAt FROM apiKeys"); err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var id, key, createdAt string
-			var name, restrictions *string
-			var isActive int
-			if err := rows.Scan(&id, &key, &name, &restrictions, &isActive, &createdAt); err == nil {
-				entry := map[string]any{
-					"id":        id,
-					"key":       key,
-					"isActive":  isActive == 1,
-					"createdAt": createdAt,
-				}
-				if name != nil {
-					entry["name"] = *name
-				}
-				if restrictions != nil && *restrictions != "" {
-					var rObj any
-					if json.Unmarshal([]byte(*restrictions), &rObj) == nil {
-						entry["restrictions"] = rObj
-					}
-				}
-				out.APIKeys = append(out.APIKeys, entry)
-			}
-		}
+	// 5. API Keys and the account types that decide what they may access
+	if err := r.exportAPIKeys(out); err != nil {
+		return nil, err
 	}
 
 	// 6. Combos
@@ -215,14 +194,18 @@ func (r *Repo) ExportDB() (*DatabaseBackup, error) {
 }
 
 // ImportDB atomically restores a complete 9router/Zyrouter backup JSON into SQLite.
-func (r *Repo) ImportDB(backup *DatabaseBackup) error {
+func (r *Repo) ImportDB(backup *DatabaseBackup) (*ImportSummary, error) {
 	if backup == nil {
-		return fmt.Errorf("empty backup payload")
+		return nil, fmt.Errorf("empty backup payload")
+	}
+	apiKeys, summary, err := r.prepareAPIKeyImport(backup.APIKeys)
+	if err != nil {
+		return nil, err
 	}
 
 	tx, err := r.db.Begin()
 	if err != nil {
-		return fmt.Errorf("begin transaction: %w", err)
+		return nil, fmt.Errorf("begin transaction: %w", err)
 	}
 	defer tx.Rollback()
 
@@ -230,11 +213,11 @@ func (r *Repo) ImportDB(backup *DatabaseBackup) error {
 	tables := []string{"providerConnections", "providerNodes", "proxyPools", "apiKeys", "combos", "modelAliases", "kv"}
 	for _, t := range tables {
 		if _, err := tx.Exec("DELETE FROM " + t); err != nil {
-			return fmt.Errorf("wipe table %s: %w", t, err)
+			return nil, fmt.Errorf("wipe table %s: %w", t, err)
 		}
 	}
 	if _, err := tx.Exec(`DELETE FROM _meta WHERE key = ?`, legacyAPIKeyMigrationMetaKey); err != nil {
-		return fmt.Errorf("reset api key migration marker: %w", err)
+		return nil, fmt.Errorf("reset api key migration marker: %w", err)
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339)
@@ -245,7 +228,7 @@ func (r *Repo) ImportDB(backup *DatabaseBackup) error {
 		_, err := tx.Exec(`INSERT INTO settings(id, data) VALUES(1, ?)
 			ON CONFLICT(id) DO UPDATE SET data = excluded.data`, string(b))
 		if err != nil {
-			return fmt.Errorf("restore settings: %w", err)
+			return nil, fmt.Errorf("restore settings: %w", err)
 		}
 	}
 
@@ -300,7 +283,7 @@ func (r *Repo) ImportDB(backup *DatabaseBackup) error {
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			id, provider, authType, name, email, priority, isActive, string(dataBytes), cCreatedAt, cUpdatedAt)
 		if err != nil {
-			return fmt.Errorf("restore providerConnection %s: %w", id, err)
+			return nil, fmt.Errorf("restore providerConnection %s: %w", id, err)
 		}
 	}
 
@@ -329,7 +312,7 @@ func (r *Repo) ImportDB(backup *DatabaseBackup) error {
 		_, err := tx.Exec(`INSERT INTO providerNodes (id, type, name, data, createdAt, updatedAt)
 			VALUES (?, ?, ?, ?, ?, ?)`, id, nodeType, name, string(dataBytes), nCreatedAt, nUpdatedAt)
 		if err != nil {
-			return fmt.Errorf("restore providerNode %s: %w", id, err)
+			return nil, fmt.Errorf("restore providerNode %s: %w", id, err)
 		}
 	}
 
@@ -364,40 +347,16 @@ func (r *Repo) ImportDB(backup *DatabaseBackup) error {
 		_, err := tx.Exec(`INSERT INTO proxyPools (id, isActive, testStatus, data, createdAt, updatedAt)
 			VALUES (?, ?, ?, ?, ?, ?)`, id, isActive, testStatus, string(dataBytes), pCreatedAt, pUpdatedAt)
 		if err != nil {
-			return fmt.Errorf("restore proxyPool %s: %w", id, err)
+			return nil, fmt.Errorf("restore proxyPool %s: %w", id, err)
 		}
 	}
 
-	// 6. API Keys
-	for _, k := range backup.APIKeys {
-		id, _ := k["id"].(string)
-		key, _ := k["key"].(string)
-		if id == "" || key == "" {
-			continue
-		}
-		var name *string
-		if n, ok := k["name"].(string); ok && n != "" {
-			name = &n
-		}
-		var restrictions *string
-		if rObj, ok := k["restrictions"]; ok {
-			rBytes, _ := json.Marshal(rObj)
-			rStr := string(rBytes)
-			restrictions = &rStr
-		}
-		isActive := 1
-		if ia, ok := k["isActive"].(bool); ok && !ia {
-			isActive = 0
-		}
-		kCreatedAt, _ := k["createdAt"].(string)
-		if kCreatedAt == "" {
-			kCreatedAt = now
-		}
-		_, err := tx.Exec(`INSERT INTO apiKeys (id, key, name, restrictions, isActive, createdAt, accountTypeId)
-			VALUES (?, ?, ?, ?, ?, ?, 'administrator')`, id, key, name, restrictions, isActive, kCreatedAt)
-		if err != nil {
-			return fmt.Errorf("restore apiKey %s: %w", id, err)
-		}
+	// 6. Account types and API keys
+	if err := importAccountTypes(tx, backup, now); err != nil {
+		return nil, err
+	}
+	if err := insertImportedAPIKeys(tx, apiKeys, now); err != nil {
+		return nil, err
 	}
 
 	// 7. Combos
@@ -423,7 +382,7 @@ func (r *Repo) ImportDB(backup *DatabaseBackup) error {
 		_, err := tx.Exec(`INSERT INTO combos (id, name, strategy, models, createdAt, updatedAt)
 			VALUES (?, ?, ?, ?, ?, ?)`, id, name, strategy, string(modelsBytes), cCreatedAt, cUpdatedAt)
 		if err != nil {
-			return fmt.Errorf("restore combo %s: %w", id, err)
+			return nil, fmt.Errorf("restore combo %s: %w", id, err)
 		}
 	}
 
@@ -457,7 +416,7 @@ func (r *Repo) ImportDB(backup *DatabaseBackup) error {
 			ON CONFLICT(alias) DO UPDATE SET provider=excluded.provider, upstreamModel=excluded.upstreamModel, connectionId=excluded.connectionId, isActive=excluded.isActive, capabilities=excluded.capabilities, systemPrompt=excluded.systemPrompt, systemPromptMode=excluded.systemPromptMode, updatedAt=excluded.updatedAt`,
 			item.ID, item.Alias, item.Provider, item.UpstreamModel, item.ConnectionID, isActive, string(capabilities), item.SystemPrompt, promptMode, createdAt, updatedAt)
 		if err != nil {
-			return fmt.Errorf("restore model alias %s: %w", item.Alias, err)
+			return nil, fmt.Errorf("restore model alias %s: %w", item.Alias, err)
 		}
 	}
 	for _, cm := range backup.CustomModels {
@@ -479,14 +438,14 @@ func (r *Repo) ImportDB(backup *DatabaseBackup) error {
 	}
 
 	if err := tx.Commit(); err != nil {
-		return err
+		return nil, err
 	}
 	r.InvalidateSettingsCache()
 	if err := migrateModelAliasesFromKV(r.db); err != nil {
-		return fmt.Errorf("migrate imported model aliases: %w", err)
+		return nil, fmt.Errorf("migrate imported model aliases: %w", err)
 	}
 	if _, err := MigrateLegacyGatewayKeys(r.db); err != nil {
-		return fmt.Errorf("migrate imported api keys: %w", err)
+		return nil, fmt.Errorf("migrate imported api keys: %w", err)
 	}
-	return nil
+	return summary, nil
 }

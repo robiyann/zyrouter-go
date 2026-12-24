@@ -2642,9 +2642,10 @@ func (h *AdminHandler) HandleImportDatabase(w http.ResponseWriter, r *http.Reque
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid backup JSON payload: "+err.Error())
 		return
 	}
-	if err := h.repo.ImportDB(&backup); err != nil {
+	summary, err := h.repo.ImportDB(&backup)
+	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to restore database: "+err.Error())
 		return
 	}
-	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"success": true, "message": "Database restored successfully"})
+	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"success": true, "message": "Database restored successfully", "summary": summary})
 }
