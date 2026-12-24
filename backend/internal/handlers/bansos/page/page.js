@@ -23,7 +23,7 @@ async function put(value) {
   try { await navigator.clipboard.writeText(value); return true; } catch { /* browser bawaan aplikasi */ }
   const area = el('textarea', { value, readOnly: true });
   area.style.cssText = 'position:fixed;top:0;opacity:0;font-size:16px';
-  ($('dialog[open]') || document.body).append(area); area.select(); area.setSelectionRange(0, value.length);
+  document.body.append(area); area.select(); area.setSelectionRange(0, value.length);
   let ok = false; try { ok = document.execCommand('copy'); } catch { /* tetap gagal */ }
   area.remove(); return ok;
 }
@@ -46,7 +46,7 @@ function samples({ baseUrl, key, models }) {
     provider: { bansos: { npm: '@ai-sdk/openai-compatible', name: 'Bansos', options: { baseURL: baseUrl + '/v1', apiKey: key }, models: { [model]: {} } } },
   };
   return [
-    { name: 'OpenCode', note: 'opencode.json di folder project', code: JSON.stringify(opencode, null, 2) },
+    { name: 'OpenCode', note: 'Isi file opencode.json', code: JSON.stringify(opencode, null, 2) },
     { name: 'Claude Code', note: 'Jalankan di terminal.', code: `export ANTHROPIC_BASE_URL="${baseUrl}"\nexport ANTHROPIC_AUTH_TOKEN="${key}"\nexport ANTHROPIC_MODEL="${model}"\n\nclaude` },
     { name: 'Cursor', note: 'Buka Settings > Models > OpenAI API Key.', code: `API key    ${key}\nBase URL   ${baseUrl}/v1\nModel      ${model}` },
     { name: 'Python', note: 'Butuh paket openai.', code: `from openai import OpenAI\n\nclient = OpenAI(\n    base_url="${baseUrl}/v1",\n    api_key="${key}",\n)\nr = client.chat.completions.create(\n    model="${model}",\n    messages=[{"role": "user", "content": "Halo"}],\n)\nprint(r.choices[0].message.content)` },
@@ -146,9 +146,11 @@ function showInfo() {
   document.body.classList.remove('loading'); document.body.classList.toggle('closed', !open);
   if (open) {
     info.models ||= [];
-    text('#key', info.key); text('#base', info.baseUrl + '/v1'); text('#count', info.models.length + ' model');
+    text('#key', info.key); text('#base', info.baseUrl + '/v1');
+    // Pencarian dan salin semua cuma berguna kalau modelnya banyak.
+    $('.search').hidden = info.models.length < 7; $('#all').hidden = info.models.length < 2;
     showModels(); showSample();
-  } else if (sheet.open) sheet.close();
+  }
   $('.ruler').replaceChildren(...(info.budget && open ? Array.from({ length: 21 }, (_, i) => {
     const major = i % 5 === 0, line = el('i', { className: major ? 'maj' : '' }), top = yOf(i * 5) + '%';
     line.style.top = top;
@@ -158,31 +160,15 @@ function showInfo() {
   }).flat() : []));
 }
 
-/* Lembaran model di HP */
-const sheet = $('#sheet'), grip = $('#closesheet'), panel = $('.panel'), phone = matchMedia('(max-width: 640px)');
+/* Di HP daftar model pindah ke bawah tangki, supaya tinggi air tetap pas satu layar */
+const panel = $('.panel'), phone = matchMedia('(max-width: 640px)');
 function place() {
-  if (phone.matches) sheet.append(panel); else { if (sheet.open) sheet.close(); $('.stage').append(panel); }
+  if (phone.matches) $('.body').prepend(panel); else $('.stage').append(panel);
   dress();
 }
 phone.addEventListener('change', place); place();
 addEventListener('resize', markTab);
 document.fonts?.ready.then(markTab);
-$('#opensheet').onclick = () => sheet.showModal();
-sheet.onclick = (e) => { if (e.target === sheet && e.clientY < sheet.getBoundingClientRect().top) sheet.close(); };
-let grab = null;
-grip.onclick = () => { if (!grip._moved) sheet.close(); };
-grip.onpointerdown = (e) => { grab = { y: e.clientY, t: e.timeStamp }; grip._moved = false; grip.setPointerCapture(e.pointerId); };
-grip.onpointermove = (e) => {
-  if (!grab) return;
-  const dy = Math.max(0, e.clientY - grab.y);
-  if (dy > 6) { grip._moved = true; sheet.classList.add('drag'); sheet.style.translate = `0 ${dy}px`; }
-};
-grip.onpointerup = grip.onpointercancel = (e) => {
-  if (!grab) return;
-  const dy = e.clientY - grab.y, fast = dy / (e.timeStamp - grab.t) > .5; grab = null;
-  sheet.classList.remove('drag'); sheet.style.translate = '';
-  if (e.type === 'pointerup' && (dy > 110 || (dy > 24 && fast))) sheet.close();
-};
 
 /* Angka yang bergerak */
 const ENDINGS = {
@@ -273,7 +259,7 @@ async function refresh() {
   clearTimeout(timer); timer = setTimeout(refresh, slow && info ? SLOW : POLL);
 }
 function missing() {
-  finish(); if (sheet.open) sheet.close();
+  finish();
   info = null; pct = 0; count = null; document.body.className = 'closed';
   text('#title', 'Bansos nggak ketemu'); text('#message', ''); text('#left', ''); $('#stats').hidden = $('#timebox').hidden = $('.was').hidden = true;
   text('#line', 'Link ini salah ketik atau bansosnya udah dihapus. Coba minta link barunya ke yang ngasih.');
