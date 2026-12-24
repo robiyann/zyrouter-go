@@ -214,7 +214,7 @@ function showLive(fresh = 0) {
 function ago(s) { return s < 5 ? 'barusan' : s < 60 ? `${s} dtk lalu` : s < 3600 ? `${s / 60 | 0} mnt lalu` : `${s / 3600 | 0} jam lalu`; }
 function showFeed(fresh) {
   $('.feed ul').replaceChildren(...(live.recent.length ? live.recent.map((r, i) => {
-    const li = el('li', { className: i < fresh ? 'in' : '' }, el('code', { textContent: r.m }), el('span', { textContent: `${tokens(r.t)} token` }), el('span', { className: 'ago' }));
+    const li = el('li', { className: i < fresh ? 'in' : '' }, el('code', { textContent: r.m }), el('b', {}, tokens(r.t), el('small', { textContent: 'token' })), el('span', { className: 'ago' }));
     li.style.setProperty('--i', i); return li;
   }) : [el('li', { className: 'none', textContent: 'Belum ada pemakaian baru.' })]));
   showAges();

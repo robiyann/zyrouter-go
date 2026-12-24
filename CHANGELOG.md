@@ -6,6 +6,7 @@
 - The water reacts to the cursor, taps, copied keys, and new usage.
 - Phones get their own layout: a full-screen tank, one card with the key, base URL, and models, and the model list in a sheet that can be dragged away. "Cara pasang" is a list of tools, and the sample opens under the chosen one.
 - "Cara pasang" types its samples and now starts with OpenCode. Copying always takes the full sample.
+- "Baru aja dipakai" is a card, and new usage lights up as it slides in.
 - "Reduce motion" shows everything at once. The page is still one shared copy under 15 KB.
 - Fix the "1 jam lalu" label covering a number on the ruler.
 
