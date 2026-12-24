@@ -16,7 +16,7 @@
 .mlab-step-caption,
 .mlab-model-badge-provider {
   text-transform: none !important;
-  letter-spacing: -0.005em !important;
+  letter-spacing: 0 !important;
   font-family: var(--sans) !important;
   font-size: var(--text-xs) !important;
   font-weight: 600 !important;
@@ -143,7 +143,9 @@ select:focus {
 
 /* The wrapper draws the field, so the inner input must not draw a second one. */
 .mlab-search-wrap input,
-.mlab-search-wrap input:focus {
+.mlab-search-wrap input:focus,
+.mlab-composer textarea,
+.mlab-composer textarea:focus {
   border: 0 !important;
   background: transparent !important;
   box-shadow: none !important;
@@ -315,3 +317,110 @@ select:focus {
   .usage-recent-card.is-loading::before,
   .paginated-surface.is-loading::before { animation: none !important; }
 }
+
+/* ==========================================================================
+   12. One type and control system
+   Sans for everything people read, mono only for IDs, code and logs.
+   Controls have two heights: 38px on a page, 30px inside a table or toolbar.
+   ========================================================================== */
+
+/* Plus Jakarta Sans has a narrow space, which makes words run together at 12-13px. */
+body, button, input, select, textarea { word-spacing: 0.08em; }
+code, pre, kbd, .mono, .model-id-code, .id-text, .table-cell-mono { word-spacing: 0; }
+
+input:not([type="checkbox"]):not([type="radio"]),
+select, textarea,
+.table-badge, .status-pill, .stat-chip-pill, .micro-badge, .provider-cat-badge,
+.alias-page-btn, .model-test-btn, .mlab-paste-button, .mlab-model-badge-provider,
+.mlab-status-indicator, .mlab-status-text, .mlab-enter-hint, .mlab-message-meta,
+.mlab-tune-footer, .mlab-tune-charcount, .ib-status, .appearance-kicker, .mlab-step-caption,
+.usage-metric-footer, .aliases-pagination-bar, .api-keys-pagination {
+  font-family: var(--sans);
+  text-transform: none;
+  letter-spacing: 0;
+}
+.kicker, .stat-kicker, .stat-card-kicker, .appearance-kicker { color: var(--muted) !important; }
+
+.table-badge, .status-pill, .provider-cat-badge {
+  font-weight: 500 !important;
+  line-height: 16px;
+  padding: 2px 9px !important;
+  border-radius: var(--radius-pill) !important;
+}
+
+.danger-button { min-height: 0; height: 38px; padding: 0 14px; font-size: 13px; font-weight: 500; }
+.data-table .secondary-button,
+.data-table .solid-button,
+.data-table .danger-button,
+.aliases-toolbar-card .danger-button,
+.aliases-pagination-bar .alias-page-btn,
+.api-keys-pagination .alias-page-btn,
+.mlab-paste-button {
+  height: 30px;
+  min-height: 0;
+  padding: 0 11px;
+  border-radius: 8px;
+  font: 500 12px var(--sans);
+  white-space: nowrap;
+}
+.data-table .danger-button { background: transparent; border-color: transparent; }
+.data-table .danger-button:hover:not(:disabled) { background: var(--red-dim); border-color: var(--danger-border); color: var(--danger-text); box-shadow: none; transform: none; }
+.table-cell-actions > * + * { margin-left: 4px; }
+.solid-button .material-symbols-outlined,
+.secondary-button .material-symbols-outlined,
+.danger-button .material-symbols-outlined,
+.mlab-paste-button .material-symbols-outlined { font-size: 16px; }
+
+.data-table { min-width: 0; font-size: 13px; }
+.data-table td { font-size: 13px; padding: 10px 16px !important; line-height: 1.45; }
+.data-table td small, .data-table td .cell-note { font-size: 12px; color: var(--muted); }
+.data-table td strong { font-weight: 600; font-size: 13px; }
+.data-table th { font-weight: 500 !important; letter-spacing: 0; }
+.data-table th.table-cell-actions { text-align: right; }
+.data-table input[type="checkbox"] { vertical-align: middle; }
+
+/* IDs in tables are plain text: the font already says "identifier". */
+.id-cell { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; max-width: 100%; }
+.id-text, .data-table .model-id-code {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: 500 13px/1.45 var(--mono);
+  color: var(--text-bright);
+  overflow-wrap: anywhere;
+}
+.id-text.is-quiet { font-weight: 400; color: var(--text); }
+.data-table .ctx-size { font-size: 13px; color: var(--text); }
+.model-copy-btn { display: inline-grid; place-items: center; width: 26px; height: 26px; padding: 0; border-radius: 6px; }
+.model-copy-btn:hover { background: var(--glass-pill-hover); }
+.model-copy-btn .material-symbols-outlined { font-size: 15px; }
+.policy-text {
+  display: -webkit-box;
+  max-width: 340px;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* A footer or filter inside a card is a row of that card, not another card. */
+.data-table-container > .aliases-pagination-bar,
+.usage-recent-card .aliases-pagination-bar {
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+.usage-recent-card > .data-table-container { border: 0 !important; border-radius: 0 !important; background: none !important; box-shadow: none !important; margin: 0; backdrop-filter: none; -webkit-backdrop-filter: none; }
+.card > .api-key-filters { margin: 12px 0 0; padding: 12px 0 0; border: 0; border-top: 1px solid var(--line-subtle); border-radius: 0; background: none; box-shadow: none; }
+.usage-metric-card::before { display: none; }
+
+/* Result of a live alias test, shown on the button itself. */
+.data-table .model-test-btn.testing { background: var(--accent-dim); border-color: var(--accent-border); color: var(--accent-text); }
+.data-table .model-test-btn.ok { background: var(--emerald-dim); border-color: var(--lime-border); color: var(--emerald); }
+.data-table .model-test-btn.error { background: var(--red-dim); border-color: var(--danger-border); color: var(--danger-text); }
+.branding-preview:not([src]), .branding-preview[src=""] { display: none; }
+.prov-modal-card.policy-builder-form { padding: 0; gap: 0; }

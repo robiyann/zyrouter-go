@@ -1,5 +1,13 @@
 # Zyrouter Unified Changelog
 
+### 2026-12-25 · One type scale and real phone layouts
+
+- Text uses one scale with a 12px minimum. About 150 inline sizes of 7-11px are gone. Labels are in sentence case, and the code font is only used for IDs, code, and logs.
+- Buttons in a row now share one height. The alias table has its own Provider, Upstream model, and Context columns, and the API key table lists limits as text instead of JSON.
+- On phones and tablets, table rows become cards, so nothing has to be scrolled sideways. The Access tabs no longer make the page wider than the screen.
+- Model Labs on phones: the chat fills the screen with the message field above the tab bar, and the bench and custom model forms use the full width.
+- Fix the copy button next to an alias, which did nothing.
+
 ### 2026-12-25 · Real context sizes for every model
 
 - `/v1/models` publishes the context size reported by the provider. When the provider reports none, the model is looked up in the OpenRouter and models.dev catalogs, including variants such as `-high`, `-FP8`, and dated builds. The catalogs are read once a day; `MODEL_CATALOG=off` disables this.

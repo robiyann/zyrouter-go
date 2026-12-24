@@ -88,7 +88,7 @@ html[data-theme="light"] .zy-hero-stage {
 }
 
 .zy-hero-slo-val.is-empty {
-  font-size: 26px;
+  font-size: 24px;
   color: var(--muted);
 }
 
@@ -125,7 +125,7 @@ html[data-theme="light"] .zy-hero-stage {
 }
 
 .zy-hero-kpi-val {
-  font-size: 19px;
+  font-size: 20px;
   font-weight: 700;
   line-height: 1.15;
   letter-spacing: -0.025em;
@@ -425,7 +425,7 @@ html[data-theme="light"] .zy-hero-stage {
 .zy-area-axis-label {
   fill: var(--dim);
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 

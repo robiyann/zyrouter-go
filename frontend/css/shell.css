@@ -88,7 +88,7 @@
 }
 
 .zy-brand-version {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.2;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
@@ -852,7 +852,7 @@ html[data-theme="light"] .zy-theme-btn .theme-glyph-sun { display: inline-flex; 
     align-items: center;
     justify-content: center;
     gap: 2px;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     cursor: pointer;
   }

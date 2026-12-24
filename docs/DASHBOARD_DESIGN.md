@@ -21,6 +21,13 @@ Zyrouter uses a **VisionOS / macOS Liquid Glass + Cloudflare Radar** visual lang
 
 Lists that can grow past about 20 items (accounts, models) use `.dense-row`: one hairline-separated line of 38px, 28px controls, 12-13px text. Do not wrap rows in cards. Show a label only when it differs from the common case, keep one or two actions visible and put the rest in the `⋯` menu, and show bulk actions only while something is selected. Truncate IDs in the middle so their endings stay readable.
 
+## Tables, Controls, and Phones
+
+- Controls have two heights: 38px on a page and 30px inside tables and toolbars. Do not set `font-size` or `padding` inline on a button or badge.
+- IDs in a table use `.id-text` (plain mono text). Give each fact its own column instead of stacking badges in one cell.
+- Below 960px every `.data-table` row becomes a card (`frontend/css/mobile.css`). `labelTableCells()` copies the column names into the cells, so new tables need no extra work.
+- On phones, controls are at least 40px high and fields use 16px text, which stops iOS from zooming in.
+
 ## Visualizations
 
 - **Overview Command Stage:** Full-width Obsidian & Silver **3D Dot-Matrix Globe** (`frontend/topology-map.js`, subtle monochrome atmospheric rim, no toy satellite) with floating glass telemetry HUD and live routes ticker, paired with interactive cubic-Bezier crosshair trend chart (`frontend/ui/telemetry-charts.js`), proportional model share bar, provider health rail, and live SSE stream.

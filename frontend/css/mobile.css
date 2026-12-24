@@ -1,0 +1,209 @@
+/* ==========================================================================
+   Phone layouts. Loaded last: a phone gets its own layout, not a narrow desktop.
+   ========================================================================== */
+
+/* ---------- Tables become cards, so nothing has to be scrolled sideways ---------- */
+@media (max-width: 960px) {
+  .data-table-container { overflow: visible; }
+  .data-table, .api-keys-table { display: block; min-width: 0 !important; }
+  .data-table tbody { display: block; }
+  .data-table thead { display: none; }
+  .data-table thead:has(input) { display: block; }
+  .data-table thead:has(input) tr { display: block; border-bottom: 1px solid var(--line); }
+  .data-table thead:has(input) th { display: none; }
+  .data-table thead:has(input) th:has(input) {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-direction: row-reverse;
+    gap: 10px;
+    width: auto !important;
+    min-height: 44px;
+    padding: 0 16px !important;
+    border: 0 !important;
+    background: none;
+  }
+  .data-table thead th:has(input)::after { content: "Select this page"; }
+
+  .data-table tbody tr {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(140px, 42%), 1fr));
+    gap: 10px 16px;
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--line-subtle);
+  }
+  .data-table tbody tr:last-child { border-bottom: 0; }
+  .data-table tbody td {
+    display: block;
+    width: auto !important;
+    min-width: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    background: none !important;
+    text-align: left !important;
+    overflow-wrap: anywhere;
+  }
+  .data-table tbody td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 2px;
+    font: 500 12px/1.4 var(--sans);
+    color: var(--muted);
+  }
+  .data-table tbody td[data-label] > div { max-width: 100% !important; }
+  .data-table tbody td[colspan], .data-table tbody .cell-title, .data-table tbody .table-cell-actions { grid-column: 1 / -1; }
+  .data-table tbody .cell-title { order: -1; font-size: 14px; }
+  .data-table tbody .cell-title .id-text, .data-table tbody .cell-title .model-id-code, .data-table tbody .cell-title strong { font-size: 14px; }
+  .data-table tbody .cell-check { position: absolute; top: 4px; right: 4px; width: 44px !important; height: 44px; display: grid; place-items: center; }
+  .data-table tbody tr:has(.cell-check) .cell-title { padding-right: 36px !important; }
+  .data-table tbody .table-cell-actions { display: flex; flex-wrap: wrap; gap: 8px; white-space: normal; }
+  .data-table tbody .table-cell-actions > * { flex: 1 1 auto; margin: 0 !important; }
+  .data-table tbody .table-cell-actions > .table-badge { flex: none; align-self: center; }
+  .data-table td .secondary-button, .data-table td .solid-button, .data-table td .danger-button { height: 40px; font-size: 13px; }
+  .data-table td .danger-button { background: var(--red-dim); }
+  .data-table input[type="checkbox"] { width: 20px; height: 20px; }
+  .model-copy-btn { width: 40px; height: 40px; margin: -10px -6px; }
+  .policy-text { max-width: none; }
+}
+
+@media (max-width: 960px) {
+  /* The tab strip scrolls inside the header card instead of widening the page. */
+  .zy-section-bar-left, .zy-section-bar-right { width: 100%; min-width: 0; }
+  .zy-subtabs { max-width: 100%; }
+}
+
+@media (max-width: 640px) {
+  /* 16px stops iOS from zooming the page when a field gets focus. */
+  input:not([type="checkbox"]):not([type="radio"]), select, textarea,
+  .mlab-composer textarea, .ib-field textarea, .ib-ask textarea, .ib-client-sim textarea, .mlab-studio-fields textarea { font-size: 16px !important; }
+  input:not([type="checkbox"]):not([type="radio"]), .zy-select-trigger { min-height: 44px; }
+
+  .solid-button, .secondary-button, .danger-button, .command-button { height: 44px; min-height: 0; }
+  .zy-select-trigger { height: 44px !important; min-height: 44px !important; }
+  .detail-panel-head .secondary-button, .routing-settings .secondary-button, .routing-settings .solid-button, .detail-grid-layout .dense-btn { height: 40px; min-height: 40px; padding-inline: 14px; }
+  .dense-toolbar input[type="search"], .dense-toolbar input[type="text"] { flex: 1 1 100%; order: -1; }
+  .detail-grid-layout input[type="search"], .detail-grid-layout input[type="text"], #prov-concurrency-input, #prov-sticky-input { height: 44px; }
+  #prov-concurrency-input, #prov-sticky-input { width: 88px; }
+  .deploy-actions { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+  .aliases-toolbar-card .danger-button, .mlab-paste-button,
+  .aliases-pagination-bar .alias-page-btn, .api-keys-pagination .alias-page-btn, .alias-page-btn,
+  .ponytail-level-btn, .zy-segment-btn, .topo-lens-btn, .ow-ls-level-btn, .zy-back-btn { height: 40px; min-height: 0; padding-inline: 14px; }
+  .alias-filter-chip { min-height: 40px; padding: 0 14px !important; font-size: 13px !important; }
+  .aliases-filter-tabs { scrollbar-width: none; margin-inline: -16px; padding-inline: 16px; }
+  .text-link, .text-button { min-height: 40px; padding-inline: 4px; font-size: 13px; }
+
+  /* Popups */
+  .alias-modal-close, .mlab-close-button, #btn-close-alias-modal, #btn-close-policy-modal, #btn-close-combo-modal { width: 40px; height: 40px; flex: none; }
+  .alias-modal-head, .prov-modal-head { position: relative; padding: 16px 64px 14px 16px; }
+  .alias-modal-head .alias-modal-close, .prov-modal-head .alias-modal-close { position: absolute; top: 12px; right: 12px; }
+  .alias-modal-body, .prov-modal-body { padding-inline: 16px; }
+  .alias-modal-footer, .prov-modal-footer { padding: 12px 16px; }
+  .alias-modal-footer > div:has(> .solid-button), .prov-modal-footer > div:has(> .solid-button) { display: flex; gap: 8px; width: 100%; }
+  .alias-modal-footer .solid-button, .prov-modal-footer .solid-button { flex: 1; }
+  .cancel-button, .mlab-picker-back { height: 44px; min-height: 0; padding-inline: 16px; border-radius: var(--radius-control); }
+  .mode-tab, .alias-segment-btn, .mlab-chip, .alias-cap-chip, .combo-model-option, #alias-provider-trigger { min-height: 40px; }
+  .cyber-modal-card .model-test-btn, #btn-test-picked-model, #btn-fetch-alias-models { min-height: 40px; padding-inline: 12px; }
+
+  .zy-section-bar { gap: 12px; padding: 14px; }
+  .zy-section-bar p { display: none; }
+  .zy-section-bar-right > .solid-button { width: 100%; }
+  .zy-subtabs { gap: 0; padding: 3px; }
+  .zy-subtab-btn { padding: 0 8px; }
+  .zy-subtab-btn .material-symbols-outlined { display: none; }
+  .zy-mobile-tab { font-size: 12px; font-weight: 500; }
+
+  .filter-bar label, .filter-bar .usage-window-field, .api-key-filters label { width: 100%; }
+  .filter-bar input, .filter-bar select, .filter-bar .zy-select, .usage-window-field > * { width: 100% !important; max-width: none; }
+  .aliases-search-box { max-width: none; flex-basis: 100%; }
+
+  .aliases-pagination-bar, .api-keys-pagination { justify-content: center; text-align: center; }
+  .aliases-pagination-controls { flex-wrap: wrap; justify-content: center; }
+  .aliases-pagination-controls label { width: 100%; justify-content: center; white-space: nowrap; margin: 0 !important; }
+  .aliases-pagination-controls > span { white-space: nowrap; }
+}
+
+@media (max-width: 350px) {
+  .zy-brand-meta { display: none; }
+  .zy-mobile-tabbar { left: 6px; right: 6px; gap: 0; }
+  .zy-mobile-tab { word-spacing: 0; letter-spacing: -0.02em; }
+}
+
+/* ---------- Model Labs ---------- */
+@media (max-width: 960px) {
+  /* The Labs tabs already name the page, so the title card would only take space. */
+  .zy-workspace:has(#view-generic.labs-mode:not([hidden])) .zy-section-bar { display: none; }
+  #view-generic.labs-mode { padding: 0; }
+  .mlab-page { min-height: 0; }
+  .mlab-surface { min-height: 0; flex: none; overflow: clip; }
+
+  /* Chat fills the space between the top bar and the tab bar. Only messages scroll. */
+  .mlab-surface:has(.mlab-topbar[data-active-mode="chat"]) { height: calc(100dvh - 172px - env(safe-area-inset-bottom, 0px)); min-height: 380px; }
+  .mlab-surface:has(.mlab-topbar[data-active-mode="chat"]) .mlab-stage { min-height: 0; }
+  .mlab-transcript { min-height: 0; padding: 16px; overscroll-behavior: contain; }
+  .mlab-composer { position: static; margin: 0; padding: 0 10px 10px; max-width: none; }
+}
+
+@media (max-width: 640px) {
+  .mlab-topbar { gap: 10px; padding: 10px; flex-wrap: wrap; }
+  .mlab-topbar-center { order: -1; width: 100%; }
+  .mlab-mode-tabs { display: grid; grid-template-columns: auto auto auto; width: 100%; }
+  .mlab-mode-tab { min-height: 40px; padding: 0 6px; justify-content: center; font-size: 13px; white-space: nowrap; }
+  .mlab-mode-tab .material-symbols-outlined { display: none; }
+  .mlab-topbar-left { flex: 1; min-width: 0; }
+  .mlab-model-badge { width: 100%; min-height: 44px; min-width: 0; }
+  .mlab-model-badge-text { flex: 1; min-width: 0; }
+  .mlab-model-badge-name { max-width: none; font-size: 13px; }
+  .mlab-header-button { width: 44px; height: 44px; padding: 0; justify-content: center; }
+  .mlab-header-button .material-symbols-outlined { font-size: 20px; }
+  .mlab-tune-indicator { position: absolute; top: 8px; right: 8px; }
+
+  .mlab-message.user { max-width: 86%; }
+  .mlab-message.assistant { width: 100%; }
+  .mlab-user-bubble, .mlab-assistant-body { font-size: 15px; line-height: 1.55; }
+  .mlab-assistant-body { padding: 0; border: 0; background: none; }
+  .mlab-msg-copy-btn { width: 40px; height: 40px; margin: -8px 0; border: 0; background: none; }
+
+  .mlab-welcome { min-height: 0; padding: 8px 0; }
+  .mlab-welcome-icon { display: none; }
+  .mlab-welcome h2 { font-size: 20px; }
+  .mlab-welcome p { font-size: 14px; }
+  .mlab-suggestions { gap: 8px; margin-top: 16px; }
+  .mlab-suggestion { min-height: 44px; font-size: 14px; }
+
+  /* One line: the field with its send button. Status moves below only when it has something to say. */
+  .mlab-composer-card { flex-direction: row; align-items: flex-end; gap: 6px; padding: 6px 6px 6px 12px; border-radius: 22px; }
+  .mlab-composer-row { flex: 1; min-width: 0; min-height: 40px; }
+  .mlab-composer-footer { padding: 0; border: 0; }
+  .mlab-composer-meta { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .mlab-composer textarea { padding: 8px 0; max-height: 132px; }
+  .mlab-send-button { width: 40px; height: 40px; }
+
+  .mlab-tune-drawer { padding: 12px; max-height: 60dvh; overflow-y: auto; }
+  .mlab-tune-header { flex-direction: column; align-items: stretch; position: relative; padding-right: 0; }
+  .mlab-tune-actions { flex-wrap: wrap; }
+  .mlab-tune-footer { gap: 12px; align-items: flex-start; }
+
+  /* Bench and Custom Models: one surface, sections separated by space and a line. */
+  .ib-shell { padding: 16px 14px; gap: 18px; }
+  .ib-head { align-items: stretch; flex-direction: column; gap: 12px; }
+  .ib-source, .ib-seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; width: 100%; }
+  .ib-source-btn, .ib-seg-btn { min-height: 40px; padding: 0 8px; font-size: 13px; }
+  .ib-setup { padding: 0; border: 0; background: none; box-shadow: none; }
+  .ib-hint:has(kbd) { display: none; }
+  .ib-run { width: 100%; }
+  .ib-col { padding: 14px; }
+  .ib-body { min-height: 88px; font-size: 14px; }
+  .ib-foot-actions { width: 100%; flex-wrap: wrap; }
+  .ib-foot-actions > * { flex: 1 1 auto; }
+
+  .mlab-view-studio { padding: 16px 14px; }
+  .mlab-studio-grid { gap: 24px; }
+  .mlab-studio-card { padding: 0; border: 0; background: none; }
+  .mlab-studio-card + .mlab-studio-card { padding-top: 20px; border-top: 1px solid var(--line); border-radius: 0; }
+  .mlab-studio-list { max-height: none; }
+  .mlab-studio-footer .ui-row { width: 100%; display: grid; grid-template-columns: 1fr 1fr; }
+  .mlab-studio-footer .solid-button { grid-column: 1 / -1; order: -1; }
+  .mlab-studio-item-head { flex-wrap: wrap; }
+  .mlab-studio-item-actions { display: grid; grid-template-columns: 1fr 1fr 1fr; }
+}

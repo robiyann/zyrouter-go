@@ -45,7 +45,7 @@ assert.match(app, /createdTo/, 'API key request must send generated-to filter');
 assert.match(app, /Public Model Alias/, 'combo management must expose a public alias field');
 assert.match(app, /published aliases or valid provider\/model targets/, 'combo builder must restrict steps to published aliases or admin-internal targets');
 assert.match(app, /Internal Upstream Inventory/i, 'provider management must distinguish private inventory');
-assert.match(app, /PUBLIC: ALIAS-ONLY/, 'provider catalog must communicate alias-only public exposure');
+assert.match(app, /Public: alias-only/i, 'provider catalog must communicate alias-only public exposure');
 assert.match(app, /btn-preview-key-policy/, 'API key policy builder must expose authorization preview');
 assert.match(app, /const values = Object\.fromEntries\(new FormData\(form\)\.entries\(\)\);[\s\S]*?submitBtn\.disabled = true;/,
   'deployment form values must be captured before controls are disabled');
@@ -89,6 +89,16 @@ assert.match(app, /models\/bulk-delete`/, 'removing models must use one request'
 assert.doesNotMatch(app, /request\('\/api\/settings'\)\.catch\(\(\) => \(\{\}\)\)/, 'settings that could not be read must never be saved back or shown as defaults');
 assert.doesNotMatch(app, /<details class="routing-settings"/, 'routing and proxy settings must stay visible');
 assert.match(app, /\/models\/context`/, 'the context size of a model must be editable');
+// Typography: 12px is the smallest text, in every stylesheet and inline style.
+const sheets = ['tokens', 'views-base', 'shell', 'overview', 'topology', 'views-polish', 'mobile'];
+const cssText = (await Promise.all(sheets.map((name) => readFile(new URL(`../frontend/css/${name}.css`, import.meta.url), 'utf8')))).join('\n');
+for (const source of [cssText, app]) {
+  const tooSmall = [...source.matchAll(/\bfont(?:-size)?:\s*(?:\d{3}\s+)?(\d+(?:\.\d+)?)px/g)].filter((match) => Number(match[1]) < 12);
+  assert.deepEqual(tooSmall.map((match) => match[0]), [], 'text must not be smaller than 12px');
+}
+assert.match(styles, /mobile\.css/, 'the phone layouts must be loaded');
+assert.match(app, /copyText\(btn\.dataset\.copyText\)/, 'the copy button on the alias page must copy');
+assert.match(app, /dataset\.label = names\[index\]/, 'table cells need their column name for the phone layout');
 assert.match(app, /btn-add-combo-target/, 'combo editor must provide an explicit internal target action');
 assert.match(app, /nodesPayload\.nodes/, 'combo provider picker must resolve friendly custom-node metadata');
 assert.match(app, /data-test-model/, 'admin provider inventory must retain a dedicated upstream test action');

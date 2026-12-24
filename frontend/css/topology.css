@@ -60,7 +60,7 @@
 }
 
 .topo3d-stat-val {
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 700;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
@@ -455,7 +455,7 @@ html[data-theme="light"] .topo3d-viewport {
 
 .mv-tag-meta {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 12px;
   color: rgba(206, 222, 248, 0.76);
 }
 

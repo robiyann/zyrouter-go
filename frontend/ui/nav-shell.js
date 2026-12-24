@@ -129,6 +129,8 @@ function syncNavigation(viewName) {
           <span>${tab.label}</span>
         </button>`;
       }).join('');
+      const current = subtabsEl.querySelector('.active');
+      if (current) subtabsEl.scrollLeft = current.offsetLeft - (subtabsEl.clientWidth - current.offsetWidth) / 2;
     } else {
       subtabsEl.hidden = true;
       subtabsEl.innerHTML = '';
