@@ -36,6 +36,7 @@ jobs:
         working-directory: .
         run: |
           node --check frontend/app.js
+          node --check frontend/ui/bansos.js
           node tests/frontend_contract.test.mjs
 
       - name: Benchmark script syntax

@@ -1,5 +1,15 @@
 # Zyrouter Unified Changelog
 
+### 2026-12-25 · Bansos links, key budgets, and account load balancing
+
+- Add bansos: public `/bansos/<id>` pages that share one API key with a token budget, an end time, rate limits, and the models of an account type. Manage them under Access, Bansos. All links use the same small page, and only the figures are loaded per link.
+- API keys can expire and can have a total token budget. Editing a key no longer removes its expiry date.
+- Streams that the client closes early now count towards usage and limits. Usage totals can therefore be slightly higher than before. `mimo-free` requests inside combos are recorded too.
+- Round-robin sends work to the account with the fewest requests in progress. Providers can limit the requests at once per account; when all are full, requests wait up to 10 seconds and then get `429 accounts_busy`.
+- Usage history can be deleted automatically after 35 days or more. The default keeps everything.
+- Expired and paused keys now get `403` with a clear code instead of `401`.
+- Backups keep key budgets and usage. They leave bansos keys out, and a restore removes existing bansos links.
+
 ### 2026-12-24 · Database restore keeps API key access
 
 - Security: restoring a backup no longer turns every API key into an administrator key, and no longer turns the 12-character key prefix shown in the dashboard into a working key.

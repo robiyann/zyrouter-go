@@ -39,7 +39,7 @@
       rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,400..600,0..1,0"
     />
-    <link rel="stylesheet" href="./styles.css?v=3.12.2" />
+    <link rel="stylesheet" href="./styles.css?v=3.13.0" />
   </head>
   <body>
     <div class="zy-shell" id="room-shell">
@@ -386,6 +386,10 @@
               <span class="material-symbols-outlined" aria-hidden="true">badge</span>
               <span>Account Types</span>
             </button>
+            <button type="button" class="zy-mobile-sheet-item" data-view="bansos">
+              <span class="material-symbols-outlined" aria-hidden="true">redeem</span>
+              <span>Bansos</span>
+            </button>
             <button type="button" class="zy-mobile-sheet-item" data-view="authlogs">
               <span class="material-symbols-outlined" aria-hidden="true">security</span>
               <span>Auth Log</span>
@@ -407,10 +411,11 @@
       </div>
     </div>
 
-    <script type="module" src="./ui/nav-shell.js?v=3.9.0"></script>
+    <script type="module" src="./ui/nav-shell.js?v=3.10.0"></script>
     <script type="module" src="./ui/telemetry-charts.js?v=3.9.0"></script>
     <script type="module" src="./ui/multiverse-timeline.js?v=3.10.0"></script>
     <script type="module" src="./topology-map.js?v=2.24.1"></script>
-    <script src="./app.js?v=2.37.3"></script>
+    <script src="./ui/bansos.js?v=1.0.0"></script>
+    <script src="./app.js?v=2.38.0"></script>
   </body>
 </html>

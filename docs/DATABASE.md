@@ -354,3 +354,8 @@ CREATE TABLE IF NOT EXISTS requestDetails (
     data         TEXT NOT NULL
 );
 ```
+
+### 3.7. `apiKeyCounters` & `bansos`
+- `apiKeyCounters` menyimpan total dan pemakaian hari ini per API key, sehingga cek budget cukup membaca satu baris. Baris dibuat saat key mendapat budget.
+- `bansos` menyimpan judul, pesan, alamat publik, dan status jeda. Budget, waktu, dan limit ada di baris `apiKeys` yang ditunjuk `apiKeyId`.
+- Keduanya terhapus bersama API key-nya. Bansos tidak ikut backup.

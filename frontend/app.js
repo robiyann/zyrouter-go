@@ -5,6 +5,7 @@ const views = {
   orchestrator: ['Routing / Combos', 'Combos', 'Compose fallback, round-robin, sticky, and fusion strategies.', 'Create combo'],
   keys: ['Access / API Keys', 'API Keys', 'Control gateway access with public aliases and tier permissions.', 'Create API key'],
   'account-types': ['Access / Account Types', 'Account Types', 'Manage access tiers, model permissions per tier, and verified users.', 'Create account type'],
+  bansos: ['Access / Bansos', 'Bansos', 'Share a public link with one budgeted API key for everyone.', 'Create bansos'],
   topology: ['Topology', 'Topology', 'Inspect global routes on the 3D globe, live routing flows, and individual request hops.', 'Sync'],
   usage: ['Telemetry / Usage Ledger', 'Usage Ledger', 'Inspect token volume, latency, and cost from the SQLite rollup.', 'Export ledger'],
   logs: ['Telemetry / Console Stream', 'Console Stream', 'Observe live translator events and request traces as they arrive.', 'Connect stream'],
@@ -413,6 +414,7 @@ function openCommandPalette() {
         : key === 'orchestrator' ? 'alt_route'
         : key === 'keys' ? 'key'
         : key === 'account-types' ? 'badge'
+        : key === 'bansos' ? 'redeem'
         : key === 'topology' ? 'public'
         : key === 'usage' ? 'analytics'
         : key === 'logs' ? 'terminal'
@@ -3072,6 +3074,13 @@ async function renderProviderDetail(provId, options = {}) {
                     </div>
                   </div>
                   <div class="routing-field">
+                    <span>Requests at once per account</span>
+                    <div class="ui-row">
+                      <input type="number" id="prov-concurrency-input" min="0" max="1000" value="${providerStrategy.maxConcurrentPerAccount || 0}" aria-label="Requests at once per account" />
+                      <small>0 means unlimited. When every account is full, requests wait up to 10 seconds.</small>
+                    </div>
+                  </div>
+                  <div class="routing-field">
                     <span>Provider proxy</span>
                     <div class="ui-row">
                       <select id="provider-proxy-mode" class="console-prov-select">
@@ -4082,6 +4091,7 @@ function bindProviderDetailActions(provId, conns, meta, { modelRows, proxyPools,
   const provStratSelect = document.querySelector('#prov-routing-strategy-select');
   const provStickyInput = document.querySelector('#prov-sticky-input');
   const provStickyWrap = document.querySelector('#prov-sticky-wrapper');
+  const provConcurrencyInput = document.querySelector('#prov-concurrency-input');
 
   const saveProvRoutingStrategy = async () => {
     if (!provStratSelect) return;
@@ -4089,9 +4099,13 @@ function bindProviderDetailActions(provId, conns, meta, { modelRows, proxyPools,
     const stickyVal = Number(provStickyInput ? provStickyInput.value : 1) || 1;
 
     try {
-      const curSettings = await request('/api/settings').catch(() => ({}));
+      const curSettings = await request('/api/settings');
       const currentStrategies = curSettings.providerStrategies || {};
       const override = { ...(currentStrategies[provId] || {}) };
+
+      const maxConcurrent = Math.max(0, Math.floor(Number(provConcurrencyInput?.value) || 0));
+      if (maxConcurrent) override.maxConcurrentPerAccount = maxConcurrent;
+      else delete override.maxConcurrentPerAccount;
 
       if (stratVal === 'round-robin') {
         override.fallbackStrategy = 'round-robin';
@@ -4107,12 +4121,12 @@ function bindProviderDetailActions(provId, conns, meta, { modelRows, proxyPools,
       } else {
         updated[provId] = override;
       }
-      await fetch(`${apiBase}/api/settings`, {
+      await request('/api/settings', {
         method: 'PUT',
-        headers: { ...getHeaders(), 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...curSettings, providerStrategies: updated })
       });
-      showToast(`Provider routing strategy saved: ${stratVal.toUpperCase()}`, 'success');
+      showToast('Account routing saved', 'success');
     } catch (e) {
       showToast(`Failed to save routing strategy: ${e.message}`, 'error');
     }
@@ -4125,6 +4139,7 @@ function bindProviderDetailActions(provId, conns, meta, { modelRows, proxyPools,
       await saveProvRoutingStrategy();
     };
   }
+  if (provConcurrencyInput) provConcurrencyInput.onchange = saveProvRoutingStrategy;
   if (provStickyInput) {
     provStickyInput.onchange = async () => {
       await saveProvRoutingStrategy();
@@ -6575,6 +6590,14 @@ function getKeyScope() {
   return 'gateway';
 }
 
+function keyLimitSummary(item) {
+  const parts = [];
+  if (item.tokenBudget) parts.push(`${formatTokenAmount(item.tokensUsed)} of ${formatTokenAmount(item.tokenBudget)} tokens used`);
+  const { expiresAt } = parseRestrictionsObject(item.restrictions);
+  if (expiresAt) parts.push(formatTimeLeft(expiresAt));
+  return parts.length ? `<small class="key-limits">${escapeHtml(parts.join(', '))}</small>` : '';
+}
+
 function renderKeys(payload) {
   const allRows = payload.keys || [];
   const rows = allRows;
@@ -6589,7 +6612,7 @@ function renderKeys(payload) {
         ${[['all','All'],['gateway','Gateway']].map(([scope, label]) => `<button type="button" class="alias-filter-chip ${keyScopeFilter === scope ? 'active' : ''}" data-key-scope="${scope}">${label} (${scopeCounts[scope]})</button>`).join('')}
       </div>
       <div class="api-key-filters">
-        <label>Account Type<select data-key-account-type><option value="all" ${keyAccountTypeFilter === 'all' ? 'selected' : ''}>All account types</option><option value="administrator" ${keyAccountTypeFilter === 'administrator' ? 'selected' : ''}>Administrator</option><option value="user" ${keyAccountTypeFilter === 'user' ? 'selected' : ''}>User</option><option value="paid_user" ${keyAccountTypeFilter === 'paid_user' ? 'selected' : ''}>Paid User</option></select></label>
+        <label>Account Type<select data-key-account-type><option value="all" ${keyAccountTypeFilter === 'all' ? 'selected' : ''}>All account types</option><option value="administrator" ${keyAccountTypeFilter === 'administrator' ? 'selected' : ''}>Administrator</option><option value="user" ${keyAccountTypeFilter === 'user' ? 'selected' : ''}>User</option><option value="paid_user" ${keyAccountTypeFilter === 'paid_user' ? 'selected' : ''}>Paid User</option><option value="bansos_creator" ${keyAccountTypeFilter === 'bansos_creator' ? 'selected' : ''}>Bansos Creator</option></select></label>
         <label>Generated from<input type="date" data-key-created-from value="${escapeHtml(keyCreatedFrom)}"></label>
         <label>Generated to<input type="date" data-key-created-to value="${escapeHtml(keyCreatedTo)}"></label>
         <button type="button" class="secondary-button filter-apply" data-key-filter-apply>Apply Filters</button>
@@ -6634,11 +6657,13 @@ function renderKeys(payload) {
                 <div style="font-size:10px; font-family:var(--mono); color:var(--muted); max-width:320px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
                   ${escapeHtml(item.restrictions || 'No restrictions (unlimited)')}
                 </div>
+                ${keyLimitSummary(item)}
               </td>
               <td class="table-cell-actions">
+                ${item.bansosId ? '<button type="button" class="secondary-button" data-open-bansos style="font-size:9.5px; padding:3px 7px;">Manage in Bansos</button>' : `
                 <button type="button" class="secondary-button" data-rotate-key="${escapeHtml(item.id)}" style="font-size:9.5px; padding:3px 7px;" title="Generate a new encrypted secret for this key">Rotate</button>
                 <button class="secondary-button" data-edit-key="${escapeHtml(item.id)}" style="font-size:9.5px; padding:3px 7px;">Edit Policy</button>
-                <button class="danger-button" data-delete="keys" data-id="${escapeHtml(item.id)}">Delete</button>
+                <button class="danger-button" data-delete="keys" data-id="${escapeHtml(item.id)}">Delete</button>`}
               </td>
             </tr>
           `).join('') : '<tr><td colspan="6" style="padding:18px; text-align:center; color:var(--muted);">No API keys match the current filters.</td></tr>'}
@@ -7216,6 +7241,15 @@ function renderSettings(payload) {
             </div>
             <small id="ponytail-level-desc" class="ponytail-level-desc">${escapeHtml(activePonytailMeta.desc)}</small>
           </div>
+        </div>
+        <div class="ponytail-level-panel">
+          <div class="ponytail-level-meta">
+            <strong>Usage history</strong>
+            <span>Older request records are deleted automatically. Daily totals are kept.</span>
+          </div>
+          <select id="usage-retention" aria-label="Keep usage history for">
+            ${[...new Set([0, 35, 60, 90, 180, 365, Number(payload.usageRetentionDays) || 0])].sort((a, b) => a - b).map((days) => `<option value="${days}" ${days === (Number(payload.usageRetentionDays) || 0) ? 'selected' : ''}>${days ? `Keep ${days} days` : 'Keep everything'}</option>`).join('')}
+          </select>
         </div>
         <details class="settings-advanced-details">
           <summary>Advanced Raw Configuration (JSON)</summary>
@@ -10319,6 +10353,7 @@ async function renderView(name, options = {}) {
             modelAliases: Object.keys(aliasesRes.aliases || (aliasesRes.records ? aliasesRes.records.reduce((acc, r) => { if (r.alias) acc[r.alias] = true; return acc; }, {}) : {}))
           };
         },
+        bansos: () => request('/api/admin/bansos'),
         topology: () => request('/api/topology/map'),
         usage: async () => {
           usageRecentPage = 1;
@@ -10365,7 +10400,7 @@ async function renderView(name, options = {}) {
         settings: () => request('/api/settings')
       }[name] || (() => Promise.resolve(null)))();
     if (renderSeq !== activeRenderSeq) return;
-    content.innerHTML = name === 'providers' ? renderProviders(payload) : name === 'orchestrator' ? renderCombos(payload) : name === 'keys' ? renderKeys(payload) : name === 'account-types' ? renderAccountTypes(payload) : name === 'topology' ? renderTopologyMap(payload) : name === 'labs' ? renderModelLabs(payload) : name === 'usage' ? renderUsage(payload) : name === 'logs' ? renderLogs(payload) : name === 'authlogs' ? renderAuthLogs(payload) : name === 'pools' ? renderPools(payload) : name === 'aliases' ? renderAliases(payload) : renderSettings(payload);
+    content.innerHTML = name === 'providers' ? renderProviders(payload) : name === 'orchestrator' ? renderCombos(payload) : name === 'keys' ? renderKeys(payload) : name === 'account-types' ? renderAccountTypes(payload) : name === 'bansos' ? renderBansos(payload) : name === 'topology' ? renderTopologyMap(payload) : name === 'labs' ? renderModelLabs(payload) : name === 'usage' ? renderUsage(payload) : name === 'logs' ? renderLogs(payload) : name === 'authlogs' ? renderAuthLogs(payload) : name === 'pools' ? renderPools(payload) : name === 'aliases' ? renderAliases(payload) : renderSettings(payload);
     
     if (name === 'settings') bindSettings();
     if (name === 'pools') bindDeployButtons();
@@ -10387,6 +10422,7 @@ async function renderView(name, options = {}) {
     if (name === 'account-types') {
       bindAccountTypeActions(payload);
     }
+    if (name === 'bansos') bindBansos(payload);
     if (name === 'logs') bindLogStream();
     if (name === 'authlogs') bindAuthLogs();
     if (name === 'aliases') bindAliasDeckActions();
@@ -10603,7 +10639,7 @@ function bindDeleteButtons(name) {
 }
 
 function parseRestrictionsObject(raw) {
-  if (!raw) return { allowedModels: [], allowedPrefixes: [], allowedProviders: [], blockedModels: [], rateLimit: { requestsPerMinute: 0, tokensPerDay: 0 } };
+  if (!raw) return { allowedModels: [], allowedPrefixes: [], allowedProviders: [], blockedModels: [], rateLimit: { requestsPerMinute: 0, tokensPerDay: 0 }, expiresAt: '' };
   try {
     const obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
     return {
@@ -10611,10 +10647,11 @@ function parseRestrictionsObject(raw) {
       allowedPrefixes: Array.isArray(obj.allowedPrefixes) ? obj.allowedPrefixes : [],
       allowedProviders: Array.isArray(obj.allowedProviders) ? obj.allowedProviders : [],
       blockedModels: Array.isArray(obj.blockedModels) ? obj.blockedModels : [],
-      rateLimit: obj.rateLimit || { requestsPerMinute: 0, tokensPerDay: 0 }
+      rateLimit: obj.rateLimit || { requestsPerMinute: 0, tokensPerDay: 0 },
+      expiresAt: obj.expiresAt || ''
     };
   } catch {
-    return { allowedModels: [], allowedPrefixes: [], allowedProviders: [], blockedModels: [], rateLimit: { requestsPerMinute: 0, tokensPerDay: 0 } };
+    return { allowedModels: [], allowedPrefixes: [], allowedProviders: [], blockedModels: [], rateLimit: { requestsPerMinute: 0, tokensPerDay: 0 }, expiresAt: '' };
   }
 }
 
@@ -10874,6 +10911,12 @@ function keyPolicyForm(item, isNew = false, accountTypes = []) {
                 TPD (Tokens/Day)
                 <input type="number" id="limit-tpd" min="0" value="${escapeHtml(current.rateLimit?.tokensPerDay ?? 0)}" placeholder="0" />
               </label>
+              ${expiryField(current.expiresAt)}
+              <label>
+                Total token budget
+                <input id="limit-budget" autocomplete="off" value="${tokenAmountInput(item.tokenBudget)}" />
+                <small>${item.tokenBudget ? `${formatTokenAmount(item.tokensUsed)} used so far. ` : ''}Write 500M or 10B. The key stops when it is used up.</small>
+              </label>
             </div>
           </div>
 
@@ -10893,7 +10936,7 @@ function keyPolicyForm(item, isNew = false, accountTypes = []) {
         <div id="raw-json-surface" class="hidden">
           <label>
             Restrictions JSON Blob
-            <textarea id="policy-raw-json" rows="8">${escapeHtml(JSON.stringify({ rateLimit: current.rateLimit }, null, 2))}</textarea>
+            <textarea id="policy-raw-json" rows="8">${escapeHtml(JSON.stringify({ rateLimit: current.rateLimit, expiresAt: current.expiresAt }, null, 2))}</textarea>
           </label>
         </div>
       </div>
@@ -11011,6 +11054,8 @@ function bindKeyPolicyEditors(currentPayload = {}) {
     };
   });
 
+  document.querySelectorAll('[data-open-bansos]').forEach((button) => { button.onclick = () => setView('bansos'); });
+
   document.querySelectorAll('[data-edit-key]').forEach((button) => {
     button.onclick = async () => {
       try {
@@ -11046,12 +11091,13 @@ function setupPolicyBuilderInteractions(item, isNew = false, closeModal = () => 
     if (!state.rateLimit) state.rateLimit = {};
     state.rateLimit.requestsPerMinute = Number(form.querySelector('#limit-rpm')?.value) || 0;
     state.rateLimit.tokensPerDay = Number(form.querySelector('#limit-tpd')?.value) || 0;
+    try { state.expiresAt = readExpiryField(form); } catch { /* reported when the form is saved */ }
     state.allowedProviders = [];
     state.allowedModels = [];
     state.allowedPrefixes = [];
     const rawEl = form.querySelector('#policy-raw-json');
     if (rawEl) {
-      rawEl.value = JSON.stringify({ rateLimit: state.rateLimit }, null, 2);
+      rawEl.value = JSON.stringify({ rateLimit: state.rateLimit, expiresAt: state.expiresAt }, null, 2);
     }
   }
 
@@ -11091,6 +11137,8 @@ function setupPolicyBuilderInteractions(item, isNew = false, closeModal = () => 
     };
     updateTierSummary();
   }
+
+  bindExpiryField(form);
 
   // Limits
   const rpmInput = form.querySelector('#limit-rpm');
@@ -11159,6 +11207,8 @@ function setupPolicyBuilderInteractions(item, isNew = false, closeModal = () => 
           Object.assign(state, parseRestrictionsObject(raw));
           if (rpmInput) rpmInput.value = state.rateLimit?.requestsPerMinute ?? 0;
           if (tpdInput) tpdInput.value = state.rateLimit?.tokensPerDay ?? 0;
+          form.querySelector('[data-expiry]').outerHTML = expiryField(state.expiresAt);
+          bindExpiryField(form);
         } catch {}
       } else {
         syncToRawJson();
@@ -11195,6 +11245,16 @@ function setupPolicyBuilderInteractions(item, isNew = false, closeModal = () => 
       syncToRawJson();
       finalRestrictions = state;
     }
+    let tokenBudget;
+    try {
+      if (activeTab !== 'raw') finalRestrictions.expiresAt = readExpiryField(form);
+      tokenBudget = readTokenField(form.querySelector('#limit-budget'), 'Total token budget');
+    } catch (err) {
+      form.querySelector('.form-error').textContent = err.message;
+      return;
+    }
+    // The server keeps the current expiry unless it is told to clear it.
+    finalRestrictions.expiresAt ||= '';
 
     const keyName = form.querySelector('#policy-key-name').value.trim();
     const isActive = Number(form.querySelector('#policy-key-active').value);
@@ -11214,7 +11274,7 @@ function setupPolicyBuilderInteractions(item, isNew = false, closeModal = () => 
       finalRestrictions.allowedModels = [];
       finalRestrictions.allowedPrefixes = [];
       finalRestrictions.allowedProviders = [];
-      const body = { name: keyName, isActive: isActive, accountTypeId: accountTypeId, restrictions: finalRestrictions };
+      const body = { name: keyName, isActive: isActive, accountTypeId: accountTypeId, restrictions: finalRestrictions, tokenBudget };
       const response = await fetch(`${apiBase}${endpoint}`, {
         method,
         headers: { ...getHeaders(), 'Content-Type': 'application/json' },
@@ -11301,6 +11361,10 @@ function bindCreateForm(name) {
     }
     if (name === 'orchestrator') {
       openCreateComboModal();
+      return;
+    }
+    if (name === 'bansos') {
+      openBansosModal(null);
       return;
     }
     if (name === 'account-types') {
@@ -13655,7 +13719,7 @@ function bindSettings() {
           const confirmed = await showConfirmModal({
             title: 'Restore Full Database',
             kicker: 'DATABASE RESTORE',
-            message: 'Restoring this backup will replace all active provider connections, API keys, account type settings, proxy pools, combos, and custom models with the data from this backup file. Do you want to proceed?',
+            message: 'Restoring this backup will replace all active provider connections, API keys, account type settings, proxy pools, combos, and custom models with the data from this backup file. Bansos links are not part of backups, so existing ones will be removed. Do you want to proceed?',
             confirmText: 'Restore Database',
             danger: true
           });
@@ -13842,6 +13906,31 @@ function bindSettings() {
       } catch (error) {
         result.textContent = `Save failed: ${error.message}`;
         showToast(`Save failed: ${error.message}`, 'error');
+      }
+    });
+  }
+
+  const retention = document.querySelector('#usage-retention');
+  if (retention && json) {
+    let savedDays = retention.value;
+    retention.addEventListener('change', async () => {
+      const days = Number(retention.value);
+      const shorter = days && (!Number(savedDays) || days < Number(savedDays));
+      if (shorter && !await showConfirmModal({
+        title: `Delete usage older than ${days} days?`, kicker: 'USAGE HISTORY', confirmText: `Keep ${days} days`, danger: true,
+        message: `Request records older than ${days} days will be deleted now and from here on. This cannot be undone.`
+      })) {
+        retention.value = savedDays;
+        return;
+      }
+      try {
+        const payload = { ...JSON.parse(json.value), usageRetentionDays: days };
+        await persistSettingsPayload(payload, days ? `Usage history is kept for ${days} days` : 'Usage history is kept forever');
+        json.value = JSON.stringify(payload, null, 2);
+        savedDays = retention.value;
+      } catch (error) {
+        retention.value = savedDays;
+        showToast(`Update failed: ${error.message}`, 'error');
       }
     });
   }

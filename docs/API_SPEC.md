@@ -80,6 +80,17 @@ Cline access tokens are normalized with the upstream-required `workos:` prefix a
 - `POST /api/keys` — Buat API Key baru beserta restriksi (`allowedModels`, `allowedPrefixes`, `allowedProviders`, `rateLimit`).
 - `PUT /api/keys/{id}` — Update nama, status aktif/non-aktif, atau ubah restriksi.
 - `DELETE /api/keys/{id}` — Hapus / revoke API Key.
+- `tokenBudget` (0 = tanpa batas) dan `restrictions.expiresAt` (RFC 3339) bisa diisi saat membuat atau mengubah key. `expiresAt` yang tidak dikirim tidak mengubah nilai lama; string kosong menghapusnya.
+- Key milik bansos hanya bisa diubah lewat endpoint bansos; endpoint di atas menjawab `409`.
+- Kode penolakan: `403 key_expired`, `403 key_paused`, `403 budget_exhausted`, `429 accounts_busy`.
+
+### 3.3.0. Bansos (`/api/admin/bansos`)
+- `GET /api/admin/bansos` — Daftar bansos beserta pemakaian dan status (`active`, `paused`, `expired`, `exhausted`).
+- `POST /api/admin/bansos` — Buat bansos dan key-nya. Field: `title`, `message`, `publicBaseUrl`, `accountTypeId`, `tokenBudget`, `expiresAt`, `requestsPerMinute`, `tokensPerDay`, `isPaused`. Budget dan waktu tidak boleh dua-duanya kosong.
+- `PUT /api/admin/bansos/{id}` — Ubah pengaturan; link, key, dan pemakaian tetap.
+- `POST /api/admin/bansos/{id}/rotate` — Ganti key.
+- `DELETE /api/admin/bansos/{id}` — Hapus halaman dan key-nya.
+- Publik tanpa login: `GET /bansos/{id}` (halaman yang sama untuk semua bansos), `/bansos/{id}/data` (isi lengkap, key hanya ada saat aktif), `/bansos/{id}/live` (angka saja, dipanggil tiap 15 detik).
 
 ### 3.3.1. Verified Telegram User Governance (`/api/admin/users`)
 - `GET /api/admin/users?page=1&pageSize=25&q=&status=&accountTypeId=` — Bounded server-side user page with database-side search and filters. The response includes `users`, `page`, `pageSize`, `total`, and `totalPages`.

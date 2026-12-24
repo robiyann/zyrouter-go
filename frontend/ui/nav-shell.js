@@ -1,6 +1,6 @@
 // ==========================================================================
 // Zyrouter HIG Navigation Shell Controller
-// - Maps 13 views + drill-down routes into 7 peer top-level sections
+// - Maps 14 views + drill-down routes into 7 peer top-level sections
 // - Renders segmented Liquid Glass sub-tabs per section
 // - Manages Push-Detail Back navigation (< Providers)
 // - Controls Mobile HIG Floating Bottom Tab Bar + More Sheet
@@ -28,6 +28,7 @@ const SECTION_CONFIG = {
     tabs: [
       { view: 'keys', label: 'API Keys', icon: 'key' },
       { view: 'account-types', label: 'Account Types', icon: 'badge' },
+      { view: 'bansos', label: 'Bansos', icon: 'redeem' },
       { view: 'authlogs', label: 'Auth Log', icon: 'security' },
     ],
   },
@@ -59,6 +60,7 @@ const VIEW_TO_GROUP = {
   aliases: 'routing',
   keys: 'access',
   'account-types': 'access',
+  bansos: 'access',
   authlogs: 'access',
   usage: 'telemetry',
   logs: 'telemetry',
@@ -67,7 +69,7 @@ const VIEW_TO_GROUP = {
   settings: 'system',
 };
 
-const MORE_VIEWS = new Set(['keys', 'account-types', 'authlogs', 'labs', 'pools', 'settings']);
+const MORE_VIEWS = new Set(['keys', 'account-types', 'bansos', 'authlogs', 'labs', 'pools', 'settings']);
 
 const lastSubViewByGroup = new Map();
 

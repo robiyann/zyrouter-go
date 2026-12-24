@@ -142,4 +142,19 @@ assert.match(html, /id="overview-globe-canvas"/, 'Overview hero must mount the 3
 assert.match(html, /id="zy-subtabs"/, 'section surface must provide segmented sub-tabs');
 assert.match(html, /id="zy-back-btn"/, 'push detail navigation must expose an explicit back button');
 assert.match(html, /class="zy-mobile-tabbar"/, 'mobile viewport must expose a floating bottom tab bar');
+{
+  const source = await readFile(new URL('../frontend/ui/bansos.js', import.meta.url), 'utf8');
+  const { parse, input, left } = new Function(`${source}; return { parse: parseTokenAmount, input: tokenAmountInput, left: formatTimeLeft };`)();
+  assert.equal(parse('10B'), 1e10);
+  assert.equal(parse('1.5m'), 1500000);
+  assert.equal(parse('250,000'), 250000);
+  assert.equal(parse(''), 0);
+  for (const bad of ['abc', '-5', '1e9', '10 GB', '99999999T']) assert.ok(Number.isNaN(parse(bad)), `${bad} must be rejected`);
+  for (const n of [0, 1, 999, 1234567, 1e10, 1550000000]) assert.equal(parse(input(n)), n, 'editing a bansos must not change its budget');
+  assert.equal(left('2026-01-01T02:05:00Z', Date.parse('2026-01-01T00:00:00Z')), '2h 5m left');
+  assert.equal(left('2026-01-01T00:00:00Z', Date.parse('2026-01-02T00:00:00Z')), 'Ended');
+  assert.ok(html.indexOf('ui/bansos.js') < html.indexOf('app.js?v'), 'bansos helpers must load before app.js');
+  assert.match(html, /data-view="bansos"/, 'mobile navigation must reach the bansos view');
+  assert.match(app, /expiresAt: obj\.expiresAt/, 'key edits must keep the expiry date');
+}
 console.log('frontend backend contract checks passed');

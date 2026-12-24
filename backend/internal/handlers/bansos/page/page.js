@@ -68,7 +68,7 @@ function showModels() {
 function showInfo() {
   document.title = info.title;
   text('#title', info.title);
-  text('#message', info.message || 'Token gratis buat siapa aja yang punya link ini. Salin key, pasang di tools lu, langsung jalan.');
+  text('#message', info.message || (info.status === 'active' ? 'Token gratis buat siapa aja yang punya link ini. Salin key, pasang di tools lu, langsung jalan.' : ''));
   document.body.className = info.status === 'active' ? '' : 'closed';
   if (info.status === 'active') {
     text('#key', info.key); text('#base', info.baseUrl + '/v1');
@@ -152,7 +152,7 @@ async function refresh() {
   }
   $('#stale').hidden = !failed || !info;
   if (document.hidden) return;
-  const slow = failed || !info || info.status !== 'active' || Date.now() - lastTouch > IDLE;
+  const slow = failed || !info || ['expired', 'exhausted'].includes(info.status) || Date.now() - lastTouch > IDLE;
   clearTimeout(timer); timer = setTimeout(refresh, slow && info ? SLOW : POLL);
 }
 function missing() {
