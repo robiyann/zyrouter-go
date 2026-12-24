@@ -814,6 +814,9 @@ button:disabled, .solid-button:disabled, .secondary-button:disabled, .cancel-but
 .selection-bar .ui-row { gap: 6px; }
 .selection-bar .text-button { font-size: 12px; padding: 6px 8px; }
 
+.ctx-size { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
+.ctx-size.is-unknown { opacity: .6; }
+.ctx-size-field { display: grid; gap: 6px; }
 .routing-settings { font-size: 12px; color: var(--muted); }
 .routing-settings-body { display: flex; flex-wrap: wrap; gap: 12px 24px; padding: 2px 0 12px; }
 .routing-field:first-child { flex: 1 0 100%; }

@@ -85,6 +85,7 @@ func setupRoutesWithHandlers(r interface {
 	r.Get("/api/providers/{id}/models", adminH.HandleFetchProviderConnectionModels)
 	r.Delete("/api/providers/{id}/models", adminH.HandleDeleteProviderInventoryModel)
 	r.Post("/api/providers/{id}/models/bulk-delete", adminH.HandleBulkDeleteProviderInventoryModels)
+	r.Post("/api/providers/{id}/models/context", adminH.HandleSetModelContext)
 	r.Post("/api/providers/{id}/test-model", adminH.HandleTestProviderModel)
 	r.Get("/api/providers/{id}/error-rules", adminH.HandleGetProviderErrorRules)
 	r.Put("/api/providers/{id}/error-rules", adminH.HandleUpdateProviderErrorRules)
@@ -203,7 +204,8 @@ func setupRoutesWithHandlers(r interface {
 
 // SetupServerRouter mounts public endpoints (/health, /api/hello) and
 // API-key protected routes (all engine + admin routes) on the chi router.
-func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) {
+// It returns the admin handler so the caller can start its background work.
+func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *admin.AdminHandler {
 	r.Use(middleware.CORS)
 	r.Use(middleware.DecompressRequest(middleware.DefaultMaxBodySize))
 
@@ -270,4 +272,5 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) {
 		})
 		setupRoutesWithHandlers(r, repo, chatH, adminH)
 	})
+	return adminH
 }

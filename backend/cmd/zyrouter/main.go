@@ -182,7 +182,8 @@ func runServer(cCtx *cli.Context) error {
 
 	r.Use(middleware.RequestLogger)
 
-	handlers.SetupServerRouter(r, repo, ts)
+	adminH := handlers.SetupServerRouter(r, repo, ts)
+	go adminH.RunModelLimitRefresh(retentionCtx)
 	mountFrontend(r)
 
 	addr := net.JoinHostPort(cfg.Host, fmt.Sprintf("%d", cfg.Port))

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"sort"
@@ -28,6 +29,7 @@ import (
 	"zyrouter/backend/internal/handlers/shared"
 	"zyrouter/backend/internal/handlerutil"
 	"zyrouter/backend/internal/middleware"
+	"zyrouter/backend/internal/modellimits"
 	"zyrouter/backend/internal/models"
 	"zyrouter/backend/internal/providers"
 	"zyrouter/backend/internal/proxy/oauth"
@@ -48,14 +50,18 @@ type AdminHandler struct {
 	repo       *db.Repo
 	chatTester ChatTester
 	tokenSaver *shared.TokenSaverConfig
+	limits     *modellimits.Service
 }
 
 func NewAdminHandler(repo *db.Repo) *AdminHandler {
-	return &AdminHandler{repo: repo}
+	return &AdminHandler{repo: repo, limits: modellimits.New(repo)}
 }
 
 func (h *AdminHandler) SetChatTester(tester ChatTester) {
 	h.chatTester = tester
+	if router, ok := tester.(*chat.ChatHandler); ok {
+		h.limits = router.Limits // one cache for the dashboard and /v1/models
+	}
 }
 
 // SetTokenSaver attaches the live runtime TokenSaverConfig so settings updates
@@ -928,51 +934,18 @@ func (h *AdminHandler) HandleFetchProviderConnectionModels(w http.ResponseWriter
 		liveFetchAttempted = false
 	} else if baseUrl != "" && (canonical != "zcode-pass" || conn != nil) {
 		liveFetchAttempted = true
-		client := http.DefaultClient
-		modelsURL := strings.TrimRight(baseUrl, "/") + "/models"
-		var staticHeaders map[string]string
-		var err error
-		if canonical == "zcode-pass" {
-			client, modelsURL, staticHeaders, err = h.zcodePassInventoryRoute(conn, baseUrl)
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-		defer cancel()
-		var req *http.Request
-		if err == nil {
-			req, err = http.NewRequestWithContext(ctx, http.MethodGet, modelsURL, nil)
-		}
-		if err == nil {
-			for key, value := range staticHeaders {
-				req.Header.Set(key, value)
+		var modelsList []map[string]any
+		modelsList, liveFetchStatus, liveFetchSucceeded = h.fetchUpstreamModelList(r.Context(), conn, canonical, baseUrl, apiKey)
+		for _, m := range modelsList {
+			mID, _ := m["id"].(string)
+			if mID == "" {
+				mID, _ = m["name"].(string)
 			}
-			if apiKey != "" {
-				req.Header.Set("Authorization", "Bearer "+apiKey)
-			}
-			req.Header.Set("Content-Type", "application/json")
-			resp, err := client.Do(req)
-			if err == nil {
-				defer resp.Body.Close()
-				liveFetchStatus = resp.StatusCode
-				if resp.StatusCode < 400 {
-					var respObj struct {
-						Data   []map[string]any `json:"data"`
-						Models []map[string]any `json:"models"`
-					}
-					if err := json.NewDecoder(resp.Body).Decode(&respObj); err == nil {
-						modelsList := respObj.Data
-						if len(modelsList) == 0 {
-							modelsList = respObj.Models
-						}
-						liveFetchSucceeded = true
-						for _, m := range modelsList {
-							mID, _ := m["id"].(string)
-							if mID == "" {
-								mID, _ = m["name"].(string)
-							}
-							addModel(mID, "upstream")
-						}
-					}
-				}
+			addModel(mID, "upstream")
+		}
+		if liveFetchSucceeded {
+			if err := h.limits.SaveProviderList(canonical, modelsList); err != nil {
+				log.Printf("[models] could not save context sizes of %s: %v", canonical, err)
 			}
 		}
 	}
@@ -1012,6 +985,13 @@ func (h *AdminHandler) HandleFetchProviderConnectionModels(w http.ResponseWriter
 			for _, cm := range customList {
 				addModel(cm, "custom")
 			}
+		}
+	}
+
+	for _, item := range result {
+		mID, _ := item["id"].(string)
+		if limit := h.limits.Resolve(canonical, mID); limit.Context > 0 {
+			item["limit"] = limit
 		}
 	}
 
@@ -1877,6 +1857,7 @@ func (h *AdminHandler) HandleGetModelAliases(w http.ResponseWriter, r *http.Requ
 		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 			"aliases":        aliases,
 			"records":        records,
+			"limits":         h.aliasLimits(records),
 			"page":           page,
 			"pageSize":       pageSize,
 			"total":          total,
@@ -1898,7 +1879,7 @@ func (h *AdminHandler) HandleGetModelAliases(w http.ResponseWriter, r *http.Requ
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, recordsErr.Error())
 		return
 	}
-	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"aliases": aliases, "records": records})
+	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"aliases": aliases, "records": records, "limits": h.aliasLimits(records)})
 }
 
 func (h *AdminHandler) HandleSetModelAlias(w http.ResponseWriter, r *http.Request) {

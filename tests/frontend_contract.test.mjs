@@ -88,6 +88,7 @@ assert.match(app, /connections\/bulk-delete`, \{ connectionIds: ids \}/, 'deleti
 assert.match(app, /models\/bulk-delete`/, 'removing models must use one request');
 assert.doesNotMatch(app, /request\('\/api\/settings'\)\.catch\(\(\) => \(\{\}\)\)/, 'settings that could not be read must never be saved back or shown as defaults');
 assert.doesNotMatch(app, /<details class="routing-settings"/, 'routing and proxy settings must stay visible');
+assert.match(app, /\/models\/context`/, 'the context size of a model must be editable');
 assert.match(app, /btn-add-combo-target/, 'combo editor must provide an explicit internal target action');
 assert.match(app, /nodesPayload\.nodes/, 'combo provider picker must resolve friendly custom-node metadata');
 assert.match(app, /data-test-model/, 'admin provider inventory must retain a dedicated upstream test action');

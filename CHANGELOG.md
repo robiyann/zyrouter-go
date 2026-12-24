@@ -1,5 +1,11 @@
 # Zyrouter Unified Changelog
 
+### 2026-12-25 · Real context sizes for every model
+
+- `/v1/models` publishes the context size reported by the provider. When the provider reports none, the model is looked up in the OpenRouter and models.dev catalogs, including variants such as `-high`, `-FP8`, and dated builds. The catalogs are read once a day; `MODEL_CATALOG=off` disables this.
+- Fix wrong sizes sent to clients: `deepseek-v4.1-flash` was published as 131K instead of 1M, and combos used a guess from their name. A combo now has the size of its smallest model. An unknown size is left out instead of guessed.
+- The provider and alias pages show the context size, and the provider model search accepts it (`1M ctx`). "Set context size" in the model menu overrides it.
+
 ### 2026-12-25 · Proxy settings are visible again
 
 - The provider page always shows proxy rotation, account order, and concurrency. They were hidden in a collapsed row. "Distribute 1:1" for all accounts is back.

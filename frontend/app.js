@@ -2678,12 +2678,94 @@ function filterProviderConnections(conns, state) {
   });
 }
 
+// 1048576 and 1000000 both read as 1M, 131072 as 131K.
+function formatContextSize(tokens) {
+  const n = Number(tokens) || 0;
+  if (n >= 1e6) return `${Math.floor(n / 1e5) / 10}M`;
+  if (n >= 1e3) return `${Math.floor(n / 1e3)}K`;
+  return n ? String(n) : '';
+}
+
+// Accepts "128000", "128K", and "1M".
+function parseContextSize(text) {
+  const match = /^([\d.,]+)\s*([km]?)$/i.exec(String(text).trim());
+  if (!match) return NaN;
+  const unit = match[2].toLowerCase();
+  const number = Number(unit ? match[1].replace(',', '.') : match[1].replace(/[.,]/g, ''));
+  return Math.round(number * (unit === 'm' ? 1e6 : unit === 'k' ? 1e3 : 1));
+}
+
+function contextSizeMarkup(limit) {
+  if (!limit?.context) return '<small class="ctx-size is-unknown" title="Context size unknown. Clients use their own default.">ctx ?</small>';
+  const source = {
+    manual: 'set by you',
+    provider: 'reported by the provider',
+    catalog: `found in the public model catalog as ${limit.match}`,
+    combo: `smallest model in this combo: ${limit.match}`
+  }[limit.source] || 'built-in value';
+  return `<small class="ctx-size" title="${escapeHtml(`Context: ${limit.context.toLocaleString('en-US')} tokens, ${source}`)}">${formatContextSize(limit.context)} ctx</small>`;
+}
+
+function openContextSizeModal(provId, model, limit, onSaved) {
+  const backdrop = document.createElement('div');
+  backdrop.className = 'modal-backdrop';
+  backdrop.innerHTML = `
+    <form class="cyber-modal-card" role="dialog" aria-modal="true" aria-label="Context size">
+      <div class="cyber-modal-head">
+        <div><span class="kicker">${escapeHtml(model)}</span><h3>Context size</h3></div>
+        <button type="button" class="alias-modal-close" data-close aria-label="Close">&times;</button>
+      </div>
+      <div class="cyber-modal-body">
+        <label class="ctx-size-field">
+          <span>Tokens</span>
+          <input type="text" id="ctx-size-input" autocomplete="off" placeholder="128K or 1M" value="${limit?.context || ''}" />
+        </label>
+        <p>Clients read this from the model list. Leave it empty to detect it automatically.</p>
+        <p class="ui-text-danger" id="ctx-size-error" role="alert" hidden></p>
+      </div>
+      <div class="cyber-modal-actions">
+        <button type="button" class="cancel-button" data-close>Cancel</button>
+        <button type="submit" class="solid-button">Save</button>
+      </div>
+    </form>`;
+  document.body.appendChild(backdrop);
+  const onEsc = (event) => { if (event.key === 'Escape') close(); };
+  const close = () => { document.removeEventListener('keydown', onEsc); backdrop.remove(); };
+  document.addEventListener('keydown', onEsc);
+  backdrop.onclick = (event) => { if (event.target === backdrop || event.target.closest('[data-close]')) close(); };
+  const input = backdrop.querySelector('#ctx-size-input');
+  const error = backdrop.querySelector('#ctx-size-error');
+  input.select();
+  backdrop.querySelector('form').onsubmit = async (event) => {
+    event.preventDefault();
+    const context = input.value.trim() ? parseContextSize(input.value) : 0;
+    error.hidden = true;
+    if (!Number.isInteger(context) || context < 0 || context > 1e8 || (input.value.trim() && !context)) {
+      error.textContent = 'Enter a number of tokens, such as 128000, 128K, or 1M.';
+      error.hidden = false;
+      return;
+    }
+    const button = backdrop.querySelector('[type="submit"]');
+    button.disabled = true;
+    try {
+      const result = await postJSON(`/api/providers/${encodeURIComponent(provId)}/models/context`, { model, context });
+      close();
+      onSaved(result.limit);
+      showToast(context ? `Context size saved: ${formatContextSize(context)}` : 'Context size is detected automatically', 'success');
+    } catch (err) {
+      error.textContent = `Could not save: ${err.message}`;
+      error.hidden = false;
+      button.disabled = false;
+    }
+  };
+}
+
 function filterProviderModels(rows, state) {
   const query = state.modelQuery.trim().toLowerCase();
   return rows.filter((row) => {
     if (state.modelFilter === 'published' && !row.published) return false;
     if (state.modelFilter === 'unpublished' && row.published) return false;
-    return !query || [row.model, ...row.aliases.map((a) => a.alias)].some((v) => v.toLowerCase().includes(query));
+    return !query || [row.model, ...row.aliases.map((a) => a.alias), row.limit?.context ? `${formatContextSize(row.limit.context)} ctx` : ''].some((v) => v.toLowerCase().includes(query));
   });
 }
 
@@ -2726,6 +2808,7 @@ function modelRowMarkup(row, state) {
         ${row.source !== 'upstream' ? `<small>${row.source === 'custom' ? 'added manually' : escapeHtml(row.source)}</small>` : ''}
         ${first ? `<span class="dense-alias ${first.active ? '' : 'is-off'}" title="Public alias${row.aliases.length > 1 ? 'es' : ''}: ${escapeHtml(row.aliases.map((a) => a.alias).join(', '))}"><span aria-hidden="true">→</span> ${middleTruncate(first.alias, 12)}${others.length ? ` +${others.length}` : ''}${first.active ? '' : ' (off)'}</span>` : ''}
       </div>
+      ${contextSizeMarkup(row.limit)}
       <div class="dense-actions">
         <button type="button" class="dense-btn ${test?.tone || ''}" ${testAttr} data-test-key="${escapeHtml(testKey)}" title="${escapeHtml(test?.title || (first?.active ? `Send a live request through ${first.alias}` : 'Send a live request to this upstream model'))}">${escapeHtml(test?.label || 'Test')}</button>
         ${row.aliases.length === 0 ? `<button type="button" class="dense-btn" data-quick-alias="${escapeHtml(row.model)}" title="Publish as a public model alias">Publish</button>` : ''}
@@ -2910,6 +2993,7 @@ async function renderProviderDetail(provId, options = {}) {
       }
     });
 
+    const modelLimitMap = new Map((cachedInvPayload?.models || []).filter((m) => m?.limit).map((m) => [m.id, m.limit]));
     cachedLiveModels.forEach((m) => {
       let rawId = String(m).trim();
       if (rawId.startsWith(`${activePrefix}/`)) rawId = rawId.slice(activePrefix.length + 1);
@@ -2964,6 +3048,7 @@ async function renderProviderDetail(provId, options = {}) {
         model,
         aliases,
         published: aliases.some((a) => a.active),
+        limit: modelLimitMap.get(model) || aliasPayload.limits?.[aliases.find((a) => a.active)?.alias] || null,
         inInventory: modelSet.has(model),
         source: !modelSet.has(model) ? 'not in inventory' : (customModelIdsSet.has(model) ? 'custom' : (modelSourceMap.get(model) || 'catalog'))
       };
@@ -3180,7 +3265,7 @@ async function renderProviderDetail(provId, options = {}) {
             ` : `
               <div class="dense-toolbar">
                 <input type="checkbox" class="zy-check" id="inv-select-all" aria-label="Select all shown models" title="Select all shown models" />
-                <input type="search" id="model-search" placeholder="Search models or aliases" aria-label="Search models" value="${escapeHtml(state.modelQuery)}" />
+                <input type="search" id="model-search" placeholder="Search models, aliases, or size (1M ctx)" aria-label="Search models" value="${escapeHtml(state.modelQuery)}" />
                 <div class="dense-segment" role="group" aria-label="Filter models">
                   ${[['all', 'All', modelRows.length], ['published', 'Published', publishedCount], ['unpublished', 'Unpublished', modelRows.length - publishedCount]].map(([key, label, count]) => `
                     <button type="button" data-model-filter="${key}" aria-pressed="${state.modelFilter === key}">${label} <span>${count}</span></button>
@@ -4088,6 +4173,7 @@ function bindProviderDetailActions(provId, conns, meta, { modelRows, proxyPools,
           const result = state.tests.get(`alias:${a.alias}`);
           showToast(`${a.alias}: ${result.label}`, result.tone === 'ok' ? 'success' : 'error');
         } })),
+        { label: 'Set context size', run: () => openContextSizeModal(provId, row.model, row.limit, (limit) => { row.limit = limit?.context ? limit : null; renderModelRows(); }) },
         row.aliases.length > 0 && { label: 'Publish another alias', run: () => openCreateAliasModal('', `${provId}/${row.model}`, 1) },
         row.inInventory && { label: 'Remove from inventory', danger: true, run: () => removeModels([row.model]) }
       ]);
@@ -7545,6 +7631,7 @@ function renderAliases(payload) {
                         ${provMeta.icon ? `${provMeta.icon} ` : ''}${escapeHtml(provMeta.label)}
                       </span>
                       <code class="model-id-code" style="color:var(--lime); font-size:11px;">${escapeHtml(upstreamModel)}</code>
+                      ${active ? contextSizeMarkup(cachedAliasesPayload.limits?.[alias]) : ''}
                       ${record?.capabilities?.length ? `<small style="font-size:9px; color:var(--muted);">${escapeHtml(record.capabilities.join(', '))}</small>` : ''}
                     </div>
                   </td>

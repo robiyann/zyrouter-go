@@ -12,6 +12,7 @@ import (
 	"zyrouter/backend/internal/db"
 	"zyrouter/backend/internal/handlers/shared"
 	"zyrouter/backend/internal/log"
+	"zyrouter/backend/internal/modellimits"
 	"zyrouter/backend/internal/providers"
 	"zyrouter/backend/internal/proxy/executor"
 	"zyrouter/backend/internal/proxy/oauth"
@@ -40,6 +41,7 @@ func NewChatHandler(repo *db.Repo, ts ...*shared.TokenSaverConfig) *ChatHandler 
 		},
 		TokenSaver:  cfg,
 		stickyState: make(map[string]*comboStickyState),
+		Limits:      modellimits.New(repo),
 	}
 }
 

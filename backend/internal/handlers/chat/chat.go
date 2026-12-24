@@ -21,6 +21,7 @@ import (
 	"zyrouter/backend/internal/handlerutil"
 	"zyrouter/backend/internal/log"
 	"zyrouter/backend/internal/middleware"
+	"zyrouter/backend/internal/modellimits"
 	"zyrouter/backend/internal/models"
 	"zyrouter/backend/internal/providers"
 	"zyrouter/backend/internal/translator"
@@ -470,6 +471,7 @@ type PublicModel struct {
 	Created             int64  `json:"created"`
 	OwnedBy             string `json:"owned_by"`
 	ContextLength       int    `json:"context_length,omitempty"`
+	ContextWindow       int    `json:"context_window,omitempty"` // same value, the name some clients read
 	MaxCompletionTokens int    `json:"max_completion_tokens,omitempty"`
 }
 
@@ -514,10 +516,45 @@ func (h *ChatHandler) ListKeyModels(apiKey *models.APIKey) ([]PublicModel, error
 		if apiKey != nil && !h.isPublicAliasAllowed(apiKey, alias, info) {
 			continue
 		}
-		ctxLen, maxOut := providers.GetTokenLimitsForModel(info.Provider, info.Model)
-		data = append(data, PublicModel{ID: alias, Object: "model", Created: time.Now().Unix(), OwnedBy: "zyrouter", ContextLength: ctxLen, MaxCompletionTokens: maxOut})
+		limit := h.limitFor(info)
+		data = append(data, PublicModel{ID: alias, Object: "model", Created: time.Now().Unix(), OwnedBy: "zyrouter", ContextLength: limit.Context, ContextWindow: limit.Context, MaxCompletionTokens: limit.Output})
 	}
 	return data, nil
+}
+
+// limitFor returns the token limits of a resolved model. A combo has the smallest
+// limits among its members, because any of them can receive the request.
+func (h *ChatHandler) limitFor(info *ModelInfo) modellimits.Limit {
+	if len(info.ComboModels) == 0 {
+		return h.Limits.Resolve(info.Provider, info.Model)
+	}
+	combo := modellimits.Limit{Source: "combo"}
+	for i, member := range info.ComboModels {
+		target := h.resolveModelEntry(member)
+		if target == nil || len(target.ComboModels) > 0 {
+			return modellimits.Limit{}
+		}
+		limit := h.Limits.Resolve(target.Provider, target.Model)
+		if limit.Context == 0 {
+			return modellimits.Limit{}
+		}
+		if i == 0 || limit.Context < combo.Context {
+			combo.Context, combo.Match = limit.Context, target.Model
+		}
+		if i == 0 || limit.Output < combo.Output {
+			combo.Output = limit.Output
+		}
+	}
+	return combo
+}
+
+// AliasLimit returns the token limits clients see for a published alias.
+func (h *ChatHandler) AliasLimit(alias string) modellimits.Limit {
+	info, err := h.resolveEnabledModel(alias)
+	if err != nil || info == nil {
+		return modellimits.Limit{}
+	}
+	return h.limitFor(info)
 }
 
 // handlePublishedAliasModels exposes only the admin-published alias registry.
@@ -601,15 +638,19 @@ func (h *ChatHandler) HandleModelsInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctxLen, maxOut := providers.GetTokenLimitsForModel(modelInfo.Provider, modelInfo.Model)
+	limit := h.limitFor(modelInfo)
+	ctxLen, maxOut := limit.Context, limit.Output
 
 	info := map[string]any{
-		"id":               modelID,
-		"object":           "model",
-		"owned_by":         "zyrouter",
-		"endpoint":         "/v1/chat/completions",
-		"context_length":   ctxLen,
-		"max_input_tokens": ctxLen - maxOut,
+		"id":       modelID,
+		"object":   "model",
+		"owned_by": "zyrouter",
+		"endpoint": "/v1/chat/completions",
+	}
+	if ctxLen > 0 {
+		info["context_length"] = ctxLen
+		info["context_window"] = ctxLen
+		info["max_input_tokens"] = ctxLen - maxOut
 	}
 	if maxOut > 0 {
 		info["max_completion_tokens"] = maxOut

@@ -6,6 +6,7 @@ import (
 
 	"zyrouter/backend/internal/db"
 	"zyrouter/backend/internal/handlers/shared"
+	"zyrouter/backend/internal/modellimits"
 	"zyrouter/backend/internal/proxy"
 )
 
@@ -27,6 +28,7 @@ type ChatHandler struct {
 	stickyState   map[string]*comboStickyState
 	proxyRotState map[string]int
 	slots         accountSlots
+	Limits        *modellimits.Service
 }
 
 // Type aliases for shared types

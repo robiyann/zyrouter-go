@@ -268,10 +268,11 @@ func GetTokenLimitsForModel(provider, model string) (contextWindow int, maxOutpu
 }
 
 // GetModelTokenLimits estimates the context window and maximum output tokens by
-// model ID. maxOutput is 0 when it is unknown: clients send the published value
-// back as their own limit, so a low guess would cut answers off.
+// model ID. A value is 0 when it is unknown. Clients act on what is published: a
+// low context guess makes them drop history, a low output guess cuts answers off.
 func GetModelTokenLimits(model string) (contextWindow int, maxOutput int) {
 	m := strings.ToLower(model)
+	base := m[strings.LastIndex(m, "/")+1:]
 
 	switch {
 	case strings.Contains(m, "deepseek-v4-1-flash") || strings.Contains(m, "zai-glm-5-3-flash"):
@@ -284,18 +285,16 @@ func GetModelTokenLimits(model string) (contextWindow int, maxOutput int) {
 		return 200000, 8192
 	case strings.Contains(m, "claude-opus-4-6") || strings.Contains(m, "claude-sonnet-4-6"):
 		return 200000, 64000
-	case strings.Contains(m, "claude-sonnet") || strings.Contains(m, "claude-opus") || strings.Contains(m, "claude-haiku"):
-		return 200000, 0
 	case strings.Contains(m, "gpt-4o"):
 		return 128000, 16384
-	case strings.Contains(m, "gpt-4-turbo") || strings.Contains(m, "gpt-4.1") || strings.Contains(m, "gpt-5"):
+	case strings.Contains(m, "gpt-4-turbo"):
 		return 128000, 0
-	case strings.Contains(m, "o1") || strings.Contains(m, "o3"):
+	case base == "o1" || base == "o3" || strings.HasPrefix(base, "o1-20") || strings.HasPrefix(base, "o3-20"):
 		return 200000, 100000
-	case strings.Contains(m, "deepseek") || strings.Contains(m, "qwen") || strings.Contains(m, "glm") || strings.Contains(m, "kimi") || strings.Contains(m, "gpt-oss-20b") || strings.Contains(m, "ling-") || strings.Contains(m, "solar-mini") || strings.Contains(m, "hy4"):
+	case strings.Contains(m, "gpt-oss-20b") || strings.Contains(m, "solar-mini"):
 		return 131072, 0
 	default:
-		return 128000, 0
+		return 0, 0
 	}
 }
 

@@ -94,6 +94,31 @@ func (r *Repo) DeleteCustomModel(provider, modelID, modelType string) error {
 	return err
 }
 
+// GetKVScope returns every key and value stored under a scope.
+func (r *Repo) GetKVScope(scope string) (map[string]string, error) {
+	rows, err := r.db.Query("SELECT key, value FROM kv WHERE scope = ?", scope)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var key, value string
+		if err := rows.Scan(&key, &value); err != nil {
+			return nil, err
+		}
+		out[key] = value
+	}
+	return out, rows.Err()
+}
+
+// SetKV stores one value under a scope, replacing the previous one.
+func (r *Repo) SetKV(scope, key, value string) error {
+	_, err := r.db.Exec(`INSERT INTO kv (scope, key, value) VALUES (?, ?, ?)
+		ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value`, scope, key, value)
+	return err
+}
+
 // GetProviderFetchedInventory returns persisted upstream model IDs for a provider.
 func (r *Repo) GetProviderFetchedInventory(provider string) ([]string, bool, error) {
 	key := strings.ToLower(strings.TrimSpace(provider))

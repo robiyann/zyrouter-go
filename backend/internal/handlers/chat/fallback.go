@@ -653,7 +653,7 @@ func (h *ChatHandler) tryForwardWithConnection(
 		// Record in SQLite requestDetails
 		reqData, _ := json.Marshal(map[string]any{
 			"id": reqID, "provider": providerLabel, "providerId": provider, "model": modelLabel, "modelId": model,
-			"publicModel": pubModel,
+			"publicModel":  pubModel,
 			"connectionId": connectionID, "account": accountLabel,
 			"proxy": proxyLabel, "strategy": stratLabel, "status": "error",
 			"statusCode": statusCode,

@@ -12,6 +12,7 @@ import (
 	"zyrouter/backend/internal/auth"
 	"zyrouter/backend/internal/db"
 	"zyrouter/backend/internal/middleware"
+	"zyrouter/backend/internal/modellimits"
 	"zyrouter/backend/internal/models"
 )
 
@@ -82,7 +83,7 @@ func TestPublishedModelLimitsUseResolvedProviderAndModel(t *testing.T) {
 		{"coding-main", "zcode-pass", "glm-5.4", 1_000_000, 131_072},
 		{"coding-default", "zcode-pass", "glm-5.3", 1_000_000, 131_072},
 		{"coding-quick", "zcode-pass", "glm-5.3-flash", 1_000_000, 131_072},
-		{"coding-oauth", "zcode", "glm-5.3-flash", 131_072, 0},
+		{"coding-oauth", "zcode", "glm-5.3-flash", 0, 0}, // unknown until a provider or catalog reports it
 	}
 	for _, tc := range cases {
 		if err := repo.SetModelAliasRecord(tc.alias, tc.provider, tc.model, nil, nil, 1); err != nil {
@@ -461,4 +462,28 @@ func TestCustomModelWithSystemPromptFollowsAccountType(t *testing.T) {
 	}
 	check("user", true)
 	check("paid_user", false)
+}
+
+func TestComboLimitIsTheSmallestMember(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	h := NewChatHandler(db.NewRepo(database))
+	if err := h.Limits.SaveProviderList("deepseek", []map[string]any{
+		{"id": "big", "context_length": 1000000.0, "max_output_tokens": 64000.0},
+		{"id": "small", "context_length": 32000.0},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	combo := func(members ...string) modellimits.Limit {
+		return h.limitFor(&ModelInfo{Provider: "__combo__", Model: "claude-opus-5.5", ComboModels: members})
+	}
+	if got := combo("deepseek/big", "deepseek/small"); got.Context != 32000 || got.Output != 0 {
+		t.Errorf("combo limit = %+v, want the smallest member", got)
+	}
+	if got := combo("deepseek/big"); got.Context != 1000000 || got.Output != 64000 {
+		t.Errorf("single member combo = %+v", got)
+	}
+	if got := combo("deepseek/big", "deepseek/mystery"); got.Context != 0 {
+		t.Errorf("a member of unknown size must leave the combo unknown, got %+v", got)
+	}
 }
