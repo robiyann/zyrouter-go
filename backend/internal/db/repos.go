@@ -36,6 +36,9 @@ func (r *Repo) RawDB() *sql.DB {
 
 // API Key Methods (With Granular Restrictions)
 
+// keyLimitColumns reads a key's budget and the bansos page that owns it.
+const keyLimitColumns = `tokenBudget, COALESCE((SELECT b.id FROM bansos b WHERE b.apiKeyId = apiKeys.id), ''), COALESCE((SELECT b.isPaused FROM bansos b WHERE b.apiKeyId = apiKeys.id), 0)`
+
 // ValidateApiKey checks if the given API key exists and is active.
 func (r *Repo) ValidateApiKey(key string) (bool, error) {
 	var active sql.NullInt64
@@ -54,9 +57,9 @@ func (r *Repo) GetApiKeyByKey(key string) (*models.APIKey, error) {
 	var apiKey models.APIKey
 	var typeID, keyHash sql.NullString
 	err := r.db.QueryRow(
-		"SELECT id, key, keyHash, name, machineId, isActive, restrictions, createdAt, accountTypeId FROM apiKeys WHERE (keyHash IS NOT NULL AND keyHash = ?) OR (keyHash IS NULL AND key = ?) LIMIT 1",
+		"SELECT id, key, keyHash, name, machineId, isActive, restrictions, createdAt, accountTypeId, "+keyLimitColumns+" FROM apiKeys WHERE (keyHash IS NOT NULL AND keyHash = ?) OR (keyHash IS NULL AND key = ?) LIMIT 1",
 		HashUserSecret(key), key,
-	).Scan(&apiKey.ID, &apiKey.Key, &keyHash, &apiKey.Name, &apiKey.MachineID, &apiKey.IsActive, &apiKey.Restrictions, &apiKey.CreatedAt, &typeID)
+	).Scan(&apiKey.ID, &apiKey.Key, &keyHash, &apiKey.Name, &apiKey.MachineID, &apiKey.IsActive, &apiKey.Restrictions, &apiKey.CreatedAt, &typeID, &apiKey.TokenBudget, &apiKey.BansosID, &apiKey.Paused)
 
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -78,9 +81,9 @@ func (r *Repo) GetApiKeyByID(id string) (*models.APIKey, error) {
 	var apiKey models.APIKey
 	var typeID, keyHash, encryptedKey sql.NullString
 	err := r.db.QueryRow(
-		"SELECT id, key, keyHash, encryptedKey, name, machineId, isActive, restrictions, createdAt, accountTypeId FROM apiKeys WHERE id = ? LIMIT 1",
+		"SELECT id, key, keyHash, encryptedKey, name, machineId, isActive, restrictions, createdAt, accountTypeId, "+keyLimitColumns+" FROM apiKeys WHERE id = ? LIMIT 1",
 		id,
-	).Scan(&apiKey.ID, &apiKey.Key, &keyHash, &encryptedKey, &apiKey.Name, &apiKey.MachineID, &apiKey.IsActive, &apiKey.Restrictions, &apiKey.CreatedAt, &typeID)
+	).Scan(&apiKey.ID, &apiKey.Key, &keyHash, &encryptedKey, &apiKey.Name, &apiKey.MachineID, &apiKey.IsActive, &apiKey.Restrictions, &apiKey.CreatedAt, &typeID, &apiKey.TokenBudget, &apiKey.BansosID, &apiKey.Paused)
 
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -139,7 +142,8 @@ func (r *Repo) GetApiKeysPageFiltered(page, pageSize int, scope, accountType, cr
 	offset := (page - 1) * pageSize
 	queryArgs := append(append([]any{}, args...), pageSize, offset)
 	rows, err := r.db.Query(`
-		SELECT id, key, keyHash, COALESCE(encryptedKey, ''), name, machineId, isActive, restrictions, createdAt, accountTypeId
+		SELECT id, key, keyHash, COALESCE(encryptedKey, ''), name, machineId, isActive, restrictions, createdAt, accountTypeId, `+keyLimitColumns+`,
+			COALESCE((SELECT c.totalTokens FROM apiKeyCounters c WHERE c.apiKeyId = apiKeys.id), 0)
 		FROM apiKeys
 		`+where+` ORDER BY createdAt DESC LIMIT ? OFFSET ?`, queryArgs...)
 	if err != nil {
@@ -151,7 +155,7 @@ func (r *Repo) GetApiKeysPageFiltered(page, pageSize int, scope, accountType, cr
 		var k models.APIKey
 		var typeID, keyHash sql.NullString
 		var encKey string
-		if err := rows.Scan(&k.ID, &k.Key, &keyHash, &encKey, &k.Name, &k.MachineID, &k.IsActive, &k.Restrictions, &k.CreatedAt, &typeID); err != nil {
+		if err := rows.Scan(&k.ID, &k.Key, &keyHash, &encKey, &k.Name, &k.MachineID, &k.IsActive, &k.Restrictions, &k.CreatedAt, &typeID, &k.TokenBudget, &k.BansosID, &k.Paused, &k.TokensUsed); err != nil {
 			return nil, 0, err
 		}
 		if keyHash.Valid {
@@ -185,12 +189,11 @@ func (r *Repo) AcquireAPIKeyLimits(keyOrID string, lim EffectiveKeyLimits, now t
 	nowUTC := now.UTC()
 
 	if lim.DailyTokenLimit > 0 {
-		var tokens sql.NullInt64
-		dayStart := time.Date(nowUTC.Year(), nowUTC.Month(), nowUTC.Day(), 0, 0, 0, 0, time.UTC).Format(time.RFC3339)
-		if err := r.db.QueryRow(`SELECT COALESCE(SUM(promptTokens + completionTokens), 0) FROM usageHistory WHERE `+keyUsageWhere, keyOrID, dayStart).Scan(&tokens); err != nil {
+		tokens, err := r.keyTokensToday(keyOrID, nowUTC)
+		if err != nil {
 			return false, err
 		}
-		if tokens.Int64 >= lim.DailyTokenLimit {
+		if tokens >= lim.DailyTokenLimit {
 			return false, nil
 		}
 	}
@@ -394,8 +397,16 @@ func validateAliasRestrictions(raw *string) error {
 
 // DeleteApiKey removes an API key by primary key ID.
 func (r *Repo) DeleteApiKey(id string) error {
-	_, err := r.db.Exec("DELETE FROM apiKeys WHERE id = ?", id)
-	return err
+	for _, query := range []string{
+		"DELETE FROM bansos WHERE apiKeyId = ?",
+		"DELETE FROM apiKeyCounters WHERE apiKeyId = ?",
+		"DELETE FROM apiKeys WHERE id = ?",
+	} {
+		if _, err := r.db.Exec(query, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // CreateProviderConnectionFull inserts a full provider connection record.

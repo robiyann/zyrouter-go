@@ -14,6 +14,8 @@ var (
 	ErrInvalidKeyPolicy        = errors.New("api key has invalid restrictions")
 	ErrKeyExpired              = errors.New("api key has expired")
 	ErrRateLimitExceeded       = errors.New("api key rate limit exceeded")
+	ErrBudgetExhausted         = errors.New("api key token budget is used up")
+	ErrKeyPaused               = errors.New("api key is paused")
 	ErrModelNotAllowed         = errors.New("api key is not permitted to access this model")
 	ErrProviderNotAllowed      = errors.New("api key is not permitted to access this provider")
 	ErrProviderPrefixForbidden = errors.New("provider_prefix_forbidden")
@@ -27,6 +29,9 @@ func ValidateKeyPolicy(key *models.APIKey, targetModel string, targetProvider st
 	}
 	if key.IsActive == 0 {
 		return ErrKeyInactive
+	}
+	if key.Paused {
+		return ErrKeyPaused
 	}
 	restrictions, err := key.ParseRestrictions()
 	if err != nil {

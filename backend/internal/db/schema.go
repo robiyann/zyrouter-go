@@ -73,6 +73,25 @@ func EnsureSchema(db *sql.DB) error {
 			PRIMARY KEY(accountTypeId, alias),
 			FOREIGN KEY(accountTypeId) REFERENCES accountTypes(id) ON DELETE CASCADE
 		);`,
+		`CREATE TABLE IF NOT EXISTS apiKeyCounters (
+			apiKeyId     TEXT PRIMARY KEY,
+			totalTokens  INTEGER NOT NULL DEFAULT 0,
+			requestCount INTEGER NOT NULL DEFAULT 0,
+			dayKey       TEXT NOT NULL,
+			dayTokens    INTEGER NOT NULL DEFAULT 0,
+			FOREIGN KEY(apiKeyId) REFERENCES apiKeys(id) ON DELETE CASCADE
+		);`,
+		`CREATE TABLE IF NOT EXISTS bansos (
+			id            TEXT PRIMARY KEY,
+			apiKeyId      TEXT UNIQUE NOT NULL,
+			title         TEXT NOT NULL,
+			message       TEXT NOT NULL DEFAULT '',
+			publicBaseUrl TEXT NOT NULL,
+			isPaused      INTEGER NOT NULL DEFAULT 0,
+			createdAt     TEXT NOT NULL,
+			updatedAt     TEXT NOT NULL,
+			FOREIGN KEY(apiKeyId) REFERENCES apiKeys(id) ON DELETE CASCADE
+		);`,
 		`CREATE TABLE IF NOT EXISTS userVerificationChallenges (
 			id TEXT PRIMARY KEY,
 			expiresAt TEXT NOT NULL,
@@ -315,6 +334,7 @@ func EnsureSchema(db *sql.DB) error {
 	migrateColumnIfNotExists(db, "apiKeys", "accountTypeId", "TEXT")
 	migrateColumnIfNotExists(db, "apiKeys", "keyHash", "TEXT")
 	migrateColumnIfNotExists(db, "apiKeys", "encryptedKey", "TEXT")
+	migrateColumnIfNotExists(db, "apiKeys", "tokenBudget", "INTEGER NOT NULL DEFAULT 0")
 	migrateColumnIfNotExists(db, "usageHistory", "userId", "TEXT")
 	migrateColumnIfNotExists(db, "userVerificationChallenges", "browserKey", "TEXT")
 	migrateColumnIfNotExists(db, "userVerificationChallenges", "confirmationHash", "TEXT")
@@ -341,7 +361,8 @@ func EnsureSchema(db *sql.DB) error {
 	if _, err := db.Exec(`INSERT OR IGNORE INTO accountTypes (id, name, description, isSystem, isActive, quotaMode, createdAt, updatedAt) VALUES
 		('administrator', 'Administrator', 'Full access to all available models', 1, 1, 'unlimited', datetime('now'), datetime('now')),
 		('user', 'User', 'Standard verified user', 1, 1, 'custom', datetime('now'), datetime('now')),
-		('paid_user', 'Paid User', 'Paid user access tier', 1, 1, 'custom', datetime('now'), datetime('now'))`); err != nil {
+		('paid_user', 'Paid User', 'Paid user access tier', 1, 1, 'custom', datetime('now'), datetime('now')),
+		('bansos_creator', 'Bansos Creator', 'Models offered by public bansos links', 1, 1, 'unlimited', datetime('now'), datetime('now'))`); err != nil {
 		return fmt.Errorf("seed account types: %w", err)
 	}
 	// Legacy gateway keys are operator/admin keys. Client-owned rows are a

@@ -68,6 +68,14 @@ func buildJSONErrorPayload(status int, message string) (string, string, string) 
 	} else if strings.HasPrefix(strings.TrimSpace(lowerMsg), "user_banned:") {
 		errCode = "user_banned"
 		message = strings.TrimSpace(strings.TrimSpace(message[len("user_banned:"):]))
+	} else if status == http.StatusTooManyRequests && strings.Contains(lowerMsg, "accounts are busy") {
+		errCode = "accounts_busy"
+	} else if status == http.StatusForbidden && strings.Contains(lowerMsg, "api key has expired") {
+		errCode = "key_expired"
+	} else if status == http.StatusForbidden && strings.Contains(lowerMsg, "api key token budget is used up") {
+		errCode = "budget_exhausted"
+	} else if status == http.StatusForbidden && strings.Contains(lowerMsg, "api key is paused") {
+		errCode = "key_paused"
 	} else if status == http.StatusForbidden {
 		if strings.Contains(lowerMsg, "not permitted to access this model") || strings.Contains(lowerMsg, "not enabled for this account type") || strings.Contains(lowerMsg, "no account type assigned") {
 			errCode = "model_not_allowed"

@@ -97,6 +97,13 @@ type APIKey struct {
 	EncryptedKey  *string `json:"-"`
 	Recoverable   bool    `json:"recoverable"`
 	CreatedAt     string  `json:"createdAt"`
+	// TokenBudget is the lifetime token allowance; 0 means unlimited.
+	TokenBudget int64 `json:"tokenBudget"`
+	// TokensUsed counts against TokenBudget and is only filled in key listings.
+	TokensUsed int64 `json:"tokensUsed"`
+	// BansosID is set when a public bansos page owns this key.
+	BansosID string `json:"bansosId,omitempty"`
+	Paused   bool   `json:"-"`
 }
 
 // AccountType is an access tier controlling model allowlists and token-saver limits.

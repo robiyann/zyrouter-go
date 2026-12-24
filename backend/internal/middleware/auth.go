@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"os"
@@ -169,6 +170,15 @@ func RequireApiKey(repo *db.Repo) func(http.Handler) http.Handler {
 				return
 			}
 			if err := auth.ValidateKeyPolicy(apiKeyObj, "", ""); err != nil {
+				if errors.Is(err, auth.ErrKeyExpired) || errors.Is(err, auth.ErrKeyPaused) {
+					// 403 instead of 401 or 429: signing in again or retrying cannot help.
+					write := handlerutil.WriteJSONError
+					if strings.HasSuffix(r.URL.Path, "/messages") {
+						write = handlerutil.WriteAnthropicJSONError
+					}
+					write(w, http.StatusForbidden, err.Error())
+					return
+				}
 				handlerutil.WriteJSONError(w, http.StatusUnauthorized, "Invalid API key policy.")
 				return
 			}
