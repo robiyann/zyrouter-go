@@ -86,6 +86,8 @@ for (const path of ['providers/bulk-create', 'providers/bulk-update', 'model-ali
 }
 assert.match(app, /connections\/bulk-delete`, \{ connectionIds: ids \}/, 'deleting accounts must use one request');
 assert.match(app, /models\/bulk-delete`/, 'removing models must use one request');
+assert.doesNotMatch(app, /request\('\/api\/settings'\)\.catch\(\(\) => \(\{\}\)\)/, 'settings that could not be read must never be saved back or shown as defaults');
+assert.doesNotMatch(app, /<details class="routing-settings"/, 'routing and proxy settings must stay visible');
 assert.match(app, /btn-add-combo-target/, 'combo editor must provide an explicit internal target action');
 assert.match(app, /nodesPayload\.nodes/, 'combo provider picker must resolve friendly custom-node metadata');
 assert.match(app, /data-test-model/, 'admin provider inventory must retain a dedicated upstream test action');

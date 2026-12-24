@@ -2617,7 +2617,7 @@ function getProviderDetailState(provId) {
     providerDetailStates.set(provId, {
       connQuery: '', connStatus: 'all', connSelected: new Set(), health: new Map(),
       modelQuery: '', modelFilter: 'all', modelSelected: new Set(), tests: new Map(),
-      routingOpen: false, addModelOpen: false
+      addModelOpen: false
     });
   }
   return providerDetailStates.get(provId);
@@ -2807,8 +2807,9 @@ async function renderProviderDetail(provId, options = {}) {
   try {
     const [allConns, poolPayload, settingsPayload, customPayload, prefixPayload, nodesPayload, aliasPayload, cachedInvPayload] = await Promise.all([
       fetchAllProviderConnections(provId),
-      request('/api/proxy-pools').catch(() => ({ proxyPools: [] })),
-      request('/api/settings').catch(() => ({})),
+      // Fail visibly: defaults here would look like lost routing and proxy settings.
+      request('/api/proxy-pools'),
+      request('/api/settings'),
       request('/api/custom-models').catch(() => ({ customModels: [] })),
       request('/api/provider-prefixes').catch(() => ({ prefixes: {} })),
       request('/api/provider-nodes').catch(() => ({ nodes: [] })),
@@ -3073,12 +3074,26 @@ async function renderProviderDetail(provId, options = {}) {
                 </div>
               </div>
 
-              <details class="routing-settings" id="prov-routing-settings" ${state.routingOpen ? 'open' : ''}>
-                <summary>
-                  <span>Routing and proxy</span>
-                  <small>${providerStrategy.fallbackStrategy === 'round-robin' ? 'Round-robin' : 'Fallback by priority'}, ${{ direct: 'proxy set per account', fixed: 'one proxy for all', 'round-robin': 'rotating proxies', random: 'random proxies' }[providerProxyMode] || 'proxy set per account'}</small>
-                </summary>
+              <section class="routing-settings" id="prov-routing-settings" aria-label="Routing and proxy">
                 <div class="routing-settings-body">
+                  <div class="routing-field">
+                    <span>Provider proxy</span>
+                    <div class="ui-row">
+                      <select id="provider-proxy-mode" class="console-prov-select">
+                        <option value="direct" ${providerProxyMode === 'direct' ? 'selected' : ''}>Use each account's proxy</option>
+                        <option value="fixed" ${providerProxyMode === 'fixed' ? 'selected' : ''}>One proxy for all accounts</option>
+                        <option value="round-robin" ${providerProxyMode === 'round-robin' ? 'selected' : ''}>Rotate through active proxies</option>
+                        <option value="random" ${providerProxyMode === 'random' ? 'selected' : ''}>Random active proxy</option>
+                      </select>
+                      <select id="provider-proxy-pool" class="console-prov-select" style="${providerProxyMode === 'fixed' ? '' : 'display:none;'}" title="Proxy used by every account">
+                        <option value="__none__">Select a proxy</option>
+                        ${activePools.map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === providerStrategy.proxyPoolId ? 'selected' : ''}>${escapeHtml(proxyPoolLabel(p))}</option>`).join('')}
+                      </select>
+                      <button type="button" class="secondary-button" id="btn-save-provider-proxy">Save</button>
+                      ${activePools.length >= 2 && conns.length > 0 ? `<button type="button" class="secondary-button" id="btn-distribute-proxies" title="Assign the active proxies to all accounts in turn">Distribute 1:1</button>` : ''}
+                    </div>
+                    <small>Any choice other than "Use each account's proxy" overrides the proxy set on individual accounts.</small>
+                  </div>
                   <div class="routing-field">
                     <span>Account order</span>
                     <div class="ui-row">
@@ -3099,25 +3114,8 @@ async function renderProviderDetail(provId, options = {}) {
                       <small>0 means unlimited. When every account is full, requests wait up to 10 seconds.</small>
                     </div>
                   </div>
-                  <div class="routing-field">
-                    <span>Provider proxy</span>
-                    <div class="ui-row">
-                      <select id="provider-proxy-mode" class="console-prov-select">
-                        <option value="direct" ${providerProxyMode === 'direct' ? 'selected' : ''}>Use each account's proxy</option>
-                        <option value="fixed" ${providerProxyMode === 'fixed' ? 'selected' : ''}>One proxy for all accounts</option>
-                        <option value="round-robin" ${providerProxyMode === 'round-robin' ? 'selected' : ''}>Rotate through active proxies</option>
-                        <option value="random" ${providerProxyMode === 'random' ? 'selected' : ''}>Random active proxy</option>
-                      </select>
-                      <select id="provider-proxy-pool" class="console-prov-select" style="${providerProxyMode === 'fixed' ? '' : 'display:none;'}" title="Proxy used by every account">
-                        <option value="__none__">Select a proxy</option>
-                        ${activePools.map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === providerStrategy.proxyPoolId ? 'selected' : ''}>${escapeHtml(proxyPoolLabel(p))}</option>`).join('')}
-                      </select>
-                      <button type="button" class="secondary-button" id="btn-save-provider-proxy">Save</button>
-                    </div>
-                    <small>Any choice other than "Use each account's proxy" overrides the proxy set on individual accounts.</small>
-                  </div>
                 </div>
-              </details>
+              </section>
 
               <div id="provider-health-banner" class="prov-hero-banner" style="display:none; --accent-color:var(--accent);"></div>
               ${conns.length === 0 ? `
@@ -3896,8 +3894,7 @@ function bindProviderDetailActions(provId, conns, meta, { modelRows, proxyPools,
             const poolId = document.querySelector('#conn-bulk-proxy').value;
             await updateConns(ids.map((id) => ({ id, proxyPoolId: poolId === '__none__' ? null : poolId })), `Proxy updated for ${plural(ids.length, 'account')}`);
           } else if (action === 'distribute') {
-            const pools = proxyPools.filter(isItemActive);
-            await updateConns(ids.map((id, i) => ({ id, proxyPoolId: pools[i % pools.length].id })), `Spread ${plural(ids.length, 'account')} across ${pools.length} proxies`);
+            await distributeProxies(ids);
           }
         } finally {
           btn.disabled = false;
@@ -3906,8 +3903,24 @@ function bindProviderDetailActions(provId, conns, meta, { modelRows, proxyPools,
     });
     renderConnRows();
   }
-  const routingDetails = document.querySelector('#prov-routing-settings');
-  if (routingDetails) routingDetails.ontoggle = () => { state.routingOpen = routingDetails.open; };
+  const distributeProxies = async (ids) => {
+    const pools = proxyPools.filter(isItemActive);
+    await updateConns(ids.map((id, i) => ({ id, proxyPoolId: pools[i % pools.length].id })), `Spread ${plural(ids.length, 'account')} across ${Math.min(ids.length, pools.length)} proxies`);
+  };
+  const distributeBtn = document.querySelector('#btn-distribute-proxies');
+  if (distributeBtn) {
+    distributeBtn.onclick = async () => {
+      const mode = document.querySelector('#provider-proxy-mode');
+      const overridden = mode && [...mode.options].find((option) => option.defaultSelected)?.value !== 'direct';
+      const confirmed = await showConfirmModal({
+        title: 'Distribute proxies',
+        kicker: meta.name,
+        message: `This replaces the proxy of all ${plural(conns.length, 'account')} with the active proxies in turn.${overridden ? ' It has no effect until Provider proxy is saved as "Use each account\'s proxy".' : ''}`,
+        confirmText: 'Distribute'
+      });
+      if (confirmed) await distributeProxies(conns.map((c) => c.id));
+    };
+  }
 
   // Models: fetch, add, filter, publish, test
   const modelList = document.querySelector('#prov-model-list');
@@ -4173,7 +4186,7 @@ function bindProviderDetailActions(provId, conns, meta, { modelRows, proxyPools,
       const originalText = saveProviderProxy.textContent;
       saveProviderProxy.textContent = 'Saving...';
       try {
-        const curSettings = await request('/api/settings').catch(() => ({}));
+        const curSettings = await request('/api/settings');
         const currentStrategies = curSettings.providerStrategies || {};
         const override = { ...(currentStrategies[provId] || {}) };
         const mode = providerProxyMode.value;
@@ -4234,7 +4247,7 @@ function bindProviderDetailActions(provId, conns, meta, { modelRows, proxyPools,
       saveFreeProxyBtn.innerHTML = '<span class="spinner-icon"></span> Saving...';
       if (freeStatusEl) freeStatusEl.textContent = '';
       try {
-        const curSettings = await request('/api/settings').catch(() => ({}));
+        const curSettings = await request('/api/settings');
         const currentStrategies = curSettings.providerStrategies || {};
         const override = { ...(currentStrategies[provId] || {}) };
 
@@ -4253,7 +4266,7 @@ function bindProviderDetailActions(provId, conns, meta, { modelRows, proxyPools,
         } else {
           updated[provId] = override;
         }
-        await fetch(`${apiBase}/api/settings`, {
+        await request('/api/settings', {
           method: 'PUT',
           headers: { ...getHeaders(), 'Content-Type': 'application/json' },
           body: JSON.stringify({ ...curSettings, providerStrategies: updated })

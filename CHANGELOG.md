@@ -1,5 +1,11 @@
 # Zyrouter Unified Changelog
 
+### 2026-12-25 · Proxy settings are visible again
+
+- The provider page always shows proxy rotation, account order, and concurrency. They were hidden in a collapsed row. "Distribute 1:1" for all accounts is back.
+- Fix saving a provider proxy clearing every router setting when the current settings could not be read first.
+- The provider page reports an error when settings or proxies cannot be loaded, instead of showing defaults.
+
 ### 2026-12-25 · Bulk actions use one request
 
 - Adding keys in bulk, removing models, publishing aliases, changing or deleting accounts, and deleting or testing proxies now send one request per batch instead of one per item. Large batches no longer hit the rate limit of the reverse proxy.
