@@ -187,3 +187,30 @@ func TestDoRequest_RetriesUncompressedOn400(t *testing.T) {
 		})
 	}
 }
+
+// Requests sent through a relay carry the real upstream in x-relay-target.
+func TestDoRequest_GzipFollowsTheRelayTarget(t *testing.T) {
+	payload := []byte(`{"model":"demo","messages":[{"role":"user","content":"` + strings.Repeat("context block ", 1200) + `"}]}`)
+	for target, want := range map[string]string{
+		"https://api.example.com":   "gzip",
+		"https://other.example.com": "",
+		"http://api.example.com":    "",
+	} {
+		resetUpstreamGzipStateForTest()
+		var got string
+		relay := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got = r.Header.Get("Content-Encoding")
+		}))
+		t.Setenv("UPSTREAM_GZIP_HOSTS", "api.example.com")
+		resp, err := DoRequest(context.Background(), relay.Client(), http.MethodPost, relay.URL, map[string]string{"x-relay-target": target}, payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		relay.Close()
+		if got != want {
+			t.Errorf("%s: Content-Encoding = %q, want %q", target, got, want)
+		}
+	}
+	resetUpstreamGzipStateForTest()
+}

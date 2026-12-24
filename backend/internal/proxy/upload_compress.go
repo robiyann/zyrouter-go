@@ -111,6 +111,12 @@ func prepareOutboundGzip(targetURL string, headers map[string]string, raw []byte
 	if len(raw) < minGzipUploadBytes || len(raw) > maxGzipUploadBytes || !isJSONContentType(headers) {
 		return raw, "", false
 	}
+	// Through a relay the URL is the relay's own; the real upstream decides.
+	for k, v := range headers {
+		if strings.EqualFold(k, "x-relay-target") && v != "" {
+			targetURL = v
+		}
+	}
 	u, err := neturl.Parse(targetURL)
 	if err != nil {
 		return raw, "", false
