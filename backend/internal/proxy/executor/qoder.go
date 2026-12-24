@@ -375,6 +375,13 @@ func prepareQoderFullPayload(rawBody []byte, reqModel string) []byte {
 		modelKey = "efficient"
 	}
 
+	var maxTokens any = defaultOutputTokens
+	for _, field := range []string{"max_completion_tokens", "max_tokens"} {
+		if value, ok := reqMap[field].(float64); ok && value > 0 {
+			maxTokens = value
+		}
+	}
+
 	recID := uuid.New().String()
 	sessID := uuid.New().String()
 
@@ -417,7 +424,7 @@ func prepareQoderFullPayload(rawBody []byte, reqModel string) []byte {
 		},
 		"system":     "",
 		"messages":   cleanedMessages,
-		"parameters": map[string]any{"max_tokens": 4096},
+		"parameters": map[string]any{"max_tokens": maxTokens},
 	}
 
 	out, err := json.Marshal(fullPayload)

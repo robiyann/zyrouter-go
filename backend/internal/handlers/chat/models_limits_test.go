@@ -82,7 +82,7 @@ func TestPublishedModelLimitsUseResolvedProviderAndModel(t *testing.T) {
 		{"coding-main", "zcode-pass", "glm-5.4", 1_000_000, 131_072},
 		{"coding-default", "zcode-pass", "glm-5.3", 1_000_000, 131_072},
 		{"coding-quick", "zcode-pass", "glm-5.3-flash", 1_000_000, 131_072},
-		{"coding-oauth", "zcode", "glm-5.3-flash", 131_072, 8192},
+		{"coding-oauth", "zcode", "glm-5.3-flash", 131_072, 0},
 	}
 	for _, tc := range cases {
 		if err := repo.SetModelAliasRecord(tc.alias, tc.provider, tc.model, nil, nil, 1); err != nil {

@@ -496,7 +496,7 @@ func handleCommandcodeStream(w http.ResponseWriter, req *Request, upstream io.Re
 	}
 
 	scanner := bufio.NewScanner(upstream)
-	scanner.Buffer(make([]byte, 256*1024), 256*1024)
+	scanner.Buffer(make([]byte, 256*1024), 10*1024*1024)
 
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())

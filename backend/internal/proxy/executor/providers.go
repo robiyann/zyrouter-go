@@ -276,6 +276,10 @@ func ForwardCommandcode(w http.ResponseWriter, req *Request) error {
 	return handleCommandcodeStream(w, req, resp.Body, oreq.Model)
 }
 
+// defaultOutputTokens is sent only when the client sets no limit and the
+// provider needs one. It is high so that long answers are not cut off.
+const defaultOutputTokens = 65536
+
 var opencodeMessagesModels = map[string]bool{
 	"union-alpha":      true,
 	"union-alpha-free": true,
@@ -374,7 +378,7 @@ func ForwardOpencode(w http.ResponseWriter, req *Request) error {
 		var bodyMap map[string]any
 		if err := json.Unmarshal(body, &bodyMap); err == nil {
 			if mt, ok := bodyMap["max_tokens"].(float64); !ok || mt <= 0 {
-				bodyMap["max_tokens"] = 4096
+				bodyMap["max_tokens"] = defaultOutputTokens
 			}
 			if newBody, err := json.Marshal(bodyMap); err == nil {
 				body = newBody

@@ -358,6 +358,12 @@ func retryUnsupportedParameters(err error, body []byte) ([]byte, bool) {
 			request["max_tokens"] = 16
 			changed = true
 		}
+		// The client set no limit, so the provider rejected a missing limit or
+		// the high default an executor added.
+		if request["max_tokens"] == nil && request["max_completion_tokens"] == nil {
+			request["max_tokens"] = 8192
+			changed = true
+		}
 	}
 	if !changed {
 		return nil, false

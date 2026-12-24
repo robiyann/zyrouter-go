@@ -414,7 +414,8 @@ func WrapForAntigravity(geminiBody []byte, projectID, rawModelName string) ([]by
 							}
 						}
 					} else {
-						genConfig["maxOutputTokens"] = 8192
+						// The maximum for these models, so long answers are not cut off.
+						genConfig["maxOutputTokens"] = 65536
 					}
 				}
 				rawMap["generationConfig"] = genConfig

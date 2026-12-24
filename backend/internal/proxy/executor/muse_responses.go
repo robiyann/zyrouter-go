@@ -118,14 +118,16 @@ func chatToResponsesBody(body []byte) ([]byte, error) {
 		})
 	}
 	maxTokens := source.MaxTokens
-	if maxTokens < 2048 {
+	if maxTokens > 0 && maxTokens < 2048 {
 		maxTokens = 4096
 	}
 	result := map[string]any{
-		"model":             source.Model,
-		"input":             input,
-		"max_output_tokens": maxTokens,
-		"stream":            true,
+		"model":  source.Model,
+		"input":  input,
+		"stream": true,
+	}
+	if maxTokens > 0 {
+		result["max_output_tokens"] = maxTokens
 	}
 	if source.ReasoningEffort != "" && source.ReasoningEffort != "none" && source.ReasoningEffort != "off" {
 		result["reasoning"] = map[string]string{"effort": source.ReasoningEffort}

@@ -267,27 +267,35 @@ func GetTokenLimitsForModel(provider, model string) (contextWindow int, maxOutpu
 	return GetModelTokenLimits(model)
 }
 
-// GetModelTokenLimits estimates the context window and maximum output tokens by model ID.
+// GetModelTokenLimits estimates the context window and maximum output tokens by
+// model ID. maxOutput is 0 when it is unknown: clients send the published value
+// back as their own limit, so a low guess would cut answers off.
 func GetModelTokenLimits(model string) (contextWindow int, maxOutput int) {
 	m := strings.ToLower(model)
 
 	switch {
 	case strings.Contains(m, "deepseek-v4-1-flash") || strings.Contains(m, "zai-glm-5-3-flash"):
-		return 1048576, 8192
+		return 1048576, 0
 	case strings.Contains(m, "union-alpha"):
 		return 262144, 131072
 	case strings.Contains(m, "gemini-1.5") || strings.Contains(m, "gemini-2.0") || strings.Contains(m, "gemini-2.5") || strings.Contains(m, "gemini-3"):
 		return 1048576, 65536
-	case strings.Contains(m, "claude-3") || strings.Contains(m, "claude-sonnet") || strings.Contains(m, "claude-opus") || strings.Contains(m, "claude-haiku"):
+	case strings.Contains(m, "claude-3"):
 		return 200000, 8192
-	case strings.Contains(m, "gpt-4o") || strings.Contains(m, "gpt-4-turbo") || strings.Contains(m, "gpt-4.1") || strings.Contains(m, "gpt-5"):
+	case strings.Contains(m, "claude-opus-4-6") || strings.Contains(m, "claude-sonnet-4-6"):
+		return 200000, 64000
+	case strings.Contains(m, "claude-sonnet") || strings.Contains(m, "claude-opus") || strings.Contains(m, "claude-haiku"):
+		return 200000, 0
+	case strings.Contains(m, "gpt-4o"):
 		return 128000, 16384
+	case strings.Contains(m, "gpt-4-turbo") || strings.Contains(m, "gpt-4.1") || strings.Contains(m, "gpt-5"):
+		return 128000, 0
 	case strings.Contains(m, "o1") || strings.Contains(m, "o3"):
 		return 200000, 100000
 	case strings.Contains(m, "deepseek") || strings.Contains(m, "qwen") || strings.Contains(m, "glm") || strings.Contains(m, "kimi") || strings.Contains(m, "gpt-oss-20b") || strings.Contains(m, "ling-") || strings.Contains(m, "solar-mini") || strings.Contains(m, "hy4"):
-		return 131072, 8192
+		return 131072, 0
 	default:
-		return 128000, 4096
+		return 128000, 0
 	}
 }
 

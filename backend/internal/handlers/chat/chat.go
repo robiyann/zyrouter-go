@@ -604,14 +604,16 @@ func (h *ChatHandler) HandleModelsInfo(w http.ResponseWriter, r *http.Request) {
 	ctxLen, maxOut := providers.GetTokenLimitsForModel(modelInfo.Provider, modelInfo.Model)
 
 	info := map[string]any{
-		"id":                    modelID,
-		"object":                "model",
-		"owned_by":              "zyrouter",
-		"endpoint":              "/v1/chat/completions",
-		"context_length":        ctxLen,
-		"max_completion_tokens": maxOut,
-		"max_input_tokens":      ctxLen - maxOut,
-		"max_output_tokens":     maxOut,
+		"id":               modelID,
+		"object":           "model",
+		"owned_by":         "zyrouter",
+		"endpoint":         "/v1/chat/completions",
+		"context_length":   ctxLen,
+		"max_input_tokens": ctxLen - maxOut,
+	}
+	if maxOut > 0 {
+		info["max_completion_tokens"] = maxOut
+		info["max_output_tokens"] = maxOut
 	}
 	if len(modelInfo.ComboModels) > 0 {
 		info["combo"] = true

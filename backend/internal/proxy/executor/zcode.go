@@ -64,10 +64,9 @@ func zcodeIdentityError() error {
 }
 
 const (
-	zcodeAppVersion       = "3.16.3"
-	zcodeReleaseChannel   = "production"
-	zcodeSessionPrefix    = "session_"
-	zcodeDefaultMaxTokens = 8192
+	zcodeAppVersion     = "3.16.3"
+	zcodeReleaseChannel = "production"
+	zcodeSessionPrefix  = "session_"
 )
 
 func zcodeEnvOr(key, fallback string) string {
@@ -268,7 +267,7 @@ func zcodeShapePlanBody(body []byte, sessionID, deviceID, accountUUID string) ([
 	m["metadata"] = meta
 
 	if m["max_tokens"] == nil {
-		m["max_tokens"] = zcodeDefaultMaxTokens
+		m["max_tokens"] = defaultOutputTokens
 	}
 	return json.Marshal(m)
 }
