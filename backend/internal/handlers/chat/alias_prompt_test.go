@@ -3,6 +3,7 @@ package chat
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -137,5 +138,46 @@ func TestComboNeverUsesMemberSystemPrompts(t *testing.T) {
 
 	if direct := resolve("persona-a"); direct.SystemPrompt != "MEMBER persona-a" {
 		t.Fatalf("a member called directly must keep its prompt, got %q", direct.SystemPrompt)
+	}
+}
+
+// Combo members written as provider/model may use the canonical provider ID the
+// dashboard stores, even when clients must use a shorter or custom prefix.
+func TestComboAcceptsDirectProviderTargets(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+	if err := repo.SetProviderPrefix("mistral", "mst"); err != nil {
+		t.Fatal(err)
+	}
+	h := NewChatHandler(repo)
+	for i, tc := range []struct{ member, provider, model string }{
+		{"antigravity/gemini-3-flash", "antigravity", "gemini-3-flash"},
+		{"ag/gemini-3-flash", "antigravity", "gemini-3-flash"},
+		{"mistral/org/some-model", "mistral", "org/some-model"},
+		{"deepseek/deepseek-chat", "deepseek", "deepseek-chat"},
+	} {
+		alias := fmt.Sprintf("direct-%d", i)
+		members, _ := json.Marshal([]string{tc.member, "fast-model"})
+		combo := &models.Combo{ID: alias, Name: "route-" + alias, Models: string(members), Strategy: "fallback"}
+		if err := repo.CreateCompositeAlias(alias, combo, 1); err != nil {
+			t.Fatal(err)
+		}
+		info, err := h.resolveModel(alias)
+		if err != nil {
+			t.Errorf("%s: %v", tc.member, err)
+			continue
+		}
+		if info.Provider != tc.provider || info.Model != tc.model {
+			t.Errorf("%s resolved to %s/%s", tc.member, info.Provider, info.Model)
+		}
+		key := &models.APIKey{ID: "k", IsActive: 1}
+		if !h.isPublicAliasAllowed(key, alias, info) {
+			t.Errorf("%s: combo is hidden from an unrestricted key", tc.member)
+		}
+	}
+	// Clients still have to use the configured prefix.
+	if _, err := h.resolveModel("mistral/org/some-model"); err == nil {
+		t.Error("client request bypassed the configured provider prefix")
 	}
 }

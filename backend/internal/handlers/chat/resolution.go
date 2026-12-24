@@ -247,6 +247,15 @@ func (h *ChatHandler) resolveModelEntry(entry string) *ModelInfo {
 		if info := h.resolvePrefixProvider(parts[0], parts[1]); info != nil {
 			return info
 		}
+		// Combo members are written by the administrator and store canonical
+		// provider IDs. The prefix a client must use does not apply to them.
+		canonical := strings.ToLower(strings.TrimSpace(parts[0]))
+		if _, ok := providers.KnownProviders[canonical]; ok {
+			return &ModelInfo{Provider: canonical, Model: parts[1]}
+		}
+		if node, _, err := h.Repo.GetProviderNodeByID(parts[0]); err == nil && node != nil {
+			return &ModelInfo{Provider: node.ID, Model: parts[1]}
+		}
 		return nil
 	}
 	if _, ok := providers.KnownProviders[provider]; !ok {

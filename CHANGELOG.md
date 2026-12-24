@@ -1,5 +1,12 @@
 # Zyrouter Unified Changelog
 
+### 2026-12-25 · Model Labs answers and combo model picker
+
+- Model Labs shows a model's thinking, allows up to 16,384 output tokens instead of 1,024, and explains empty or cut-off answers and errors sent inside a stream. Previously a model that spent the limit on thinking looked like an empty response.
+- Injection Bench shows the alias that is really used as the base model and where it routes. The dropdown label could previously show a different alias.
+- Combos can use any provider's models without publishing an alias first, from one searchable list.
+- Fix combos whose direct targets use a provider with a separate client prefix, such as `antigravity/...`. They could be saved but never resolved. Client requests must still use the configured prefix.
+
 ### 2026-12-25 · Bansos links, key budgets, and account load balancing
 
 - Add bansos: public `/bansos/<id>` pages that share one API key with a token budget, an end time, rate limits, and the models of an account type. Manage them under Access, Bansos. All links use the same small page, and only the figures are loaded per link.

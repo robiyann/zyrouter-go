@@ -271,8 +271,8 @@ func (h *ChatHandler) validateRequestPolicy(r *http.Request, requested string, i
 		return fmt.Errorf("%w: '%s'", auth.ErrModelNotAllowed, requested)
 	}
 	for _, entry := range info.ComboModels {
-		entryInfo, err := h.resolveModel(entry)
-		if err != nil {
+		entryInfo := h.resolveModelEntry(entry)
+		if entryInfo == nil {
 			// Never leak internal combo member provider/model targets to API clients.
 			return fmt.Errorf("%w: model '%s' has an unavailable routing target", auth.ErrModelNotAllowed, requested)
 		}
@@ -574,8 +574,8 @@ func (h *ChatHandler) isPublicAliasAllowed(key *models.APIKey, alias string, inf
 		return checkProvider(info)
 	}
 	for _, member := range info.ComboModels {
-		memberInfo, err := h.resolveModel(member)
-		if err != nil || !checkProvider(memberInfo) {
+		memberInfo := h.resolveModelEntry(member)
+		if memberInfo == nil || !checkProvider(memberInfo) {
 			return false
 		}
 	}

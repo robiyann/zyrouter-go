@@ -67,6 +67,19 @@ assert.match(app, /published aliases or valid provider\/model targets/, 'combo s
 assert.match(app, /kind: 'composite'/, 'combo creation must use the unified composite alias endpoint');
 assert.match(app, /members: finalModels/, 'composite alias must submit internal routing members with one public alias');
 assert.match(app, /btn-fetch-combo-models/, 'combo editor must provide an admin-only upstream model fetch action');
+{
+  const source = (name) => app.match(new RegExp(`^function ${name}\\([\\s\\S]*?^}`, 'm'))[0];
+  const { read, notice } = new Function(`${source('readCompletionChunk')}\n${source('completionNotice')}\nreturn { read: readCompletionChunk, notice: completionNotice };`)();
+  assert.equal(read({ choices: [{ delta: { reasoning: 'a' } }] }).reasoning, 'a');
+  assert.equal(read({ choices: [{ delta: { reasoning_content: 'b' } }] }).reasoning, 'b');
+  assert.equal(read({ choices: [{ message: { content: 'c' }, finish_reason: 'stop' }] }).text, 'c');
+  const parts = read({ choices: [{ delta: { content: [{ type: 'thinking', thinking: [{ type: 'text', text: 'd' }] }, { type: 'text', text: 'e' }] } }] });
+  assert.deepEqual([parts.reasoning, parts.text], ['d', 'e']);
+  assert.equal(read({ error: { message: 'boom' } }).error, 'boom');
+  assert.equal(read({ choices: [] }).text, '');
+  assert.match(notice({ text: '', reasoning: 'x', finishReason: 'length', limit: 8192 }), /all 8,192 output tokens on thinking/);
+  assert.equal(notice({ text: 'ok', reasoning: 'x', finishReason: 'stop', limit: 8192 }), '');
+}
 assert.match(app, /btn-add-combo-target/, 'combo editor must provide an explicit internal target action');
 assert.match(app, /nodesPayload\.nodes/, 'combo provider picker must resolve friendly custom-node metadata');
 assert.match(app, /data-test-model/, 'admin provider inventory must retain a dedicated upstream test action');

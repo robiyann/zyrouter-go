@@ -1167,6 +1167,11 @@ button:disabled, .solid-button:disabled, .secondary-button:disabled, .cancel-but
   background: var(--red-dim);
   border-color: rgba(255, 69, 58, 0.34);
 }
+.mlab-reasoning { margin-bottom: 8px; color: var(--muted); font-size: 12.5px; }
+.mlab-reasoning summary { width: fit-content; cursor: pointer; }
+.mlab-reasoning-text { max-height: 220px; margin-top: 6px; padding-left: 10px; overflow-y: auto; border-left: 2px solid var(--line); }
+.mlab-notice { margin: 0; color: var(--danger-text); font-size: 12.5px; }
+.mlab-answer:not(:empty) + .mlab-notice { margin-top: 8px; }
 .mlab-thinking { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
 .mlab-thinking-dots { display: inline-flex; gap: 3px; align-items: center; }
 .mlab-thinking-dots i { width: 5px; height: 5px; border-radius: 999px; background: var(--accent); animation: mlab-thinking-pulse 1.1s ease-in-out infinite; }
@@ -1636,6 +1641,15 @@ button:disabled, .solid-button:disabled, .secondary-button:disabled, .cancel-but
   display: grid;
   gap: 8px;
 }
+.combo-target-picker { display: grid; grid-template-columns: minmax(170px, 0.8fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.combo-model-list { max-height: 228px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--surface-input); }
+.combo-model-list[hidden] { display: none; }
+.combo-model-option { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 34px; padding: 6px 10px; border: 0; border-bottom: 1px solid var(--line-subtle); background: none; color: var(--text); font: 500 12px var(--mono); text-align: left; cursor: pointer; }
+.combo-model-option:last-child { border-bottom: 0; }
+.combo-model-option:hover, .combo-model-option:focus-visible { background: var(--accent-dim); }
+.combo-model-option span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.combo-model-option .material-symbols-outlined { flex-shrink: 0; font-size: 16px; color: var(--muted); }
+.combo-list-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 30px; color: var(--muted); font-size: 12px; }
 .section-title strong { font-size: 12.5px; color: var(--text-bright); display: block; }
 .section-title small { color: var(--muted); font-size: 11px; display: block; }
 
@@ -3052,7 +3066,8 @@ html[data-theme="light"] .login-gate-backdrop {
   .overview-hero-stage { align-self: center; }
   .alias-modal-head { flex-wrap: wrap; }
   .alias-modal-grid, .prov-modal-grid-2, .prov-modal-grid-3 { grid-template-columns: minmax(0, 1fr); }
-  .combo-target-picker { grid-template-columns: minmax(0, 1fr) !important; }
+  .combo-target-picker { grid-template-columns: minmax(0, 1fr) auto; }
+  .combo-target-picker > :first-child { grid-column: 1 / -1; }
   .alias-modal-footer, .prov-modal-footer { flex-direction: column; align-items: stretch; }
 }
 

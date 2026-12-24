@@ -7610,6 +7610,65 @@ function renderSparkline(points = [], color = 'var(--emerald)') {
 
 let labsSelectedModel = '';
 
+// Reads one OpenAI-style chunk or full completion. Providers name the thinking
+// field differently, and some send content as a list of typed parts.
+function readCompletionChunk(chunk) {
+  const failure = chunk?.error;
+  if (failure) {
+    return { text: '', reasoning: '', finishReason: '', error: String(failure.message || (typeof failure === 'string' ? failure : 'The provider stopped with an error')) };
+  }
+  const choice = chunk?.choices?.[0] || {};
+  const body = choice.delta || choice.message || {};
+  const asText = (value) => typeof value === 'string'
+    ? value
+    : Array.isArray(value) ? value.map((part) => typeof part === 'string' ? part : asText(part?.text)).join('') : '';
+  let text = typeof body.content === 'string' ? body.content : '';
+  let reasoning = asText(body.reasoning_content) || asText(body.reasoning);
+  if (Array.isArray(body.content)) {
+    body.content.forEach((part) => {
+      if (part?.type === 'thinking') reasoning += asText(part.thinking);
+      else text += asText(part?.text);
+    });
+  }
+  return { text, reasoning, finishReason: String(choice.finish_reason || ''), error: '' };
+}
+
+// Explains a missing or cut-off answer. Empty when the answer is complete.
+function completionNotice(result) {
+  const cutOff = result.finishReason === 'length';
+  const limit = Number(result.limit || 0).toLocaleString('en-US');
+  if (result.text.trim()) return cutOff ? `The answer was cut off at the ${limit}-token output limit.` : '';
+  if (cutOff) return result.reasoning
+    ? `The model used all ${limit} output tokens on thinking and wrote no answer. Try a shorter system prompt or another model.`
+    : `The model reached the ${limit}-token output limit without writing an answer.`;
+  return result.reasoning
+    ? 'The model finished thinking but wrote no answer. Try again, or try another model.'
+    : 'The model sent an empty response. Try again, or check Console Stream for details.';
+}
+
+// Shows thinking in a collapsible block above the answer. Nodes are updated in
+// place so an open block stays open while the stream continues.
+function renderCompletion(target, result, done = false) {
+  if (!target) return;
+  let answer = target.querySelector('.mlab-answer');
+  if (!answer) {
+    target.innerHTML = '<details class="mlab-reasoning" open hidden><summary></summary><div class="mlab-reasoning-text"></div></details><div class="mlab-answer"></div><p class="mlab-notice" role="status" hidden></p>';
+    answer = target.querySelector('.mlab-answer');
+  }
+  const details = target.querySelector('.mlab-reasoning');
+  const hasText = Boolean(result.text.trim());
+  if (result.reasoning) {
+    details.hidden = false;
+    details.querySelector('summary').textContent = hasText || done ? 'Thinking' : 'Thinking…';
+    details.querySelector('.mlab-reasoning-text').textContent = result.reasoning;
+  }
+  if (hasText && !answer.textContent) details.open = false;
+  answer.textContent = result.text;
+  const notice = target.querySelector('.mlab-notice');
+  notice.textContent = done ? completionNotice(result) : '';
+  notice.hidden = !notice.textContent;
+}
+
 function modelLabsWelcomeMarkup() {
   return `
     <div class="mlab-welcome" id="labs-welcome">
@@ -7817,10 +7876,11 @@ function renderModelLabs(payload = {}) {
               <section class="ib-setup">
                 <div class="ib-pane" data-ib-pane="draft">
                   <label class="ib-field">
-                    <span class="ib-label">Base model</span>
+                    <span class="ib-label">Base model (published alias)</span>
                     <select id="labs-compare-model">
                       ${benchBaseOptions || '<option value="">No base models published</option>'}
                     </select>
+                    <span class="ib-hint" id="ib-base-target"></span>
                   </label>
                   <label class="ib-field ib-field-grow">
                     <span class="ib-label">System prompt to inject <span class="ib-hint" id="ib-draft-tokens">~0 tokens</span></span>
@@ -8148,7 +8208,7 @@ function bindModelLabs(payload = {}) {
     tabCompare?.classList.toggle('active', isCompare);
     tabStudio?.classList.toggle('active', isStudio);
     if (isCompare) {
-      if (compareModelSelect && labsSelectedModel) compareModelSelect.value = labsSelectedModel;
+      selectBenchBase(labsSelectedModel);
       if (compareInput && input?.value) compareInput.value = input.value;
       if (compareB && systemPromptInput?.value && !compareB.value) compareB.value = systemPromptInput.value;
       updateDraftTokens();
@@ -8375,7 +8435,8 @@ function bindModelLabs(payload = {}) {
     const inline = document.querySelector('#labs-open-picker-inline');
     if (inline) inline.textContent = modelID;
     if (input) input.placeholder = `Message ${modelID}…`;
-    if (compareModelSelect) compareModelSelect.value = modelID;
+    selectBenchBase(modelID);
+    refreshBenchLabels();
     updateStatus('Ready · stream through gateway', 'ready');
     closePicker();
     input?.focus();
@@ -8481,7 +8542,7 @@ function bindModelLabs(payload = {}) {
       `;
       const copyBtn = bubble.querySelector('.mlab-msg-copy-btn');
       copyBtn?.addEventListener('click', async () => {
-        const bodyText = bubble.querySelector('.mlab-assistant-body')?.textContent || '';
+        const bodyText = (bubble.querySelector('.mlab-answer') || bubble.querySelector('.mlab-assistant-body'))?.textContent || '';
         try {
           await copyText(bodyText);
           const icon = copyBtn.querySelector('span');
@@ -8497,13 +8558,22 @@ function bindModelLabs(payload = {}) {
     return body;
   };
 
+  // Reasoning models can spend the whole output limit on thinking, so leave
+  // room for the answer. The listed limit is only a guess for unknown models,
+  // so never go below 8192.
+  const outputLimitFor = (modelID) => {
+    const listed = Number(models.find((model) => model.id === modelID)?.max_completion_tokens) || 8192;
+    return Math.min(Math.max(listed, 8192), 16384);
+  };
+
   const streamCompletion = async (messages, onDelta, signal, modelID = labsSelectedModel) => {
+    const limit = outputLimitFor(modelID);
     const response = await fetch(`${apiBase}/v1/chat/completions`, {
       method: 'POST',
       headers: { ...getHeaders(), 'Content-Type': 'application/json', Accept: 'text/event-stream' },
       credentials: 'same-origin',
       signal,
-      body: JSON.stringify({ model: modelID, messages, stream: true, max_tokens: 1024 })
+      body: JSON.stringify({ model: modelID, messages, stream: true, max_tokens: limit })
     });
     if (!response.ok) {
       const text = await response.text();
@@ -8514,27 +8584,45 @@ function bindModelLabs(payload = {}) {
     const reader = response.body?.getReader();
     if (!reader) throw new Error('Streaming is unavailable in this browser');
     const decoder = new TextDecoder();
+    const result = { text: '', reasoning: '', finishReason: '', limit };
     let buffer = '';
-    let answer = '';
+    let raw = '';
+    let sawChunk = false;
+    const readChunk = (chunk) => {
+      const part = readCompletionChunk(chunk);
+      if (part.error) throw new Error(part.error);
+      sawChunk = true;
+      if (part.finishReason) result.finishReason = part.finishReason;
+      if (!part.text && !part.reasoning) return;
+      result.text += part.text;
+      result.reasoning += part.reasoning;
+      onDelta(result);
+    };
     const consume = (eventText) => eventText.split(/\r?\n/).filter((line) => line.startsWith('data:')).forEach((line) => {
-      const raw = line.slice(5).trim();
-      if (!raw || raw === '[DONE]') return;
-      try {
-        const chunk = JSON.parse(raw);
-        const delta = chunk.choices?.[0]?.delta?.content ?? chunk.choices?.[0]?.message?.content ?? '';
-        if (typeof delta === 'string' && delta) { answer += delta; onDelta(answer); }
-      } catch {}
+      const data = line.slice(5).trim();
+      if (!data || data === '[DONE]') return;
+      let chunk;
+      try { chunk = JSON.parse(data); } catch { return; }
+      readChunk(chunk);
     });
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+      const piece = decoder.decode(value, { stream: true });
+      if (!sawChunk) raw += piece;
+      buffer += piece;
       const events = buffer.split(/\r?\n\r?\n/);
       buffer = events.pop() || '';
       events.forEach(consume);
     }
     if (buffer) consume(buffer);
-    return answer || '(The gateway returned an empty response.)';
+    // Some upstreams ignore stream: true and answer with one JSON document.
+    if (!sawChunk && raw.trim().startsWith('{')) {
+      let whole = null;
+      try { whole = JSON.parse(raw); } catch {}
+      if (whole) readChunk(whole);
+    }
+    return result;
   };
 
   // Reset Session
@@ -8595,13 +8683,18 @@ function bindModelLabs(payload = {}) {
 
     try {
       activeAbortController = new AbortController();
-      const answer = await streamCompletion(messages, (text) => {
-        responseBody.textContent = text;
+      const result = await streamCompletion(messages, (partial) => {
+        renderCompletion(responseBody, partial);
         if (transcript) transcript.scrollTop = transcript.scrollHeight;
       }, activeAbortController.signal);
-      responseBody.textContent = answer;
-      conversation = [...conversation, { role: 'user', content: prompt }, { role: 'assistant', content: answer }];
-      updateStatus('Complete · recorded in Usage Ledger', 'ready');
+      renderCompletion(responseBody, result, true);
+      if (transcript) transcript.scrollTop = transcript.scrollHeight;
+      if (result.text.trim()) {
+        conversation = [...conversation, { role: 'user', content: prompt }, { role: 'assistant', content: result.text }];
+        updateStatus('Complete · recorded in Usage Ledger', 'ready');
+      } else {
+        updateStatus('No answer from the model', 'error');
+      }
     } catch (error) {
       if (error?.name !== 'AbortError') {
         responseBody.textContent = `Gateway error: ${error.message}`;
@@ -8649,6 +8742,14 @@ function bindModelLabs(payload = {}) {
       a.upstreamModel === rec.upstreamModel && (a.connectionId || '') === conn) ||
       aliases.find((a) => a.alias !== rec.alias && Number(a.isActive ?? 1) === 1 &&
       !String(a.systemPrompt || '').trim() && a.provider === rec.provider && a.upstreamModel === rec.upstreamModel) || null;
+  };
+
+  // Aliases with a stored prompt are not in the base list; use their plain alias.
+  const selectBenchBase = (alias) => {
+    if (!compareModelSelect || !alias) return;
+    const options = Array.from(compareModelSelect.options).map((option) => option.value);
+    const match = options.includes(alias) ? alias : findBaseAliasFor(aliasMap.get(alias))?.alias;
+    if (match && options.includes(match)) compareModelSelect.value = match;
   };
 
   const resetBenchOutputs = () => {
@@ -8703,6 +8804,9 @@ function bindModelLabs(payload = {}) {
       if (metaEl) metaEl.textContent = rec ? `${String(rec.systemPromptMode || 'append')} · ~${estimateTokens(rec.systemPrompt)} tokens` : '';
     } else {
       const model = String(compareModelSelect?.value || '') || 'Base model';
+      const baseRec = aliasMap.get(model);
+      const targetEl = document.querySelector('#ib-base-target');
+      if (targetEl) targetEl.textContent = !baseRec ? '' : baseRec.provider === '__combo__' ? `Combo ${baseRec.upstreamModel}` : `Routes to ${baseRec.provider}/${baseRec.upstreamModel}`;
       if (beforeLabel) beforeLabel.textContent = model;
       if (afterLabel) afterLabel.textContent = `${model} + ${benchDraftMode}`;
     }
@@ -8810,12 +8914,12 @@ function bindModelLabs(payload = {}) {
       const t0 = performance.now();
       let ttftMs = NaN;
       try {
-        const answer = await streamCompletion(buildMessages([], prompt, system), (text) => {
+        const result = await streamCompletion(buildMessages([], prompt, system), (partial) => {
           if (!Number.isFinite(ttftMs)) ttftMs = performance.now() - t0;
-          if (bodyEl) bodyEl.textContent = text;
+          renderCompletion(bodyEl, partial);
         }, controller.signal, model);
-        const stats = { ttftMs, totalMs: performance.now() - t0, tokens: estimateTokens(answer) };
-        if (bodyEl) bodyEl.textContent = answer;
+        const stats = { ttftMs, totalMs: performance.now() - t0, tokens: estimateTokens(result.text) };
+        renderCompletion(bodyEl, result, true);
         renderBenchMetrics(metricsSel, stats);
         return stats;
       } catch (error) {
@@ -8878,18 +8982,19 @@ function bindModelLabs(payload = {}) {
   });
 
   updateDraftTokens();
+  selectBenchBase(labsSelectedModel);
   refreshBenchLabels();
 
   // Wire bench copy buttons
   document.querySelector('#labs-copy-a')?.addEventListener('click', async () => {
-    const text = document.querySelector('#labs-compare-body-a')?.textContent || '';
+    const text = document.querySelector('#labs-compare-body-a .mlab-answer')?.textContent || '';
     if (text) {
       await copyText(text);
       showToast('Copied baseline response', 'info');
     }
   });
   document.querySelector('#labs-copy-b')?.addEventListener('click', async () => {
-    const text = document.querySelector('#labs-compare-body-b')?.textContent || '';
+    const text = document.querySelector('#labs-compare-body-b .mlab-answer')?.textContent || '';
     if (text) {
       await copyText(text);
       showToast('Copied injected response', 'info');
@@ -11435,6 +11540,11 @@ function bindCreateForm(name) {
   };
 }
 
+function comboProviderGroupMarkup(label, providers) {
+  if (!providers.length) return '';
+  return `<optgroup label="${escapeHtml(label)}">${providers.map((provider) => `<option value="${escapeHtml(provider.id)}">${escapeHtml(provider.label)}</option>`).join('')}</optgroup>`;
+}
+
 function comboBuilderForm(combo = {}, isNew = false, allActiveModels = [], providerOptions = []) {
   const models = parseComboModels(combo.models);
   const strategy = combo.strategy || 'fallback';
@@ -11490,28 +11600,24 @@ function comboBuilderForm(combo = {}, isNew = false, allActiveModels = [], provi
           <div id="combo-pipeline-steps" style="display:grid; gap:6px;"></div>
 
           <div class="builder-section">
-            <span class="kicker">Add Model Target (Admin Internal)</span>
-            <div class="quick-chips" style="display:flex; flex-wrap:wrap; gap:5px; max-height:110px; overflow-y:auto;">
-              ${allActiveModels.map((m) => `
-                <button type="button" class="alias-cap-chip" data-add-combo-model="${escapeHtml(m)}">
-                  + ${escapeHtml(m)}
-                </button>
-              `).join('')}
+            <div>
+              <h3>Add models</h3>
+              <p>Pick a published alias, or choose a provider to use any of its models without publishing an alias.</p>
             </div>
-            <div class="custom-input-row" style="display:flex; gap:8px; align-items:center;">
-              <input type="text" id="custom-combo-model-input" placeholder="Alias or provider/model, e.g. openai/gpt-5.4" style="flex:1;" />
-              <button type="button" class="secondary-button" id="btn-add-custom-combo-step" style="white-space:nowrap;">+ Add Step</button>
-              ${allActiveModels.length === 0 ? '<button type="button" class="secondary-button" id="btn-open-combo-aliases" style="white-space:nowrap;">Manage direct aliases</button>' : ''}
-            </div>
-            <div class="combo-target-picker" style="display:grid; grid-template-columns:minmax(150px,0.85fr) minmax(170px,1fr) auto auto; gap:6px; align-items:center;">
-              <select id="combo-target-provider">
-                ${providerOptions.map((provider) => `<option value="${escapeHtml(provider.id)}">${escapeHtml(provider.label)}</option>`).join('')}
+            <div class="combo-target-picker">
+              <select id="combo-target-provider" aria-label="Where to pick models from">
+                <option value="">Published aliases</option>
+                ${comboProviderGroupMarkup('Your providers', providerOptions.filter((provider) => provider.connected))}
+                ${comboProviderGroupMarkup('Other providers', providerOptions.filter((provider) => !provider.connected))}
               </select>
-              <input type="text" id="combo-target-model" placeholder="Upstream model ID" />
-              <button type="button" class="secondary-button" id="btn-fetch-combo-models" style="white-space:nowrap;">Fetch</button>
-              <button type="button" class="secondary-button" id="btn-add-combo-target" style="white-space:nowrap;">+ Target</button>
+              <input type="text" id="combo-target-model" placeholder="Search aliases" aria-label="Search or type a model ID" autocomplete="off" spellcheck="false" />
+              <button type="button" class="secondary-button" id="btn-add-combo-target">Add</button>
             </div>
-            <div id="combo-target-suggestions" style="display:flex; flex-wrap:wrap; gap:5px;"></div>
+            <div id="combo-target-suggestions" class="combo-model-list"></div>
+            <div class="combo-list-foot">
+              <span id="combo-target-status" role="status"></span>
+              <button type="button" class="secondary-button" id="btn-fetch-combo-models" hidden>Refresh</button>
+            </div>
           </div>
         </div>
 
@@ -11565,7 +11671,7 @@ function setupComboBuilderInteractions(combo = {}, isNew = false, closeModal = (
     if (pipeline.length === 0) {
       container.innerHTML = `
         <div style="text-align:center; padding:16px; color:var(--muted); font-size:11px; border:1px dashed var(--line); border-radius:5px;">
-          Pipeline is empty. Select an alias below or type an internal provider/model target to add the first step.
+          Pipeline is empty. Add the first model below.
         </div>
       `;
     } else {
@@ -11622,89 +11728,100 @@ function setupComboBuilderInteractions(combo = {}, isNew = false, closeModal = (
     });
   }
 
-  // Quick Add model chips
-  form.querySelectorAll('[data-add-combo-model]').forEach((btn) => {
-    btn.onclick = () => {
-      const m = btn.dataset.addComboModel;
-      const errEl = form.querySelector('.form-error');
-      if (errEl) errEl.textContent = '';
-      pipeline.push(m);
-      renderPipelineSteps();
-    };
-  });
-
-  // Custom step add
-  const customIn = form.querySelector('#custom-combo-model-input');
-  const addCustomBtn = form.querySelector('#btn-add-custom-combo-step');
+  const formError = form.querySelector('.form-error');
   const addMember = (raw) => {
     const v = String(raw || '').trim();
-    const isInternalTarget = v.includes('/') && !/\s/.test(v) && v.split('/')[0] && v.split('/')[1];
+    const isInternalTarget = /^[^/\s]+\/\S+$/.test(v);
     if (!v || v.toLowerCase().startsWith('combo:') || (!availableAliases.includes(v) && !isInternalTarget)) {
-      form.querySelector('.form-error').textContent = 'Use a published alias or a valid internal provider/model target.';
+      formError.textContent = 'Pick a published alias, or type a target as provider/model.';
       return false;
     }
-    const errEl = form.querySelector('.form-error');
-    if (errEl) errEl.textContent = '';
+    formError.textContent = '';
     pipeline.push(v);
     renderPipelineSteps();
     return true;
   };
-  if (customIn && addCustomBtn) {
-    const addCustom = () => {
-      if (addMember(customIn.value)) {
-        customIn.value = '';
-      }
-    };
-    addCustomBtn.onclick = addCustom;
-    customIn.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); addCustom(); } };
-  }
 
-  const targetProvider = form.querySelector('#combo-target-provider');
-  const targetModel = form.querySelector('#combo-target-model');
-  const targetSuggestions = form.querySelector('#combo-target-suggestions');
-  const addTargetBtn = form.querySelector('#btn-add-combo-target');
-  if (addTargetBtn && targetProvider && targetModel) {
-    addTargetBtn.onclick = () => {
-      if (addMember(`${targetProvider.value}/${targetModel.value.trim()}`)) targetModel.value = '';
-    };
-    targetModel.onkeydown = (event) => {
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        addTargetBtn.click();
-      }
-    };
-  }
-  const fetchTargetsBtn = form.querySelector('#btn-fetch-combo-models');
-  if (fetchTargetsBtn && targetProvider && targetSuggestions) {
-    fetchTargetsBtn.onclick = async () => {
-      fetchTargetsBtn.disabled = true;
-      fetchTargetsBtn.textContent = '...';
-      targetSuggestions.textContent = '';
-      try {
-        const payload = await request(`/api/providers/${encodeURIComponent(targetProvider.value)}/models`);
-        const models = (payload.models || payload.data || []).map((item) => typeof item === 'string' ? item : (item.id || item.name || '')).filter(Boolean).slice(0, 80);
-        models.forEach((model) => {
-          const button = document.createElement('button');
-          button.type = 'button';
-          button.className = 'preset-chip';
-          button.textContent = `+ ${model}`;
-          button.onclick = () => addMember(`${targetProvider.value}/${model}`);
-          targetSuggestions.appendChild(button);
-        });
-        if (!models.length) targetSuggestions.textContent = 'No upstream models returned.';
-      } catch (error) {
-        targetSuggestions.textContent = error.message;
-      } finally {
-        fetchTargetsBtn.disabled = false;
-        fetchTargetsBtn.textContent = 'Fetch';
-      }
-    };
-  }
-
-  form.querySelector('#btn-open-combo-aliases')?.addEventListener('click', () => {
-    closeModal();
-    setView('aliases');
+  // Model picker: published aliases, or the live model list of any provider.
+  const MAX_PICKER_ROWS = 200;
+  const sourceSelect = form.querySelector('#combo-target-provider');
+  const modelSearch = form.querySelector('#combo-target-model');
+  const modelList = form.querySelector('#combo-target-suggestions');
+  const listStatus = form.querySelector('#combo-target-status');
+  const refreshBtn = form.querySelector('#btn-fetch-combo-models');
+  const providerModels = new Map();
+  const memberFor = (model) => {
+    const prefix = sourceSelect.value ? `${sourceSelect.value}/` : '';
+    return prefix && !model.startsWith(prefix) ? prefix + model : model;
+  };
+  const renderModelList = () => {
+    const provider = sourceSelect.value;
+    const entry = provider ? providerModels.get(provider) : { models: availableAliases };
+    const query = modelSearch.value.trim().toLowerCase();
+    const matches = (entry?.models || []).filter((model) => model.toLowerCase().includes(query));
+    modelList.innerHTML = matches.slice(0, MAX_PICKER_ROWS).map((model) => `
+      <button type="button" class="combo-model-option" data-add-combo-model="${escapeHtml(model)}">
+        <span>${escapeHtml(model)}</span>
+        <span class="material-symbols-outlined" aria-hidden="true">add</span>
+      </button>
+    `).join('');
+    modelList.hidden = matches.length === 0;
+    refreshBtn.hidden = !provider;
+    refreshBtn.disabled = Boolean(entry?.loading);
+    modelSearch.placeholder = provider ? 'Search models or type a model ID' : 'Search aliases';
+    listStatus.textContent = entry?.loading ? 'Loading models…'
+      : entry?.error ? `Could not load models: ${entry.error}. You can still type a model ID and press Add.`
+      : matches.length > MAX_PICKER_ROWS ? `Showing ${MAX_PICKER_ROWS} of ${matches.length}. Keep typing to narrow the list.`
+      : matches.length ? `${matches.length} model${matches.length === 1 ? '' : 's'}`
+      : provider ? 'No match. Press Add to use the model ID you typed.'
+      : availableAliases.length ? 'No alias matches. Choose a provider to add a model that has no alias.'
+      : 'No published aliases yet. Choose a provider to add its models directly.';
+  };
+  const loadProviderModels = async (provider, force = false) => {
+    const known = providerModels.get(provider);
+    if (!provider || known?.loading || (known?.models && !force)) return;
+    providerModels.set(provider, { models: known?.models, loading: true });
+    renderModelList();
+    try {
+      const payload = await request(`/api/providers/${encodeURIComponent(provider)}/models`);
+      const ids = (payload.models || payload.data || []).map((item) => typeof item === 'string' ? item : (item.id || item.name || '')).filter(Boolean);
+      providerModels.set(provider, { models: Array.from(new Set(ids)).sort((a, b) => a.localeCompare(b)) });
+    } catch (error) {
+      providerModels.set(provider, { models: known?.models, error: error.message });
+    }
+    if (sourceSelect.value === provider) renderModelList();
+  };
+  sourceSelect.addEventListener('change', () => {
+    modelSearch.value = '';
+    formError.textContent = '';
+    renderModelList();
+    loadProviderModels(sourceSelect.value);
   });
+  modelSearch.addEventListener('input', renderModelList);
+  refreshBtn.onclick = () => loadProviderModels(sourceSelect.value, true);
+  modelList.onclick = (event) => {
+    const option = event.target.closest('[data-add-combo-model]');
+    if (option) addMember(memberFor(option.dataset.addComboModel));
+  };
+  const addTyped = () => {
+    const typed = modelSearch.value.trim();
+    if (!typed) {
+      formError.textContent = 'Pick a model from the list or type a model ID first.';
+      return;
+    }
+    if (addMember(memberFor(typed))) {
+      modelSearch.value = '';
+      renderModelList();
+    }
+  };
+  form.querySelector('#btn-add-combo-target').onclick = addTyped;
+  modelSearch.onkeydown = (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      addTyped();
+    }
+  };
+  renderModelList();
 
   // Mode Switcher (Visual vs Raw JSON)
   form.querySelectorAll('.mode-tab').forEach((tab) => {
@@ -11853,7 +11970,10 @@ function openCreateComboModal(comboId = null) {
     request('/api/model-aliases').catch(() => ({ aliases: {} })),
     request('/api/provider-nodes').catch(() => ({ nodes: [] }))
   ]).then(([comboPayload, provPayload, modelPayload, aliasPayload, nodesPayload]) => {
-    const allActiveModels = (modelPayload.data || []).map((model) => typeof model === 'string' ? model : model.id).filter(Boolean).sort();
+    // Combos cannot contain other combos, so their aliases are not offered.
+    const allActiveModels = (modelPayload.data || []).map((model) => typeof model === 'string' ? model : model.id)
+      .filter((alias) => alias && !String(aliasPayload.aliases?.[alias] || '').startsWith('combo:')).sort();
+    const connectedIds = new Set((provPayload.connections || []).map((connection) => connection.provider).filter(Boolean));
     const providerMap = new Map();
     (typeof KNOWN_PROVIDER_CATALOG !== 'undefined' ? KNOWN_PROVIDER_CATALOG : []).forEach((provider) => {
       providerMap.set(provider.id, { id: provider.id, label: `${provider.name || provider.id} (${provider.id})` });
@@ -11868,7 +11988,7 @@ function openCreateComboModal(comboId = null) {
       if (!id) return;
       if (!providerMap.has(id)) providerMap.set(id, { id, label: `${id} (configured provider)` });
     });
-    const providerOptions = Array.from(providerMap.values()).sort((a, b) => a.label.localeCompare(b.label));
+    const providerOptions = Array.from(providerMap.values()).map((provider) => ({ ...provider, connected: connectedIds.has(provider.id) })).sort((a, b) => a.label.localeCompare(b.label));
     const comboAliases = Object.fromEntries(Object.entries(aliasPayload.aliases || {}).filter(([, target]) => String(target).startsWith('combo:')));
     let combo = { name: '', strategy: 'fallback', models: '[]' };
     let isNew = true;
@@ -15757,6 +15877,13 @@ startOverviewAutoRefresh();
     syncTrigger();
 
     selectEl.addEventListener('change', syncTrigger);
+    // Setting select.value from code fires no event, so refresh the label here.
+    const nativeValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+    Object.defineProperty(selectEl, 'value', {
+      configurable: true,
+      get() { return nativeValue.get.call(this); },
+      set(next) { nativeValue.set.call(this, next); syncTrigger(); }
+    });
     const selectObserver = new MutationObserver(syncTrigger);
     selectObserver.observe(selectEl, {
       childList: true,
