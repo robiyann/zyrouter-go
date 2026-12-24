@@ -1,5 +1,26 @@
 # Zyrouter Unified Changelog
 
+### 2026-12-24 · Database restore keeps API key access
+
+- Security: restoring a backup no longer turns every API key into an administrator key, and no longer turns the 12-character key prefix shown in the dashboard into a working key.
+- Backups now include account types, their allowed models, and API key hashes, so restored keys keep working with the same access. The full secrets are not written to the file; keys can only be revealed again on the installation that created them.
+- Older backups contain only key prefixes. Keys that still exist in the database are kept; the others are skipped and listed after the restore.
+
+### 2026-12-24 · System prompts in the alias form, readable model picker
+
+- Add an optional system prompt and injection mode to the Create/Edit Alias and Create/Edit Combo forms, and mark aliases and combos that carry one. Previously this was only possible in Model Labs.
+- Combos now inject only their own system prompt. Previously the first member's saved prompt was applied to every model in the combo.
+- Load system prompts from a `.md` or `.txt` file (upload or drop, up to 64 KB) or with a Paste button, in the alias form and in Model Labs.
+- Fix overlapping text in the Model Labs model picker: models are now a single-column list that shows the full ID.
+
+### 2026-12-24 · Dense provider detail for large account and model lists
+
+- Rebuild `#provider/<id>` as two dense lists: one line per account and per model, with search, status filters, select-all, and bulk actions. Published aliases and the internal upstream inventory are now one list.
+- Load every account of a provider. The view previously stopped at the first 100, and bulk proxy changes skipped the rest.
+- Keep selections, filters, test results, and scroll position when the view reloads, and restore the fetch button after a failed model fetch.
+- Fix bulk publish for `org/model` IDs, which always failed because aliases cannot contain `/`. The alias now defaults to the part after the last slash.
+- Report failed account updates instead of logging them to the console, confirm before removing inventory models, and add "Move to top" for account priority.
+
 ### 2026-12-20 · Bandwidth Optimization, 24h Overview Telemetry & Per-Key Tier RPM Enforcement
 
 - Add inbound `Content-Encoding: gzip` request decompression middleware with dual compressed/decompressed size caps (`400`/`413`/`415`), automatic outbound JSON compaction, and selective HTTPS outbound gzip upload (`UPSTREAM_GZIP_HOSTS`) with a 30-minute `415` circuit breaker.

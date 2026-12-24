@@ -76,7 +76,38 @@ assert.match(app, /api\/oauth\/grok-cli\/device-code/, 'Grok CLI device-code log
 assert.match(app, /api\/oauth\/grok-cli\/poll/, 'Grok CLI device polling must be wired');
 assert.match(app, /btn-start-cline-oauth/, 'Cline OAuth login must be wired');
 assert.match(app, /data-quick-alias/, 'internal inventory must provide an explicit publish-alias action');
-assert.match(app, /UNPUBLISHED/, 'internal provider inventory must show unpublished models before alias publication');
+assert.match(app, /\['unpublished', 'Unpublished'/, 'internal provider inventory must show unpublished models before alias publication');
+
+// The providers API caps a page at 100 rows; the detail view must load every page.
+{
+  const source = app.match(/async function fetchAllProviderConnections\(provId\) \{[\s\S]*?\n\}/)?.[0];
+  assert.ok(source, 'provider detail must load accounts through fetchAllProviderConnections');
+  const rows = Array.from({ length: 230 }, (_, i) => ({ id: `c${i}` }));
+  const request = async (path) => {
+    const query = new URL(path, 'http://localhost').searchParams;
+    const offset = Number(query.get('offset'));
+    const connections = rows.slice(offset, offset + Math.min(Number(query.get('limit')), 100));
+    return { connections, hasMore: offset + connections.length < rows.length };
+  };
+  const loaded = await new Function('request', `${source}; return fetchAllProviderConnections;`)(request)('p');
+  assert.deepEqual(loaded, rows, 'every account past the first 100 must be loaded, in order');
+}
+// System prompt uploads: decode text, refuse anything the API or a model cannot use.
+{
+  const source = app.match(/function decodePromptFile\(name, buffer\) \{[\s\S]*?\n\}/)?.[0];
+  assert.ok(source, 'system prompt uploads must go through decodePromptFile');
+  const decode = new Function(`${source}; return decodePromptFile;`)();
+  const utf8 = (text) => new TextEncoder().encode(text).buffer;
+  assert.equal(decode('a.md', utf8('\uFEFF# Halo\r\nbaris 2 \u{1F600}\r\n')), '# Halo\nbaris 2 \u{1F600}');
+  assert.equal(decode('A.TXT', new Uint8Array([0xff, 0xfe, 0x48, 0, 0x69, 0]).buffer), 'Hi', 'UTF-16 text from Notepad must load');
+  assert.equal(decode('max.txt', utf8('a'.repeat(65536))).length, 65536);
+  assert.throws(() => decode('big.txt', utf8('a'.repeat(65537))), /64 KB/);
+  assert.throws(() => decode('emoji.txt', utf8('\u{1F600}'.repeat(16385))), /64 KB/, 'the cap counts bytes, not characters');
+  assert.throws(() => decode('a.pdf', utf8('x')), /\.md or \.txt/);
+  assert.throws(() => decode('a.txt', new Uint8Array([0x89, 0x50, 0x4e, 0x47]).buffer), /readable text/);
+  assert.throws(() => decode('a.txt', new Uint8Array([65, 0, 66]).buffer), /not a text file/);
+  assert.throws(() => decode('a.md', utf8(' \n ')), /empty/);
+}
 assert.match(app, /data-filter-pool-status/, 'proxy pools must expose status filters');
 assert.match(app, /pool-select-all/, 'proxy pools must expose select-all checkbox');
 assert.match(app, /pool-row-checkbox/, 'proxy pools must expose row selection checkboxes');

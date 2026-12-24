@@ -17,6 +17,10 @@ Zyrouter uses a **VisionOS / macOS Liquid Glass + Cloudflare Radar** visual lang
 - **Push Detail Stack:** `#provider/<id>` presents an explicit `< Providers` back button.
 - **Mobile (`< 960px`):** Floating Glass Bottom Tab Bar (5 peer targets `>= 44×44px` + safe-area inset) with a `More` sheet covering remaining destinations.
 
+## Dense Lists
+
+Lists that can grow past about 20 items (accounts, models) use `.dense-row`: one hairline-separated line of 38px, 28px controls, 12-13px text. Do not wrap rows in cards. Show a label only when it differs from the common case, keep one or two actions visible and put the rest in the `⋯` menu, and show bulk actions only while something is selected. Truncate IDs in the middle so their endings stay readable.
+
 ## Visualizations
 
 - **Overview Command Stage:** Full-width Obsidian & Silver **3D Dot-Matrix Globe** (`frontend/topology-map.js`, subtle monochrome atmospheric rim, no toy satellite) with floating glass telemetry HUD and live routes ticker, paired with interactive cubic-Bezier crosshair trend chart (`frontend/ui/telemetry-charts.js`), proportional model share bar, provider health rail, and live SSE stream.

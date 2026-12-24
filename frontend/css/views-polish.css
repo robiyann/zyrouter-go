@@ -26,7 +26,6 @@
 /* 2. Enforce 12px typography legibility floor & clean tabular numerals */
 .data-table td,
 .table-cell-mono,
-.conn-main-info small,
 .ui-mono-muted,
 .model-id-code {
   font-size: var(--text-xs);
@@ -140,6 +139,14 @@ select:focus {
   border-color: var(--accent-border) !important;
   box-shadow: 0 0 0 3px var(--accent-dim) !important;
   outline: none;
+}
+
+/* The wrapper draws the field, so the inner input must not draw a second one. */
+.mlab-search-wrap input,
+.mlab-search-wrap input:focus {
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
 }
 
 /* 6. Status Pills & Filter Chips */

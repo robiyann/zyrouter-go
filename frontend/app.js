@@ -49,7 +49,7 @@ function updateHeaderLiveDate() {
 }
 updateHeaderLiveDate();
 let dashboardAuthenticated = false;
-const providerAccountPages = new Map();
+const providerDetailStates = new Map();
 const providerFetchedModelsCache = new Map();
 const providerFetchedInventoryMetaCache = new Map();
 function hasDashboardAccess() {
@@ -653,6 +653,158 @@ function renderFullLoginGate() {
       submitBtn.innerHTML = 'Unlock Control Center &rarr;';
     }
   };
+}
+
+// Decodes an uploaded system prompt. The 64 KB cap matches the model-aliases API.
+function decodePromptFile(name, buffer) {
+  if (!/\.(md|markdown|txt)$/i.test(name)) throw new Error('Use a .md or .txt file');
+  const bytes = new Uint8Array(buffer);
+  // Windows Notepad can save .txt as UTF-16, marked by a byte order mark.
+  const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le'
+    : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8';
+  let text;
+  try {
+    text = new TextDecoder(encoding, { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error(`${name} is not a readable text file. Save it as UTF-8 and try again`);
+  }
+  if (text.includes('\0')) throw new Error(`${name} is not a text file`);
+  text = text.replace(/\r\n?/g, '\n').trim();
+  if (!text) throw new Error(`${name} is empty`);
+  if (new TextEncoder().encode(text).length > 65536) throw new Error(`${name} is larger than 64 KB`);
+  return text;
+}
+
+async function loadPromptFile(field, file) {
+  if (!field || !file) return;
+  try {
+    if (file.size > 1024 * 1024) throw new Error(`${file.name} is larger than 64 KB`);
+    const text = decodePromptFile(file.name, await file.arrayBuffer());
+    if (field.value.trim() && field.value.trim() !== text && !confirm(`Replace the current system prompt with ${file.name}?`)) return;
+    field.value = text;
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    field.scrollTop = 0;
+    showToast(`Loaded ${file.name} (${text.length.toLocaleString()} characters)`, 'success');
+  } catch (err) {
+    showToast(err.message || `Could not read ${file.name}`, 'error');
+  }
+}
+
+async function pasteIntoField(field) {
+  if (!field || !navigator.clipboard?.readText) {
+    showToast('This browser blocks the Paste button. Click the field and press Ctrl+V.', 'error');
+    return;
+  }
+  try {
+    const text = await navigator.clipboard.readText();
+    if (!text) return;
+    const start = field.selectionStart ?? field.value.length;
+    const end = field.selectionEnd ?? start;
+    field.focus();
+    field.setRangeText(text, start, end, 'end');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  } catch {
+    showToast('Clipboard permission was denied. Click the field and press Ctrl+V.', 'error');
+  }
+}
+
+// Adds Paste and Upload buttons plus file drop to a system prompt textarea.
+// `host` is an existing toolbar; without it a new row is placed below the field.
+function attachPromptTools(field, host = null) {
+  if (!field || field.disabled) return;
+  const makeButton = (icon, label, onClick) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'mlab-paste-button';
+    button.innerHTML = `<span class="material-symbols-outlined" style="font-size:14px;" aria-hidden="true">${icon}</span> ${label}`;
+    button.addEventListener('click', onClick);
+    return button;
+  };
+  const picker = document.createElement('input');
+  picker.type = 'file';
+  picker.accept = '.md,.markdown,.txt,text/markdown,text/plain';
+  picker.hidden = true;
+  picker.setAttribute('aria-label', 'System prompt file');
+  picker.addEventListener('change', async () => {
+    await loadPromptFile(field, picker.files[0]);
+    picker.value = '';
+  });
+  const upload = makeButton('upload_file', 'Upload .md / .txt', () => picker.click());
+  if (host) {
+    host.prepend(upload, picker);
+  } else {
+    const row = document.createElement('div');
+    row.className = 'prompt-tools';
+    row.append(makeButton('content_paste', 'Paste', () => pasteIntoField(field)), upload, picker);
+    (field.closest('label') || field).after(row);
+  }
+  const hasFile = (event) => Array.from(event.dataTransfer?.types || []).includes('Files');
+  field.addEventListener('dragover', (event) => {
+    if (!hasFile(event)) return;
+    event.preventDefault();
+    field.classList.add('is-dropping');
+  });
+  field.addEventListener('dragleave', () => field.classList.remove('is-dropping'));
+  field.addEventListener('drop', (event) => {
+    if (!hasFile(event)) return;
+    event.preventDefault();
+    field.classList.remove('is-dropping');
+    loadPromptFile(field, event.dataTransfer.files[0]);
+  });
+}
+
+// System prompt fields shared by the alias and combo forms. `record` is the
+// stored alias; when an edit form could not load it, pass canEdit = false so
+// saving never blanks a prompt nobody saw.
+function systemPromptFieldsMarkup(record, { canEdit = true, placeholder = '', note = '' } = {}) {
+  const prompt = String(record?.systemPrompt || '');
+  const mode = ['prepend', 'override'].includes(record?.systemPromptMode) ? record.systemPromptMode : 'append';
+  const option = (value, label) => `<option value="${value}" ${mode === value ? 'selected' : ''}>${label}</option>`;
+  return `
+    <label class="alias-field">
+      <span class="alias-field-label">System prompt (optional)</span>
+      <textarea data-system-prompt class="alias-modal-input" rows="4" placeholder="${escapeHtml(placeholder)}" ${canEdit ? '' : 'disabled'}>${escapeHtml(prompt)}</textarea>
+    </label>
+    <label class="alias-field" data-system-prompt-mode-field ${prompt.trim() ? '' : 'hidden'}>
+      <span class="alias-field-label">How it combines with the client's system prompt</span>
+      <select data-system-prompt-mode class="alias-modal-select" ${canEdit ? '' : 'disabled'}>
+        ${option('append', 'Append: add after it (recommended)')}
+        ${option('prepend', 'Prepend: add before it')}
+        ${option('override', 'Override: replace it')}
+      </select>
+    </label>
+    <p class="alias-field-note warn" data-system-prompt-override-note ${prompt.trim() && mode === 'override' ? '' : 'hidden'}>Override removes the instructions sent by Claude Code, Cursor, and similar clients, which can break their tool calls.</p>
+    ${note ? `<p class="alias-field-note">${escapeHtml(note)}</p>` : ''}
+    ${canEdit ? '' : '<p class="alias-field-note warn">The stored system prompt could not be loaded. Saving keeps it unchanged.</p>'}
+  `;
+}
+
+// Wires the fields above and returns a reader for the request body.
+function bindSystemPromptFields(form) {
+  const input = form.querySelector('[data-system-prompt]');
+  const mode = form.querySelector('[data-system-prompt-mode]');
+  const sync = () => {
+    const hasPrompt = Boolean(input.value.trim());
+    form.querySelector('[data-system-prompt-mode-field]').hidden = !hasPrompt;
+    form.querySelector('[data-system-prompt-override-note]').hidden = !hasPrompt || mode.value !== 'override';
+  };
+  input.addEventListener('input', sync);
+  mode.addEventListener('change', sync);
+  attachPromptTools(input);
+  return () => {
+    if (input.disabled) return {};
+    const systemPrompt = input.value.trim();
+    if (new TextEncoder().encode(systemPrompt).length > 65536) throw new Error('System prompt is larger than 64 KB');
+    return { systemPrompt, systemPromptMode: mode.value };
+  };
+}
+
+// Several aliases can target one combo, because Model Labs can wrap a combo.
+// The oldest one is the alias the combo was published with.
+function findComboAliasRecord(records, comboName) {
+  return (records || [])
+    .filter((record) => record?.provider === '__combo__' && record.upstreamModel === comboName)
+    .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')))[0] || null;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -2438,6 +2590,187 @@ function renderProviders(payload) {
 // ─────────────────────────────────────────────────────────────
 // 2. PROVIDER DETAIL VIEW (#provider/<id>)
 // ─────────────────────────────────────────────────────────────
+// Filters, selection, and test results survive the re-render that follows every mutation.
+function getProviderDetailState(provId) {
+  if (!providerDetailStates.has(provId)) {
+    providerDetailStates.set(provId, {
+      connQuery: '', connStatus: 'all', connSelected: new Set(), health: new Map(),
+      modelQuery: '', modelFilter: 'all', modelSelected: new Set(), tests: new Map(),
+      routingOpen: false, addModelOpen: false
+    });
+  }
+  return providerDetailStates.get(provId);
+}
+
+// The API caps a page at 100 rows, so larger providers need several requests.
+async function fetchAllProviderConnections(provId) {
+  const pageSize = 100;
+  const byId = new Map();
+  for (let offset = 0; ; offset += pageSize) {
+    const payload = await request(`/api/providers?provider=${encodeURIComponent(provId)}&limit=${pageSize}&offset=${offset}`);
+    const page = payload.connections || [];
+    page.forEach((conn) => byId.set(conn.id, conn));
+    if (page.length === 0 || !payload.hasMore) break;
+  }
+  return Array.from(byId.values());
+}
+
+// Runs fn over items with bounded concurrency and returns the errors.
+async function runBatch(items, fn, concurrency = 6) {
+  const queue = [...items];
+  const errors = [];
+  await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
+    while (queue.length > 0) {
+      try { await fn(queue.shift()); } catch (err) { errors.push(err); }
+    }
+  }));
+  return errors;
+}
+
+// Keeps the end of long IDs visible, since that is usually the part that differs.
+function middleTruncate(text, tailLength = 10) {
+  const value = String(text ?? '');
+  const splitAt = value.length > tailLength * 2 ? value.length - tailLength : value.length;
+  return `<span class="mid-trunc" title="${escapeHtml(value)}"><span>${escapeHtml(value.slice(0, splitAt))}</span><span>${escapeHtml(value.slice(splitAt))}</span></span>`;
+}
+
+function parseConnectionData(conn) {
+  try { return (typeof conn.data === 'string' ? JSON.parse(conn.data) : conn.data) || {}; } catch { return {}; }
+}
+
+function proxyPoolLabel(pool) {
+  return `${pool.name || pool.proxyUrl || pool.id} (${(pool.type || 'http').toUpperCase()})`;
+}
+
+function filterProviderConnections(conns, state) {
+  const query = state.connQuery.trim().toLowerCase();
+  return conns.filter((conn) => {
+    if (state.connStatus === 'active' && !isItemActive(conn)) return false;
+    if (state.connStatus === 'disabled' && isItemActive(conn)) return false;
+    if (!query) return true;
+    const data = parseConnectionData(conn);
+    return [conn.name, conn.id, conn.email, data.apiKey, data.baseUrl]
+      .some((field) => String(field || '').toLowerCase().includes(query));
+  });
+}
+
+function filterProviderModels(rows, state) {
+  const query = state.modelQuery.trim().toLowerCase();
+  return rows.filter((row) => {
+    if (state.modelFilter === 'published' && !row.published) return false;
+    if (state.modelFilter === 'unpublished' && row.published) return false;
+    return !query || [row.model, ...row.aliases.map((a) => a.alias)].some((v) => v.toLowerCase().includes(query));
+  });
+}
+
+function connectionRowMarkup(conn, index, state, proxyPools) {
+  const data = parseConnectionData(conn);
+  const name = conn.name || conn.id;
+  const hint = data.apiKey ? maskKey(data.apiKey) : (data.baseUrl || conn.email || conn.authType || '');
+  const active = isItemActive(conn);
+  const pool = data.proxyPoolId && data.proxyPoolId !== '__none__'
+    ? (proxyPools.find((p) => p.id === data.proxyPoolId) || { id: data.proxyPoolId })
+    : null;
+  const health = state.health.get(conn.id);
+  return `
+    <div class="dense-row detail-conn-row ${active ? '' : 'is-off'}" role="listitem">
+      <input type="checkbox" class="zy-check" data-select-conn="${escapeHtml(conn.id)}" aria-label="Select ${escapeHtml(name)}" ${state.connSelected.has(conn.id) ? 'checked' : ''} />
+      <span class="dense-index" title="Priority order">${index + 1}</span>
+      <div class="dense-main">
+        <strong>${middleTruncate(name, 12)}</strong>
+        <small>${escapeHtml(hint)}</small>
+        ${pool ? `<small class="dense-proxy" title="Account proxy: ${escapeHtml(proxyPoolLabel(pool))}">via ${escapeHtml(pool.name || pool.id)}</small>` : ''}
+      </div>
+      <button type="button" class="dense-switch" role="switch" id="conn-toggle-${escapeHtml(conn.id)}" aria-checked="${active}" data-toggle-conn="${escapeHtml(conn.id)}" aria-label="${escapeHtml(name)} enabled" title="${active ? 'Enabled. Click to disable.' : 'Disabled. Click to enable.'}"></button>
+      <button type="button" class="dense-menu-btn" id="conn-menu-${escapeHtml(conn.id)}" data-conn-menu="${escapeHtml(conn.id)}" aria-haspopup="menu" aria-label="Actions for ${escapeHtml(name)}">⋯</button>
+      ${health ? `<div class="dense-note ${health.tone}">${escapeHtml(health.label)}${health.message ? `: ${escapeHtml(health.message)}` : ''}</div>` : ''}
+    </div>`;
+}
+
+function modelRowMarkup(row, state) {
+  const [first, ...others] = row.aliases;
+  const testKey = first?.active ? `alias:${first.alias}` : `model:${row.model}`;
+  const test = state.tests.get(testKey);
+  const testAttr = first?.active
+    ? `data-test-alias="${escapeHtml(first.alias)}"`
+    : `data-test-model="${escapeHtml(row.model)}"`;
+  return `
+    <div class="dense-row" role="listitem">
+      <input type="checkbox" class="zy-check" data-select-model="${escapeHtml(row.model)}" aria-label="Select ${escapeHtml(row.model)}" ${state.modelSelected.has(row.model) ? 'checked' : ''} />
+      <div class="dense-main">
+        <code>${middleTruncate(row.model, 14)}</code>
+        ${row.source !== 'upstream' ? `<small>${row.source === 'custom' ? 'added manually' : escapeHtml(row.source)}</small>` : ''}
+        ${first ? `<span class="dense-alias ${first.active ? '' : 'is-off'}" title="Public alias${row.aliases.length > 1 ? 'es' : ''}: ${escapeHtml(row.aliases.map((a) => a.alias).join(', '))}"><span aria-hidden="true">→</span> ${middleTruncate(first.alias, 12)}${others.length ? ` +${others.length}` : ''}${first.active ? '' : ' (off)'}</span>` : ''}
+      </div>
+      <div class="dense-actions">
+        <button type="button" class="dense-btn ${test?.tone || ''}" ${testAttr} data-test-key="${escapeHtml(testKey)}" title="${escapeHtml(test?.title || (first?.active ? `Send a live request through ${first.alias}` : 'Send a live request to this upstream model'))}">${escapeHtml(test?.label || 'Test')}</button>
+        ${row.aliases.length === 0 ? `<button type="button" class="dense-btn" data-quick-alias="${escapeHtml(row.model)}" title="Publish as a public model alias">Publish</button>` : ''}
+        <button type="button" class="dense-menu-btn" data-model-menu="${escapeHtml(row.model)}" aria-haspopup="menu" aria-label="Actions for ${escapeHtml(row.model)}">⋯</button>
+      </div>
+    </div>`;
+}
+
+function openRowMenu(trigger, items) {
+  const wasOpen = trigger.getAttribute('aria-expanded') === 'true';
+  document.querySelector('.row-menu')?.dispatchEvent(new Event('row-menu-close'));
+  if (wasOpen) return;
+
+  const anchor = trigger.getBoundingClientRect();
+  const menu = document.createElement('div');
+  menu.className = 'row-menu';
+  menu.setAttribute('role', 'menu');
+  const close = (restoreFocus = false) => {
+    menu.remove();
+    trigger.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('pointerdown', onOutside, true);
+    window.removeEventListener('scroll', onViewportChange, true);
+    window.removeEventListener('resize', onViewportChange);
+    window.removeEventListener('hashchange', onViewportChange);
+    if (restoreFocus) trigger.focus({ preventScroll: true });
+  };
+  const onOutside = (event) => {
+    if (!menu.contains(event.target) && !trigger.contains(event.target)) close();
+  };
+  const onViewportChange = (event) => {
+    // Late scroll events can arrive right after opening; only close once the trigger has moved.
+    const moved = !trigger.isConnected || Math.abs(trigger.getBoundingClientRect().top - anchor.top) > 1;
+    if (event.type !== 'scroll' || moved) close();
+  };
+  items.filter(Boolean).forEach((item) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.setAttribute('role', 'menuitem');
+    button.textContent = item.label;
+    button.disabled = Boolean(item.disabled);
+    if (item.danger) button.className = 'danger';
+    button.onclick = () => { close(true); item.run(); };
+    menu.appendChild(button);
+  });
+  menu.addEventListener('row-menu-close', () => close());
+  menu.addEventListener('keydown', (event) => {
+    const options = Array.from(menu.querySelectorAll('button:not(:disabled)'));
+    const current = options.indexOf(document.activeElement);
+    if (event.key === 'Escape' || event.key === 'Tab') {
+      event.preventDefault();
+      event.stopPropagation();
+      close(true);
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      options[(current + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length]?.focus();
+    }
+  });
+  document.body.appendChild(menu);
+  const top = anchor.bottom + 4 + menu.offsetHeight > window.innerHeight - 8 ? anchor.top - 4 - menu.offsetHeight : anchor.bottom + 4;
+  menu.style.top = `${Math.max(8, top)}px`;
+  menu.style.left = `${Math.max(8, anchor.right - menu.offsetWidth)}px`;
+  trigger.setAttribute('aria-expanded', 'true');
+  menu.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
+  document.addEventListener('pointerdown', onOutside, true);
+  window.addEventListener('scroll', onViewportChange, true);
+  window.addEventListener('resize', onViewportChange);
+  window.addEventListener('hashchange', onViewportChange);
+}
+
 async function renderProviderDetail(provId, options = {}) {
   let restoreScroll = null;
   if (options.keepContent) {
@@ -2448,8 +2781,8 @@ async function renderProviderDetail(provId, options = {}) {
   }
   
   try {
-    const [connPayload, poolPayload, settingsPayload, customPayload, prefixPayload, nodesPayload, aliasPayload, cachedInvPayload] = await Promise.all([
-      request(`/api/providers?provider=${encodeURIComponent(provId)}&limit=100&offset=0`).catch(() => ({ connections: [] })),
+    const [allConns, poolPayload, settingsPayload, customPayload, prefixPayload, nodesPayload, aliasPayload, cachedInvPayload] = await Promise.all([
+      fetchAllProviderConnections(provId),
       request('/api/proxy-pools').catch(() => ({ proxyPools: [] })),
       request('/api/settings').catch(() => ({})),
       request('/api/custom-models').catch(() => ({ customModels: [] })),
@@ -2459,7 +2792,6 @@ async function renderProviderDetail(provId, options = {}) {
       request(`/api/providers/${encodeURIComponent(provId)}/models?cached=1`).catch(() => ({ models: [], inventory: {} }))
     ]);
 
-    const allConns = connPayload.connections || [];
     const conns = allConns.filter((c) => (c.provider || '').toLowerCase() === provId.toLowerCase());
     const proxyPools = poolPayload.proxyPools || [];
     const customNodes = nodesPayload.nodes || [];
@@ -2593,29 +2925,37 @@ async function renderProviderDetail(provId, options = {}) {
       }
     });
 
-    const publishedAliases = Array.isArray(aliasPayload.records) ? aliasPayload.records
-      .filter((record) => record && record.isActive !== 0 && provAliases.has(String(record.provider || '').toLowerCase()))
-      .map((record) => record.alias)
-      .filter(Boolean) : [];
-    const modelsList = Array.from(new Set(publishedAliases));
-    const aliasByUpstream = new Map();
-    if (Array.isArray(aliasPayload.records)) {
-      aliasPayload.records.forEach((rec) => {
-        if (rec && rec.upstreamModel && provAliases.has(String(rec.provider || '').toLowerCase())) {
-          aliasByUpstream.set(rec.upstreamModel, rec.alias);
-        }
-      });
-    }
-    const inventoryModels = Array.from(modelSet).sort();
-    const accountPageSize = 10;
-    const accountPageCount = Math.max(1, Math.ceil(conns.length / accountPageSize));
-    const accountPage = Math.min(providerAccountPages.get(provId) || 1, accountPageCount);
-    providerAccountPages.set(provId, accountPage);
-    const accountOffset = (accountPage - 1) * accountPageSize;
-    const visibleConns = conns.slice(accountOffset, accountOffset + accountPageSize);
+    const aliasesByModel = new Map();
+    (Array.isArray(aliasPayload.records) ? aliasPayload.records : []).forEach((record) => {
+      if (!record?.alias || !record.upstreamModel || !provAliases.has(String(record.provider || '').toLowerCase())) return;
+      const list = aliasesByModel.get(record.upstreamModel) || [];
+      list.push({ alias: record.alias, active: record.isActive !== 0 });
+      aliasesByModel.set(record.upstreamModel, list);
+    });
+    // Aliases can point at models the last fetch no longer returned; those rows must stay visible.
+    const modelRows = Array.from(new Set([...modelSet, ...aliasesByModel.keys()])).sort().map((model) => {
+      const aliases = (aliasesByModel.get(model) || []).sort((a, b) => Number(b.active) - Number(a.active));
+      return {
+        model,
+        aliases,
+        published: aliases.some((a) => a.active),
+        inInventory: modelSet.has(model),
+        source: !modelSet.has(model) ? 'not in inventory' : (customModelIdsSet.has(model) ? 'custom' : (modelSourceMap.get(model) || 'catalog'))
+      };
+    });
+    const publishedCount = modelRows.filter((row) => row.published).length;
+    const state = getProviderDetailState(provId);
+    const connIds = new Set(conns.map((c) => c.id));
+    const modelIds = new Set(modelRows.map((row) => row.model));
+    state.connSelected.forEach((id) => { if (!connIds.has(id)) state.connSelected.delete(id); });
+    state.modelSelected.forEach((id) => { if (!modelIds.has(id)) state.modelSelected.delete(id); });
+    const activePools = proxyPools.filter(isItemActive);
     const providerProxyMode = providerStrategy.rotateStrategy && providerStrategy.rotateStrategy !== 'none'
       ? providerStrategy.rotateStrategy
       : (providerStrategy.proxyPoolId ? 'fixed' : 'direct');
+    const listScroll = options.keepContent
+      ? ['#prov-conn-list', '#prov-model-list'].map((selector) => [selector, content.querySelector(selector)?.scrollTop || 0])
+      : [];
     content.innerHTML = `
       <div class="provider-detail-container">
         <div class="provider-detail-header card">
@@ -2701,219 +3041,143 @@ async function renderProviderDetail(provId, options = {}) {
               </div>
             </div>
           ` : `
-            <div class="detail-panel card paginated-surface">
+            <div class="detail-panel card paginated-surface" id="prov-accounts-panel">
               <div class="detail-panel-head">
                 <div>
-                  <h3>Connected Accounts</h3>
-                  <span class="kicker">${conns.filter(isItemActive).length} / ${conns.length} Active</span>
-                </div>
-                <div class="ui-row">
-                  <div class="ui-row" style="background:var(--surface-subtle); border:1px solid var(--line); border-radius:var(--radius-sm); padding:3px 8px;">
-                    <span class="ui-mono-muted">Strategy:</span>
-                    <select id="prov-routing-strategy-select" class="console-prov-select" style="padding:3px 6px; font-size:11px;">
-                      <option value="fallback" ${(!providerStrategy.fallbackStrategy || providerStrategy.fallbackStrategy === 'fallback') ? 'selected' : ''}>Fallback (Priority Order)</option>
-                      <option value="round-robin" ${providerStrategy.fallbackStrategy === 'round-robin' ? 'selected' : ''}>Round-Robin (Balance Accounts)</option>
-                    </select>
-                    <span id="prov-sticky-wrapper" style="display:${providerStrategy.fallbackStrategy === 'round-robin' ? 'inline-flex' : 'none'}; align-items:center; gap:4px;">
-                      <span class="ui-mono-muted">Sticky:</span>
-                      <input type="number" id="prov-sticky-input" min="1" max="100" value="${providerStrategy.stickyRoundRobinLimit || 1}" style="width:42px; background:var(--surface-input); border:1px solid var(--line); color:var(--text-bright); font:11px var(--mono); padding:2px 4px; border-radius:4px; text-align:center;" title="Sticky consecutive requests before rotating" />
-                    </span>
-                  </div>
+                  <h3>Connected accounts</h3>
+                  <span class="kicker">${conns.filter(isItemActive).length} of ${conns.length} enabled</span>
                 </div>
               </div>
-              ${conns.length > 1 ? `
-                <div class="builder-section ui-row-between" style="display:flex;">
-                  <div class="ui-row">
-                    <span class="kicker">Bulk Proxy:</span>
-                    <select id="bulk-apply-proxy-select" class="console-prov-select" style="padding:4px 8px;">
-                      <option value="__none__">Direct (No Proxy)</option>
-                      ${proxyPools.map((p) => {
-                        const displayName = p.name || p.proxyUrl || p.id;
-                        const pType = (p.type || 'http').toUpperCase();
-                        return `<option value="${escapeHtml(p.id)}">${escapeHtml(displayName)} (${pType})</option>`;
-                      }).join('')}
-                    </select>
-                    <button type="button" class="secondary-button" id="btn-apply-bulk-proxy">Apply to All ${conns.length} Accounts</button>
-                  </div>
-                  <div class="ui-row">
-                    ${proxyPools.filter(isItemActive).length >= 2 ? `
-                      <button type="button" class="secondary-button" id="btn-distribute-proxies" title="Distribute accounts across active pools evenly">Distribute 1:1</button>
-                    ` : ''}
-                    <button type="button" class="secondary-button" id="btn-reset-all-proxies">Reset All to Direct</button>
-                  </div>
-                </div>
-              ` : ''}
 
-              <div class="builder-section ui-row" style="display:flex;">
-                <span class="kicker">Provider Proxy:</span>
-                <select id="provider-proxy-mode" class="console-prov-select" style="padding:4px 8px;" title="Provider proxy overrides account assignments unless set to Direct">
-                  <option value="direct" ${providerProxyMode === 'direct' ? 'selected' : ''}>Direct (No Proxy)</option>
-                  <option value="fixed" ${providerProxyMode === 'fixed' ? 'selected' : ''}>One Fixed Proxy Pool</option>
-                  <option value="round-robin" ${providerProxyMode === 'round-robin' ? 'selected' : ''}>Smart Round-Robin (All Active Pools)</option>
-                  <option value="random" ${providerProxyMode === 'random' ? 'selected' : ''}>Smart Random (All Active Pools)</option>
-                </select>
-                <select id="provider-proxy-pool" class="console-prov-select" style="padding:4px 8px; ${providerProxyMode === 'fixed' ? '' : 'display:none;'}" title="Fixed proxy pool for this provider">
-                  <option value="__none__">Select pool...</option>
-                  ${proxyPools.filter(isItemActive).map((p) => {
-                    const displayName = p.name || p.proxyUrl || p.id;
-                    return `<option value="${escapeHtml(p.id)}" ${p.id === providerStrategy.proxyPoolId ? 'selected' : ''}>${escapeHtml(displayName)} (${escapeHtml((p.type || 'http').toUpperCase())})</option>`;
-                  }).join('')}
-                </select>
-                <button type="button" class="secondary-button" id="btn-save-provider-proxy">Save Provider Proxy</button>
-                <small class="ui-mono-muted">Provider setting takes precedence; Direct falls back to account assignment.</small>
-              </div>
-
-              <div id="provider-health-banner" class="prov-hero-banner" style="display:none; margin-bottom:10px; --accent-color:var(--accent);"></div>
-              <div class="conn-rows-list">
-                ${conns.length === 0 ? `
-                  <div class="generic-empty">
-                    <p>No accounts connected for this provider. Click <strong>+ Add Account</strong> above to connect one.</p>
-                  </div>
-                ` : visibleConns.map((conn, idx) => {
-                  const absoluteIdx = accountOffset + idx;
-                  let parsed = {};
-                  try { parsed = typeof conn.data === 'string' ? JSON.parse(conn.data) : (conn.data || {}); } catch {}
-                  const hint = parsed.apiKey ? maskKey(parsed.apiKey) : (parsed.baseUrl || conn.email || conn.authType || '--');
-                  const boundPoolId = parsed.proxyPoolId || '__none__';
-
-                  return `
-                    <div class="detail-conn-row usage-row-enter ${conn.isActive === 1 ? '' : 'inactive-card'}" style="--row-i:${Math.min(idx, 24)}">
-                      <div class="conn-left-side">
-                        <div class="reorder-btns">
-                          <button class="reorder-btn" data-swap-up="${absoluteIdx}" ${absoluteIdx === 0 ? 'disabled' : ''} title="Move Up">&blacktriangle;</button>
-                          <button class="reorder-btn" data-swap-down="${absoluteIdx}" ${absoluteIdx === conns.length - 1 ? 'disabled' : ''} title="Move Down">&blacktriangledown;</button>
-                        </div>
-                        <div class="conn-main-info">
-                          <strong>${escapeHtml(conn.name || conn.id)}</strong>
-                          <small>${escapeHtml(hint)} &bull; Priority #${escapeHtml(conn.priority ?? idx + 1)}</small>
-                          <div class="ui-mono-muted" data-conn-health-badge="${escapeHtml(conn.id)}" style="font-size:11px; margin-top:2px;"></div>
-                        </div>
-                      </div>
-
-                      <div class="conn-right-actions">
-                        <select class="console-prov-select" data-conn-proxy="${escapeHtml(conn.id)}" style="padding:4px 8px;" title="Assign Outbound Proxy Pool">
-                          <option value="__none__" ${boundPoolId === '__none__' ? 'selected' : ''}>Direct (No Proxy)</option>
-                          ${proxyPools.map((p) => {
-                            const displayName = p.name || p.proxyUrl || p.id;
-                            const pType = (p.type || 'http').toUpperCase();
-                            return `<option value="${escapeHtml(p.id)}" ${p.id === boundPoolId ? 'selected' : ''}>${escapeHtml(displayName)} (${pType})</option>`;
-                          }).join('')}
-                        </select>
-                        <button class="secondary-button" data-check-conn="${escapeHtml(conn.id)}" type="button" title="Multi-probe health check">Check</button>
-                        <button class="secondary-button" data-toggle-conn="${escapeHtml(conn.id)}" data-active="${isItemActive(conn) ? 1 : 0}">
-                          ${isItemActive(conn) ? '<span class="ui-text-success">ACTIVE</span>' : '<span class="ui-text-danger">DISABLED</span>'}
-                        </button>
-                        <button class="danger-button" data-delete-conn="${escapeHtml(conn.id)}">Delete</button>
-                      </div>
+              <details class="routing-settings" id="prov-routing-settings" ${state.routingOpen ? 'open' : ''}>
+                <summary>
+                  <span>Routing and proxy</span>
+                  <small>${providerStrategy.fallbackStrategy === 'round-robin' ? 'Round-robin' : 'Fallback by priority'}, ${{ direct: 'proxy set per account', fixed: 'one proxy for all', 'round-robin': 'rotating proxies', random: 'random proxies' }[providerProxyMode] || 'proxy set per account'}</small>
+                </summary>
+                <div class="routing-settings-body">
+                  <div class="routing-field">
+                    <span>Account order</span>
+                    <div class="ui-row">
+                      <select id="prov-routing-strategy-select" class="console-prov-select">
+                        <option value="fallback" ${(!providerStrategy.fallbackStrategy || providerStrategy.fallbackStrategy === 'fallback') ? 'selected' : ''}>Fallback (priority order)</option>
+                        <option value="round-robin" ${providerStrategy.fallbackStrategy === 'round-robin' ? 'selected' : ''}>Round-robin (balance accounts)</option>
+                      </select>
+                      <label id="prov-sticky-wrapper" style="display:${providerStrategy.fallbackStrategy === 'round-robin' ? 'inline-flex' : 'none'}; align-items:center; gap:6px;">
+                        <span>Requests per account</span>
+                        <input type="number" id="prov-sticky-input" min="1" max="100" value="${providerStrategy.stickyRoundRobinLimit || 1}" title="Consecutive requests before moving to the next account" />
+                      </label>
                     </div>
-                  `;
-                }).join('')}
-              </div>
-              ${accountPageCount > 1 ? `
-                <div class="ui-row-between provider-accounts-pagination" style="padding-top:8px; border-top:1px solid var(--line);">
-                  <small class="ui-mono-muted">Showing ${accountOffset + 1}-${Math.min(accountOffset + accountPageSize, conns.length)} of ${conns.length} accounts</small>
-                  <div class="ui-row">
-                    <button type="button" class="alias-page-btn provider-page-btn" data-provider-page="${accountPage - 1}" ${accountPage === 1 ? 'disabled' : ''}>&larr;</button>
-                    <span class="ui-mono-muted">Page ${accountPage} / ${accountPageCount}</span>
-                    <button type="button" class="alias-page-btn provider-page-btn" data-provider-page="${accountPage + 1}" ${accountPage === accountPageCount ? 'disabled' : ''}>&rarr;</button>
+                  </div>
+                  <div class="routing-field">
+                    <span>Provider proxy</span>
+                    <div class="ui-row">
+                      <select id="provider-proxy-mode" class="console-prov-select">
+                        <option value="direct" ${providerProxyMode === 'direct' ? 'selected' : ''}>Use each account's proxy</option>
+                        <option value="fixed" ${providerProxyMode === 'fixed' ? 'selected' : ''}>One proxy for all accounts</option>
+                        <option value="round-robin" ${providerProxyMode === 'round-robin' ? 'selected' : ''}>Rotate through active proxies</option>
+                        <option value="random" ${providerProxyMode === 'random' ? 'selected' : ''}>Random active proxy</option>
+                      </select>
+                      <select id="provider-proxy-pool" class="console-prov-select" style="${providerProxyMode === 'fixed' ? '' : 'display:none;'}" title="Proxy used by every account">
+                        <option value="__none__">Select a proxy</option>
+                        ${activePools.map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === providerStrategy.proxyPoolId ? 'selected' : ''}>${escapeHtml(proxyPoolLabel(p))}</option>`).join('')}
+                      </select>
+                      <button type="button" class="secondary-button" id="btn-save-provider-proxy">Save</button>
+                    </div>
+                    <small>Any choice other than "Use each account's proxy" overrides the proxy set on individual accounts.</small>
                   </div>
                 </div>
-              ` : ''}
+              </details>
+
+              <div id="provider-health-banner" class="prov-hero-banner" style="display:none; --accent-color:var(--accent);"></div>
+              ${conns.length === 0 ? `
+                <div class="generic-empty">
+                  <p>No accounts connected yet. Use <strong>Add Account</strong> above to connect one.</p>
+                </div>
+              ` : `
+                <div class="dense-toolbar">
+                  <input type="checkbox" class="zy-check" id="conn-select-all" aria-label="Select all shown accounts" title="Select all shown accounts" />
+                  <input type="search" id="conn-search" placeholder="Search name or key" aria-label="Search accounts" value="${escapeHtml(state.connQuery)}" />
+                  <select id="conn-status-filter" class="console-prov-select" aria-label="Filter accounts by status">
+                    <option value="all" ${state.connStatus === 'all' ? 'selected' : ''}>All statuses</option>
+                    <option value="active" ${state.connStatus === 'active' ? 'selected' : ''}>Enabled</option>
+                    <option value="disabled" ${state.connStatus === 'disabled' ? 'selected' : ''}>Disabled</option>
+                  </select>
+                </div>
+                <div class="dense-list" id="prov-conn-list" role="list"></div>
+                <div class="selection-bar" id="conn-selection-bar" hidden>
+                  <strong id="conn-selected-count"></strong>
+                  <div class="ui-row">
+                    <button type="button" class="secondary-button" data-conn-bulk="check">Check</button>
+                    <button type="button" class="secondary-button" data-conn-bulk="enable">Enable</button>
+                    <button type="button" class="secondary-button" data-conn-bulk="disable">Disable</button>
+                    <button type="button" class="danger-button" data-conn-bulk="delete">Delete</button>
+                    <button type="button" class="text-button" data-conn-bulk="clear">Clear</button>
+                  </div>
+                  <div class="ui-row">
+                    <select id="conn-bulk-proxy" class="console-prov-select" aria-label="Proxy for selected accounts">
+                      <option value="__none__">Direct (no proxy)</option>
+                      ${proxyPools.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(proxyPoolLabel(p))}</option>`).join('')}
+                    </select>
+                    <button type="button" class="secondary-button" data-conn-bulk="proxy">Set proxy</button>
+                    ${activePools.length >= 2 ? `<button type="button" class="secondary-button" data-conn-bulk="distribute" title="Assign active proxies to the selected accounts in turn">Spread across proxies</button>` : ''}
+                  </div>
+                </div>
+              `}
             </div>
           `}
 
-          <!-- 2. Models & Live Tester Card -->
-          <div class="detail-panel card">
+          <!-- 2. Models: internal upstream inventory plus the aliases published from it -->
+          <div class="detail-panel card" id="prov-models-panel">
             <div class="detail-panel-head">
               <div>
-                <h3>Published Model Aliases</h3>
-                <span class="kicker">${modelsList.length} Alias(es) Available</span>
+                <h3>Models</h3>
+                <span class="kicker">Clients can only call published models</span>
               </div>
               <div class="ui-row">
-                ${conns.length > 0 ? `
-                  <button class="secondary-button" id="btn-import-models-upstream" title="Fetch all model IDs live from provider /models endpoint">
-                    Fetch from /models
-                  </button>
-                ` : ''}
-                <button class="secondary-button" id="btn-batch-provider-alias" type="button">+ Batch Alias</button>
-                <button class="solid-button" id="btn-add-provider-alias">+ Publish Alias</button>
+                ${conns.length > 0 || isFreeProvider ? `<button type="button" class="secondary-button" id="btn-import-models-upstream" title="Fetch the model list from the provider">Fetch models</button>` : ''}
+                <button type="button" class="secondary-button" id="btn-toggle-add-model" aria-expanded="${state.addModelOpen}" aria-controls="form-add-provider-model">Add model</button>
+                <button type="button" class="secondary-button" id="btn-batch-provider-alias">Batch publish</button>
+                <button type="button" class="solid-button" id="btn-add-provider-alias">Publish alias</button>
               </div>
             </div>
 
-            <div class="models-list-grid">
-              ${modelsList.length === 0 ? `
-                <p class="card-subtitle">No models registered yet for this provider.</p>
-              ` : modelsList.map((cleanModelId) => {
-                const fullModelId = cleanModelId;
-                const isCustom = false;
-                return `
-                  <div class="detail-model-row" id="row-model-${escapeHtml(cleanModelId)}">
-                    <div class="ui-row" style="min-width:0; flex:1;">
-                      <code class="model-id-code" title="Client-visible alias">${escapeHtml(fullModelId)}</code>
-                      ${isCustom ? `<span class="table-badge active">CUSTOM</span>` : ''}
-                    </div>
-                    <div class="model-row-actions">
-                      <button class="model-test-btn" data-test-alias="${escapeHtml(fullModelId)}">Test Live</button>
-                      <button class="model-copy-btn" data-copy-text="${escapeHtml(fullModelId)}" title="Copy Full Model ID">&boxbox;</button>
-                      ${isCustom ? `<button class="danger-button" data-delete-custom-model="${escapeHtml(cleanModelId)}" title="Delete Custom Model">&times;</button>` : ''}
-                    </div>
-                  </div>
-                `;
-              }).join('')}
-            </div>
-            <div class="builder-section">
-              <div class="ui-row-between" style="flex-wrap:wrap; gap:8px;">
+            <form id="form-add-provider-model" class="dense-toolbar" ${state.addModelOpen ? '' : 'hidden'}>
+              <input type="text" id="input-add-provider-model" placeholder="Upstream model ID, e.g. gemini-2.5-pro" aria-label="Upstream model ID" />
+              <button type="submit" class="secondary-button" id="btn-add-provider-model">Add</button>
+            </form>
+
+            ${modelRows.length === 0 ? `
+              <div class="generic-empty"><p>No models yet. Fetch the list from the provider, or add a model ID yourself.</p></div>
+            ` : `
+              <div class="dense-toolbar">
+                <input type="checkbox" class="zy-check" id="inv-select-all" aria-label="Select all shown models" title="Select all shown models" />
+                <input type="search" id="model-search" placeholder="Search models or aliases" aria-label="Search models" value="${escapeHtml(state.modelQuery)}" />
+                <div class="dense-segment" role="group" aria-label="Filter models">
+                  ${[['all', 'All', modelRows.length], ['published', 'Published', publishedCount], ['unpublished', 'Unpublished', modelRows.length - publishedCount]].map(([key, label, count]) => `
+                    <button type="button" data-model-filter="${key}" aria-pressed="${state.modelFilter === key}">${label} <span>${count}</span></button>
+                  `).join('')}
+                </div>
+              </div>
+              <div class="dense-list" id="prov-model-list" role="list" aria-label="Internal upstream inventory"></div>
+              <div class="selection-bar" id="model-selection-bar" hidden>
+                <strong id="inv-selected-count"></strong>
                 <div class="ui-row">
-                  <strong style="font-size:11.5px; color:var(--text-bright);">INTERNAL UPSTREAM INVENTORY</strong>
-                  <span class="table-badge">NOT PUBLIC</span>
-                </div>
-                ${inventoryMeta.sourceCounts ? `<span class="ui-mono-muted">SOURCE: upstream ${Number(inventoryMeta.sourceCounts.upstream || 0)} · catalog ${Number(inventoryMeta.sourceCounts.catalog || 0)} · custom ${Number(inventoryMeta.sourceCounts.custom || 0)}</span>` : ''}
-                <div class="ui-row" style="gap:6px;">
-                  ${inventoryModels.length ? `
-                    <label class="ui-row" style="gap:6px; font-size:11.5px; cursor:pointer; padding:4px 10px; border:1px solid var(--line); border-radius:var(--radius-control); background:var(--surface-input);">
-                      <input type="checkbox" class="zy-check" id="inv-select-all" />
-                      <span>Select All</span>
-                    </label>
-                    <button class="solid-button" id="btn-add-selected-aliases" type="button" disabled>Add Selected (<span id="inv-selected-count">0</span>)</button>
-                  ` : ''}
-                  <button class="secondary-button" id="btn-import-models-upstream-refresh" title="Fetch live models from provider and save">↻ Refresh</button>
+                  <button type="button" class="solid-button" id="btn-add-selected-aliases">Publish selected</button>
+                  <button type="button" class="danger-button" id="btn-remove-selected-models">Remove</button>
+                  <button type="button" class="text-button" id="btn-clear-selected-models">Clear</button>
                 </div>
               </div>
-              <p class="card-subtitle">Fetched or manually added upstream IDs are saved here privately. Clients CANNOT call any model until you publish it via <strong>+ Alias</strong> or <strong>Add Selected</strong>.</p>
-              <form id="form-add-provider-model" class="ui-row">
-                <input type="text" id="input-add-provider-model" class="alias-modal-input" style="flex:1; min-width:200px;" placeholder="Add manual upstream model ID (e.g. gemini-2.5-pro)..." />
-                <button type="submit" class="secondary-button" id="btn-add-provider-model">+ Add Model</button>
-              </form>
-              <div class="models-list-grid" style="max-height:280px;">
-                ${inventoryModels.length ? inventoryModels.map((model) => {
-                  const existingAlias = aliasByUpstream.get(model);
-                  const src = customModelIdsSet.has(model) ? 'custom' : (modelSourceMap.get(model) || 'catalog');
-                  const srcLabel = src === 'custom' ? 'MANUAL' : src.toUpperCase();
-                  return `
-                    <div class="detail-model-row">
-                      <div class="ui-row" style="min-width:0; flex:1;">
-                        <input type="checkbox" class="zy-check inv-model-select" data-inv-model="${escapeHtml(model)}" />
-                        <code class="model-id-code">${escapeHtml(model)}</code>
-                        <span class="table-badge ${src === 'upstream' ? 'purple' : (src === 'custom' ? 'active' : '')}">${srcLabel}</span>
-                        ${existingAlias ? `<span class="table-badge active">ALIAS: ${escapeHtml(existingAlias)}</span>` : `<span class="table-badge">UNPUBLISHED</span>`}
-                      </div>
-                      <div class="model-row-actions">
-                        <button class="model-test-btn" data-test-model="${escapeHtml(model)}">Test Model</button>
-                        <button class="secondary-button" data-quick-alias="${escapeHtml(model)}" title="Publish as public Model Alias">+ Alias</button>
-                        <button class="model-copy-btn" data-copy-text="${escapeHtml(model)}" title="Copy model ID">&boxbox;</button>
-                        <button class="danger-button" data-delete-inventory-model="${escapeHtml(model)}" title="Remove from internal inventory">&times;</button>
-                      </div>
-                    </div>
-                  `;
-                }).join('') : '<span class="card-subtitle">No internal inventory loaded. Click "Fetch from /models" or add a model manually above.</span>'}
-              </div>
-            </div>
+            `}
           </div>
         </div>
       </div>
     `;
 
-    bindProviderDetailActions(provId, conns, meta, activePrefix, accountOffset);
+    bindProviderDetailActions(provId, conns, meta, { modelRows, proxyPools, state });
+    listScroll.forEach(([selector, top]) => {
+      const list = content.querySelector(selector);
+      if (list) list.scrollTop = top;
+    });
     if (restoreScroll) restoreScroll(options.anchorSelector);
   } catch (err) {
     content.innerHTML = emptySurface(`Error loading provider details: ${escapeHtml(err?.message || 'Unknown error')}`);
@@ -2954,11 +3218,13 @@ function openBatchAliasModal(provId, preselectedModels = null) {
       });
     }
 
-    const inventoryModels = Array.isArray(invData.models) ? invData.models : [];
     const preselectedSet = Array.isArray(preselectedModels) && preselectedModels.length > 0 ? new Set(preselectedModels) : null;
+    const inventoryModels = Array.isArray(invData.models) ? invData.models : [];
+    // Aliases cannot contain "/", so org/model defaults to its last segment.
+    const defaultAlias = (model) => String(model).split('/').pop();
     const rows = inventoryModels.map((m) => ({
       upstream: m,
-      alias: m,
+      alias: defaultAlias(m),
       checked: preselectedSet ? preselectedSet.has(m) : !existingTargetSet.has(`${provId}/${m}`)
     }));
 
@@ -3041,7 +3307,7 @@ function openBatchAliasModal(provId, preselectedModels = null) {
         syncRows();
         prefixVal = String(modal.querySelector('#batch-alias-prefix')?.value || '').trim();
         rows.forEach((r) => {
-          r.alias = prefixVal ? `${prefixVal}${r.upstream}` : r.upstream;
+          r.alias = `${prefixVal}${defaultAlias(r.upstream)}`;
         });
         renderSelectView();
       };
@@ -3108,6 +3374,7 @@ function openBatchAliasModal(provId, preselectedModels = null) {
           });
           if (res.ok) {
             publishedCount++;
+            getProviderDetailState(provId).modelSelected.delete(cleanUpstream);
             existingAliasMap.set(lower, `${provId}/${cleanUpstream}`);
           } else {
             const errBody = await res.json().catch(() => ({}));
@@ -3129,7 +3396,7 @@ function openBatchAliasModal(provId, preselectedModels = null) {
       if (conflicts.length === 0) {
         modal.remove();
         showToast(`${publishedCount} alias berhasil dipublish!`, 'success');
-        await renderProviderDetail(provId);
+        await renderProviderDetail(provId, { keepContent: true });
         return;
       }
 
@@ -3186,7 +3453,7 @@ function openBatchAliasModal(provId, preselectedModels = null) {
         modal.remove();
         if (publishedCount > 0) {
           showToast(`${publishedCount} alias berhasil dipublish.`, 'success');
-          await renderProviderDetail(provId);
+          await renderProviderDetail(provId, { keepContent: true });
         }
       };
 
@@ -3211,7 +3478,7 @@ function openBatchAliasModal(provId, preselectedModels = null) {
 
     document.body.appendChild(modal);
     if (preselectedSet && preselectedModels.length > 0) {
-      await publishBatchItems(preselectedModels.map((m) => ({ alias: m, upstream: m })), 0);
+      await publishBatchItems(preselectedModels.map((m) => ({ alias: defaultAlias(m), upstream: m })), 0);
     } else {
       renderSelectView();
     }
@@ -3220,16 +3487,44 @@ function openBatchAliasModal(provId, preselectedModels = null) {
   init().catch((err) => showToast(err.message || 'Gagal membuka Batch Alias', 'error'));
 }
 
-function bindProviderDetailActions(provId, conns, meta, activePrefix = '', accountOffset = 0) {
-  document.querySelectorAll('.provider-page-btn').forEach((btn) => {
-    btn.onclick = () => {
-      const nextPage = Number(btn.dataset.providerPage);
-      if (nextPage >= 1) {
-        providerAccountPages.set(provId, nextPage);
-        renderProviderDetail(provId, { keepContent: true, anchorEl: btn, anchorSelector: '.provider-accounts-pagination' });
-      }
-    };
+function bindProviderDetailActions(provId, conns, meta, { modelRows, proxyPools, state }) {
+  const refresh = () => renderProviderDetail(provId, { keepContent: true });
+  const updateConn = (id, body) => request(`/api/providers/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
   });
+  // Applies fn to every item, reports partial failures, then reloads.
+  const applyBatch = async (items, fn, successText, concurrency) => {
+    const errors = await runBatch(items, fn, concurrency);
+    if (errors.length > 0) showToast(`${errors.length} of ${items.length} failed: ${errors[0].message}`, 'error');
+    else if (successText) showToast(successText, 'success');
+    await refresh();
+  };
+  const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
+
+  const connList = document.querySelector('#prov-conn-list');
+  const syncSelectAll = (box, shownIds, selected) => {
+    if (!box) return;
+    const count = shownIds.filter((id) => selected.has(id)).length;
+    box.checked = count > 0 && count === shownIds.length;
+    box.indeterminate = count > 0 && count < shownIds.length;
+  };
+  const syncConnSelection = () => {
+    const bar = document.querySelector('#conn-selection-bar');
+    if (!bar) return;
+    bar.hidden = state.connSelected.size === 0;
+    document.querySelector('#conn-selected-count').textContent = `${plural(state.connSelected.size, 'account')} selected`;
+    syncSelectAll(document.querySelector('#conn-select-all'), filterProviderConnections(conns, state).map((c) => c.id), state.connSelected);
+  };
+  const renderConnRows = () => {
+    if (!connList) return;
+    const shown = new Set(filterProviderConnections(conns, state));
+    connList.innerHTML = conns.map((conn, index) => (shown.has(conn) ? connectionRowMarkup(conn, index, state, proxyPools) : '')).join('')
+      || '<p class="dense-empty">No accounts match this filter.</p>';
+    syncConnSelection();
+  };
+
   // Add account button
   document.querySelectorAll('[data-add-account]').forEach((btn) => {
     btn.onclick = () => {
@@ -3258,26 +3553,17 @@ function bindProviderDetailActions(provId, conns, meta, activePrefix = '', accou
     const results = Array.isArray(payload?.results) ? payload.results : [];
     const unhealthyIds = [];
     results.forEach((res) => {
-      const badge = document.querySelector(`[data-conn-health-badge="${CSS.escape(res.connectionId)}"]`);
-      if (badge) {
-        let color = 'var(--text-secondary)';
-        let label = 'UNKNOWN';
-        if (res.status === 'healthy') {
-          color = 'var(--lime)';
-          label = `HEALTHY (${res.latencyMs}ms${res.probesRun > 1 ? `, ${res.probesRun}x probe` : ''}${res.viaProxy ? ', via proxy' : ''})`;
-        } else if (res.status === 'rate_limited') {
-          color = 'var(--amber, #f59e0b)';
-          label = `RATE-LIMITED (${res.probesRun}x probe)`;
-        } else if (res.status === 'unhealthy') {
-          color = 'var(--danger-text)';
-          label = `BERMASALAH (${res.probesRun}x probe) — Disarankan Hapus`;
-        }
-        badge.innerHTML = `<span style="color:${color}; font-weight:600;">${escapeHtml(label)}</span> &bull; <span>${escapeHtml(res.message || '')}</span>`;
-      }
+      const [tone, label] = {
+        healthy: ['ok', `Healthy (${res.latencyMs}ms${res.viaProxy ? ', via proxy' : ''})`],
+        rate_limited: ['warn', 'Rate limited'],
+        unhealthy: ['error', 'Unhealthy, consider deleting']
+      }[res.status] || ['', 'Unknown'];
+      state.health.set(res.connectionId, { tone, label, message: res.message || '' });
       if (res.recommendDelete) {
         unhealthyIds.push(res.connectionId);
       }
     });
+    renderConnRows();
 
     const banner = document.querySelector('#provider-health-banner');
     if (banner && (isBatch || unhealthyIds.length > 0)) {
@@ -3323,7 +3609,7 @@ function bindProviderDetailActions(provId, conns, meta, activePrefix = '', accou
             const delData = await delRes.json();
             if (!delRes.ok) throw new Error(delData.error || 'Gagal menghapus key');
             showToast(`${delData.deleted || unhealthyIds.length} key bermasalah dihapus.`, 'success');
-            await renderProviderDetail(provId);
+            await refresh();
           } catch (err) {
             showToast(err.message, 'error');
             delBtn.disabled = false;
@@ -3362,9 +3648,6 @@ function bindProviderDetailActions(provId, conns, meta, activePrefix = '', accou
   if (batchHealthBtn) {
     batchHealthBtn.onclick = () => runHealthCheck([], batchHealthBtn, 'Batch Health Check', true);
   }
-  document.querySelectorAll('[data-check-conn]').forEach((btn) => {
-    btn.onclick = () => runHealthCheck([btn.dataset.checkConn], btn, 'Check', false);
-  });
 
   // Per-Provider Error Rules Modal
   const errorRulesBtn = document.querySelector('#btn-provider-error-rules');
@@ -3503,387 +3786,293 @@ function bindProviderDetailActions(provId, conns, meta, activePrefix = '', accou
     };
   }
 
-  // Priority Swap Up/Down
-  document.querySelectorAll('[data-swap-up]').forEach((btn) => {
-    btn.onclick = async () => {
-      const idx = Number(btn.dataset.swapUp);
-      if (idx <= 0) return;
-      const c1 = conns[idx];
-      const c2 = conns[idx - 1];
-      try {
-        await Promise.all([
-          fetch(`${apiBase}/api/providers/${c1.id}`, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ priority: idx }) }),
-          fetch(`${apiBase}/api/providers/${c2.id}`, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ priority: idx + 1 }) })
-        ]);
-        await renderProviderDetail(provId);
-      } catch (err) {
-        console.error('Swap failed:', err);
-      }
-    };
-  });
+  // Accounts: rows, filters, and bulk actions
+  const deleteConns = async (ids) => {
+    const confirmed = await showConfirmModal({
+      title: ids.length === 1 ? 'Delete account' : `Delete ${ids.length} accounts`,
+      kicker: meta.name,
+      message: `This removes ${plural(ids.length, 'account')} and the stored credentials. It cannot be undone.`,
+      confirmText: ids.length === 1 ? 'Delete account' : `Delete ${ids.length} accounts`,
+      danger: true
+    });
+    if (!confirmed) return;
+    await applyBatch(ids, (id) => request(`/api/providers/${encodeURIComponent(id)}`, { method: 'DELETE' }), `Deleted ${plural(ids.length, 'account')}`);
+  };
+  // Rewrites every priority that differs from its new position, so ties and gaps cannot scramble the order.
+  const moveConn = async (from, to) => {
+    const order = [...conns];
+    order.splice(to, 0, ...order.splice(from, 1));
+    const changed = order.map((conn, i) => ({ conn, priority: i + 1 })).filter(({ conn, priority }) => conn.priority !== priority);
+    await applyBatch(changed, ({ conn, priority }) => updateConn(conn.id, { priority }), '');
+  };
 
-  document.querySelectorAll('[data-swap-down]').forEach((btn) => {
-    btn.onclick = async () => {
-      const idx = Number(btn.dataset.swapDown);
-      if (idx >= conns.length - 1) return;
-      const c1 = conns[idx];
-      const c2 = conns[idx + 1];
-      try {
-        await Promise.all([
-          fetch(`${apiBase}/api/providers/${c1.id}`, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ priority: idx + 2 }) }),
-          fetch(`${apiBase}/api/providers/${c2.id}`, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ priority: idx + 1 }) })
-        ]);
-        await renderProviderDetail(provId);
-      } catch (err) {
-        console.error('Swap failed:', err);
-      }
+  if (connList) {
+    connList.onchange = (event) => {
+      const id = event.target.dataset.selectConn;
+      if (!id) return;
+      if (event.target.checked) state.connSelected.add(id); else state.connSelected.delete(id);
+      syncConnSelection();
     };
-  });
-
-  // Toggle Active/Inactive
-  document.querySelectorAll('[data-toggle-conn]').forEach((btn) => {
-    btn.onclick = async () => {
-      const connId = btn.dataset.toggleConn;
-      const currentActive = Number(btn.dataset.active) === 1;
-      const nextActive = currentActive ? 0 : 1;
-      try {
-        await fetch(`${apiBase}/api/providers/${connId}`, {
-          method: 'PUT',
-          headers: { ...headers, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ isActive: nextActive })
-        });
-        await renderProviderDetail(provId);
-      } catch (err) {
-        console.error('Toggle failed:', err);
+    connList.onclick = async (event) => {
+      const toggle = event.target.closest('[data-toggle-conn]');
+      if (toggle) {
+        // Not disabled while saving: that would drop keyboard focus.
+        if (toggle.getAttribute('aria-busy') === 'true') return;
+        toggle.setAttribute('aria-busy', 'true');
+        const enable = toggle.getAttribute('aria-checked') !== 'true';
+        await applyBatch([toggle.dataset.toggleConn], (id) => updateConn(id, { isActive: enable ? 1 : 0 }), '');
+        return;
       }
+      const menuBtn = event.target.closest('[data-conn-menu]');
+      if (!menuBtn) return;
+      const index = conns.findIndex((c) => c.id === menuBtn.dataset.connMenu);
+      const conn = conns[index];
+      openRowMenu(menuBtn, [
+        { label: 'Check health', run: () => { showToast(`Checking ${conn.name || conn.id}...`, 'info'); runHealthCheck([conn.id], null, '', false); } },
+        { label: 'Set proxy', run: () => {
+          state.connSelected = new Set([conn.id]);
+          renderConnRows();
+          const select = document.querySelector('#conn-bulk-proxy');
+          select.value = parseConnectionData(conn).proxyPoolId || '__none__';
+          select.dispatchEvent(new Event('change'));
+          select.closest('.zy-select-wrap')?.querySelector('.zy-select-trigger')?.focus();
+        } },
+        { label: 'Move to top', disabled: index === 0, run: () => moveConn(index, 0) },
+        { label: 'Move up', disabled: index === 0, run: () => moveConn(index, index - 1) },
+        { label: 'Move down', disabled: index === conns.length - 1, run: () => moveConn(index, index + 1) },
+        { label: 'Delete account', danger: true, run: () => deleteConns([conn.id]) }
+      ]);
     };
-  });
-
-  // Proxy Pool Assign
-  document.querySelectorAll('[data-conn-proxy]').forEach((select) => {
-    select.onchange = async () => {
-      const connId = select.dataset.connProxy;
-      const poolId = select.value;
-      try {
-        await fetch(`${apiBase}/api/providers/${connId}`, {
-          method: 'PUT',
-          headers: { ...headers, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ proxyPoolId: poolId })
-        });
-      } catch (err) {
-        console.error('Proxy update failed:', err);
-      }
-    };
-  });
-
-  // Delete Connection
-  document.querySelectorAll('[data-delete-conn]').forEach((btn) => {
-    btn.onclick = async () => {
-      const connId = btn.dataset.deleteConn;
-      const confirmed = await showConfirmModal({
-        title: 'Delete Connection',
-        kicker: 'DELETE ACCOUNT',
-        message: 'Are you sure you want to delete this provider connection account? This action cannot be undone.',
-        confirmText: 'Delete Account',
-        danger: true
+    document.querySelector('#conn-search').oninput = (event) => { state.connQuery = event.target.value; renderConnRows(); };
+    document.querySelector('#conn-status-filter').onchange = (event) => { state.connStatus = event.target.value; renderConnRows(); };
+    document.querySelector('#conn-select-all').onchange = (event) => {
+      filterProviderConnections(conns, state).forEach((c) => {
+        if (event.target.checked) state.connSelected.add(c.id); else state.connSelected.delete(c.id);
       });
-      if (!confirmed) return;
-      try {
-        const res = await fetch(`${apiBase}/api/providers/${connId}`, {
-          method: 'DELETE',
-          headers: getHeaders()
-        });
-        if (!res.ok) {
-          const body = await res.text();
-          throw new Error(body || `${res.status} ${res.statusText}`);
-        }
-        showToast('Connection deleted successfully', 'success');
-        await renderProviderDetail(provId);
-        if (window.location.hash === '#overview') await loadOverview();
-      } catch (err) {
-        showToast(`Delete failed: ${err.message}`, 'error');
-      }
+      renderConnRows();
     };
-  });
+    document.querySelectorAll('[data-conn-bulk]').forEach((btn) => {
+      btn.onclick = async () => {
+        const ids = conns.map((c) => c.id).filter((id) => state.connSelected.has(id));
+        const action = btn.dataset.connBulk;
+        if (action === 'clear') {
+          state.connSelected.clear();
+          renderConnRows();
+          return;
+        }
+        if (action === 'check') return runHealthCheck(ids, btn, 'Check', true);
+        if (action === 'delete') return deleteConns(ids);
+        btn.disabled = true;
+        try {
+          if (action === 'enable' || action === 'disable') {
+            await applyBatch(ids, (id) => updateConn(id, { isActive: action === 'enable' ? 1 : 0 }), `${action === 'enable' ? 'Enabled' : 'Disabled'} ${plural(ids.length, 'account')}`);
+          } else if (action === 'proxy') {
+            const poolId = document.querySelector('#conn-bulk-proxy').value;
+            await applyBatch(ids, (id) => updateConn(id, { proxyPoolId: poolId === '__none__' ? null : poolId }), `Proxy updated for ${plural(ids.length, 'account')}`);
+          } else if (action === 'distribute') {
+            const pools = proxyPools.filter(isItemActive);
+            await applyBatch(ids.map((id, i) => [id, pools[i % pools.length].id]), ([id, proxyPoolId]) => updateConn(id, { proxyPoolId }), `Spread ${plural(ids.length, 'account')} across ${pools.length} proxies`);
+          }
+        } finally {
+          btn.disabled = false;
+        }
+      };
+    });
+    renderConnRows();
+  }
+  const routingDetails = document.querySelector('#prov-routing-settings');
+  if (routingDetails) routingDetails.ontoggle = () => { state.routingOpen = routingDetails.open; };
 
-  // Import Models & Publish Alias Buttons
-  const handleFetchModels = async () => {
-    const importBtn = document.querySelector('#btn-import-models-upstream') || document.querySelector('#btn-import-models-upstream-refresh');
-    if (importBtn) {
+  // Models: fetch, add, filter, publish, test
+  const modelList = document.querySelector('#prov-model-list');
+  const syncModelSelection = () => {
+    const bar = document.querySelector('#model-selection-bar');
+    if (!bar) return;
+    bar.hidden = state.modelSelected.size === 0;
+    document.querySelector('#inv-selected-count').textContent = `${plural(state.modelSelected.size, 'model')} selected`;
+    syncSelectAll(document.querySelector('#inv-select-all'), filterProviderModels(modelRows, state).map((row) => row.model), state.modelSelected);
+  };
+  const renderModelRows = () => {
+    if (!modelList) return;
+    modelList.innerHTML = filterProviderModels(modelRows, state).map((row) => modelRowMarkup(row, state)).join('')
+      || '<p class="dense-empty">No models match this filter.</p>';
+    syncModelSelection();
+  };
+
+  const importBtn = document.querySelector('#btn-import-models-upstream');
+  if (importBtn) {
+    importBtn.onclick = async () => {
       importBtn.disabled = true;
       importBtn.textContent = 'Fetching...';
-    }
+      try {
+        const payload = await request(`/api/providers/${encodeURIComponent(provId)}/models`);
+        const rawList = payload.models || payload.data || [];
+        const cleanList = rawList.map((m) => typeof m === 'string' ? m : (m.id || m.name || '')).filter(Boolean);
+        providerFetchedModelsCache.set(provId.toLowerCase(), cleanList);
+        providerFetchedInventoryMetaCache.set(provId.toLowerCase(), payload.inventory || {});
+        const counts = payload.inventory?.sourceCounts || {};
+        showToast(`Loaded ${plural(cleanList.length, 'model')}: ${counts.upstream || 0} upstream, ${counts.catalog || 0} catalog, ${counts.custom || 0} added manually`, 'success');
+        await refresh();
+      } catch (err) {
+        showToast(`Could not fetch models: ${err.message}`, 'error');
+      } finally {
+        importBtn.disabled = false;
+        importBtn.textContent = 'Fetch models';
+      }
+    };
+  }
+
+  const addModelForm = document.querySelector('#form-add-provider-model');
+  const addModelToggle = document.querySelector('#btn-toggle-add-model');
+  const addModelInput = document.querySelector('#input-add-provider-model');
+  addModelToggle.onclick = () => {
+    state.addModelOpen = !state.addModelOpen;
+    addModelForm.hidden = !state.addModelOpen;
+    addModelToggle.setAttribute('aria-expanded', String(state.addModelOpen));
+    if (state.addModelOpen) addModelInput.focus();
+  };
+  addModelForm.onsubmit = async (event) => {
+    event.preventDefault();
+    const modelId = addModelInput.value.trim();
+    if (!modelId) return;
+    const addBtn = document.querySelector('#btn-add-provider-model');
+    addBtn.disabled = true;
     try {
-      const payload = await request(`/api/providers/${encodeURIComponent(provId)}/models`);
-      const rawList = payload.models || payload.data || [];
-      const cleanList = rawList.map((m) => typeof m === 'string' ? m : (m.id || m.name || '')).filter(Boolean);
-      providerFetchedModelsCache.set(provId.toLowerCase(), cleanList);
-      providerFetchedInventoryMetaCache.set(provId.toLowerCase(), payload.inventory || {});
-      const counts = payload.inventory?.sourceCounts || {};
-      showToast(`Loaded ${cleanList.length} model(s): upstream ${counts.upstream || 0}, catalog ${counts.catalog || 0}, custom ${counts.custom || 0}`, 'success');
-      await renderProviderDetail(provId);
+      await request('/api/custom-models', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider: provId, id: modelId, type: 'llm', name: modelId })
+      });
+      showToast(`Added ${modelId}. Publish it to let clients use it.`, 'success');
+      await refresh();
     } catch (err) {
-      showToast(`Fetch models failed: ${err.message}`, 'error');
+      showToast(`Could not add model: ${err.message}`, 'error');
+      addBtn.disabled = false;
     }
   };
-  const importBtn1 = document.querySelector('#btn-import-models-upstream');
-  if (importBtn1) importBtn1.onclick = handleFetchModels;
-  const importBtn2 = document.querySelector('#btn-import-models-upstream-refresh');
-  if (importBtn2) importBtn2.onclick = handleFetchModels;
 
-  const addManualForm = document.querySelector('#form-add-provider-model');
-  if (addManualForm) {
-    addManualForm.onsubmit = async (e) => {
-      e.preventDefault();
-      const input = document.querySelector('#input-add-provider-model');
-      const addBtn = document.querySelector('#btn-add-provider-model');
-      const modelId = String(input?.value || '').trim();
-      if (!modelId) return;
-      if (addBtn) {
-        addBtn.disabled = true;
-        addBtn.textContent = 'Adding...';
-      }
-      try {
-        const res = await fetch(`${apiBase}/api/custom-models`, {
-          method: 'POST',
-          headers: { ...getHeaders(), 'Content-Type': 'application/json' },
-          body: JSON.stringify({ provider: provId, id: modelId, type: 'llm', name: modelId })
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || `${res.status} ${res.statusText}`);
-        showToast(`Model "${modelId}" added to private ${provId} inventory (publish an alias to expose it)`, 'success');
-        await renderProviderDetail(provId);
-      } catch (err) {
-        showToast(`Failed to add model: ${err.message}`, 'error');
-      } finally {
-        if (addBtn) {
-          addBtn.disabled = false;
-          addBtn.textContent = '+ Add Model';
-        }
-      }
-    };
-  }
-
-  document.querySelectorAll('[data-delete-inventory-model]').forEach((btn) => {
-    btn.onclick = async () => {
-      const modelId = btn.dataset.deleteInventoryModel;
-      if (!modelId) return;
-      try {
-        const res = await fetch(`${apiBase}/api/providers/${encodeURIComponent(provId)}/models?model=${encodeURIComponent(modelId)}`, {
-          method: 'DELETE',
-          headers: getHeaders()
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || `${res.status} ${res.statusText}`);
-        const prev = providerFetchedModelsCache.get(provId.toLowerCase()) || [];
-        if (prev.length > 0) {
-          providerFetchedModelsCache.set(provId.toLowerCase(), prev.filter((m) => m !== modelId));
-        }
-        showToast(`Removed "${modelId}" from internal inventory`, 'info');
-        await renderProviderDetail(provId);
-      } catch (err) {
-        showToast(`Delete failed: ${err.message}`, 'error');
-      }
-    };
-  });
-
-  const addProvAliasBtn = document.querySelector('#btn-add-provider-alias');
-  if (addProvAliasBtn) {
-    addProvAliasBtn.onclick = () => {
-      openCreateAliasModal('', `${provId}/`, 1);
-    };
-  }
-
-  const batchAliasBtn = document.querySelector('#btn-batch-provider-alias');
-  if (batchAliasBtn) {
-    batchAliasBtn.onclick = () => {
-      openBatchAliasModal(provId);
-    };
-  }
-
-  // Inventory selection + Add Selected
-  const invCheckboxes = Array.from(document.querySelectorAll('.inv-model-select'));
-  const invSelectAll = document.querySelector('#inv-select-all');
-  const addSelectedBtn = document.querySelector('#btn-add-selected-aliases');
-  const selectedCountEl = document.querySelector('#inv-selected-count');
-
-  const updateSelectedState = () => {
-    const selected = invCheckboxes.filter((cb) => cb.checked).map((cb) => cb.dataset.invModel);
-    if (selectedCountEl) selectedCountEl.textContent = String(selected.length);
-    if (addSelectedBtn) addSelectedBtn.disabled = selected.length === 0;
-    if (invSelectAll && invCheckboxes.length > 0) {
-      invSelectAll.checked = selected.length === invCheckboxes.length;
-    }
-    return selected;
+  const removeModels = async (models) => {
+    const confirmed = await showConfirmModal({
+      title: models.length === 1 ? 'Remove model' : `Remove ${models.length} models`,
+      kicker: meta.name,
+      message: `This removes ${models.length === 1 ? models[0] : `${models.length} models`} from the inventory. Published aliases are kept, and fetching models can bring upstream models back.`,
+      confirmText: 'Remove',
+      danger: true
+    });
+    if (!confirmed) return;
+    const removed = new Set();
+    // One at a time: the backend rewrites the whole stored inventory on each delete.
+    await applyBatch(models, async (model) => {
+      await request(`/api/providers/${encodeURIComponent(provId)}/models?model=${encodeURIComponent(model)}`, { method: 'DELETE' });
+      removed.add(model);
+      state.modelSelected.delete(model);
+      const cached = providerFetchedModelsCache.get(provId.toLowerCase()) || [];
+      providerFetchedModelsCache.set(provId.toLowerCase(), cached.filter((m) => !removed.has(m)));
+    }, `Removed ${plural(models.length, 'model')}`, 1);
   };
 
-  invCheckboxes.forEach((cb) => {
-    cb.onchange = updateSelectedState;
-  });
-  if (invSelectAll) {
-    invSelectAll.onchange = () => {
-      invCheckboxes.forEach((cb) => { cb.checked = invSelectAll.checked; });
-      updateSelectedState();
+  document.querySelector('#btn-add-provider-alias').onclick = () => openCreateAliasModal('', `${provId}/`, 1);
+  document.querySelector('#btn-batch-provider-alias').onclick = () => openBatchAliasModal(provId);
+
+  const runModelTest = async (key) => {
+    const isAlias = key.startsWith('alias:');
+    const target = key.slice(key.indexOf(':') + 1);
+    const show = (tone, label, title = '') => {
+      state.tests.set(key, { tone, label, title });
+      const btn = document.querySelector(`[data-test-key="${CSS.escape(key)}"]`);
+      if (!btn) return;
+      btn.className = `dense-btn ${tone}`;
+      btn.textContent = label;
+      btn.title = title;
     };
-  }
-  if (addSelectedBtn) {
-    addSelectedBtn.onclick = () => {
-      const selected = updateSelectedState();
-      if (selected.length > 0) {
-        openBatchAliasModal(provId, selected);
+    show('testing', 'Testing...');
+    const start = Date.now();
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 30000);
+    try {
+      const res = await fetch(isAlias
+        ? `${apiBase}/api/model-aliases/${encodeURIComponent(target)}/test?live=true`
+        : `${apiBase}/api/providers/${encodeURIComponent(provId)}/test-model`, {
+        method: 'POST',
+        headers: { ...getHeaders(), 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        ...(isAlias ? {} : { body: JSON.stringify({ model: target, prompt: 'ping' }) })
+      });
+      const latency = Date.now() - start;
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.status === 'ok') {
+        show('ok', `${data.latencyMs || latency}ms`, data.reply ? `Reply: ${data.reply}` : (data.message || 'Model responded'));
+      } else {
+        const reason = data.error?.message || data.error || data.message || res.statusText;
+        show('error', `Error ${data.statusCode || res.status}`, typeof reason === 'string' ? reason : JSON.stringify(reason));
       }
-    };
-  }
+    } catch (err) {
+      const timedOut = err.name === 'AbortError';
+      show('error', timedOut ? 'Timed out' : 'No connection', timedOut ? 'No reply after 30 seconds' : err.message);
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  };
+  const copyValue = async (value) => {
+    try {
+      await copyText(value);
+      showToast(`Copied ${value}`, 'success');
+    } catch (err) {
+      showToast(`Copy failed: ${err.message}`, 'error');
+    }
+  };
 
-  document.querySelectorAll('[data-quick-alias]').forEach((btn) => {
-    btn.onclick = () => {
-      const model = btn.dataset.quickAlias;
-      openCreateAliasModal('', `${provId}/${model}`, 1);
+  if (modelList) {
+    modelList.onchange = (event) => {
+      const model = event.target.dataset.selectModel;
+      if (!model) return;
+      if (event.target.checked) state.modelSelected.add(model); else state.modelSelected.delete(model);
+      syncModelSelection();
     };
-  });
-
-  // Live Model Alias Testing (for published aliases in provider view)
-  document.querySelectorAll('[data-test-alias]').forEach((btn) => {
-    btn.onclick = async () => {
-      const alias = btn.dataset.testAlias;
-      btn.className = 'model-test-btn testing';
-      btn.textContent = 'Testing...';
-      const start = Date.now();
-      try {
-        const res = await fetch(`${apiBase}/api/model-aliases/${encodeURIComponent(alias)}/test?live=true`, {
-          method: 'POST',
-          headers: getHeaders()
-        });
-        const latency = Date.now() - start;
-        const data = await res.json().catch(() => ({}));
-        if (res.ok && data.status === 'ok') {
-          btn.className = 'model-test-btn ok';
-          btn.textContent = `OK (${data.latencyMs || latency}ms)`;
-          btn.title = data.reply ? `Reply: ${data.reply}` : (data.message || 'Alias tested live');
-        } else {
-          btn.className = 'model-test-btn error';
-          btn.textContent = data.statusCode ? `Err: ${data.statusCode}` : `Err: ${res.status}`;
-          btn.title = data.error || data.message || res.statusText;
-        }
-      } catch (err) {
-        btn.className = 'model-test-btn error';
-        btn.textContent = 'Net Err';
-        btn.title = err.message;
+    modelList.onclick = (event) => {
+      const testBtn = event.target.closest('[data-test-key]');
+      if (testBtn) {
+        if (!testBtn.classList.contains('testing')) runModelTest(testBtn.dataset.testKey);
+        return;
       }
-    };
-  });
-
-  // Live Model Testing via Dedicated Admin Provider Endpoint
-  document.querySelectorAll('[data-test-model]').forEach((btn) => {
-    btn.onclick = async () => {
-      const modelId = btn.dataset.testModel;
-      btn.className = 'model-test-btn testing';
-      btn.textContent = 'Testing...';
-      const start = Date.now();
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 30000);
-      try {
-        const res = await fetch(`${apiBase}/api/providers/${encodeURIComponent(provId)}/test-model`, {
-          method: 'POST',
-          headers: { ...getHeaders(), 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            model: modelId,
-            prompt: 'ping'
-          })
-        });
-        const latency = Date.now() - start;
-        const data = await res.json().catch(() => ({}));
-        if (res.ok && data.status === 'ok') {
-          btn.className = 'model-test-btn ok';
-          btn.textContent = `OK (${data.latencyMs || latency}ms)`;
-          btn.title = data.reply ? `Reply: ${data.reply}` : 'Model responded successfully';
-        } else {
-          btn.className = 'model-test-btn error';
-          btn.textContent = data.statusCode ? `Err: ${data.statusCode}` : `Err: ${res.status}`;
-          btn.title = data.error || data.message || res.statusText;
-        }
-      } catch (err) {
-        btn.className = 'model-test-btn error';
-        btn.textContent = err.name === 'AbortError' ? 'Timeout' : 'Network Err';
-        btn.title = err.name === 'AbortError' ? 'Model test timed out after 30 seconds' : err.message;
-      } finally {
-        clearTimeout(timeoutId);
+      const publishBtn = event.target.closest('[data-quick-alias]');
+      if (publishBtn) {
+        openCreateAliasModal('', `${provId}/${publishBtn.dataset.quickAlias}`, 1);
+        return;
       }
+      const menuBtn = event.target.closest('[data-model-menu]');
+      if (!menuBtn) return;
+      const row = modelRows.find((r) => r.model === menuBtn.dataset.modelMenu);
+      openRowMenu(menuBtn, [
+        ...row.aliases.map((a) => ({ label: `Copy alias ${a.alias}`, run: () => copyValue(a.alias) })),
+        { label: 'Copy upstream model ID', run: () => copyValue(row.model) },
+        ...row.aliases.slice(1).filter((a) => a.active).map((a) => ({ label: `Test alias ${a.alias}`, run: async () => {
+          await runModelTest(`alias:${a.alias}`);
+          const result = state.tests.get(`alias:${a.alias}`);
+          showToast(`${a.alias}: ${result.label}`, result.tone === 'ok' ? 'success' : 'error');
+        } })),
+        row.aliases.length > 0 && { label: 'Publish another alias', run: () => openCreateAliasModal('', `${provId}/${row.model}`, 1) },
+        row.inInventory && { label: 'Remove from inventory', danger: true, run: () => removeModels([row.model]) }
+      ]);
     };
-  });
-
-  // Copy Model ID
-  document.querySelectorAll('[data-copy-text]').forEach((btn) => {
-    btn.onclick = async () => {
-      await copyText(btn.dataset.copyText);
-      const prev = btn.textContent;
-      btn.textContent = 'Copied!';
-      setTimeout(() => { btn.textContent = prev; }, 1200);
+    document.querySelector('#model-search').oninput = (event) => { state.modelQuery = event.target.value; renderModelRows(); };
+    document.querySelectorAll('[data-model-filter]').forEach((btn) => {
+      btn.onclick = () => {
+        state.modelFilter = btn.dataset.modelFilter;
+        document.querySelectorAll('[data-model-filter]').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+        renderModelRows();
+      };
+    });
+    document.querySelector('#inv-select-all').onchange = (event) => {
+      filterProviderModels(modelRows, state).forEach((row) => {
+        if (event.target.checked) state.modelSelected.add(row.model); else state.modelSelected.delete(row.model);
+      });
+      renderModelRows();
     };
-  });
-
-  // Bulk Proxy Action Handlers
-  const applyBulkBtn = document.querySelector('#btn-apply-bulk-proxy');
-  const bulkSelect = document.querySelector('#bulk-apply-proxy-select');
-  if (applyBulkBtn && bulkSelect) {
-    applyBulkBtn.onclick = async () => {
-      const poolId = bulkSelect.value;
-      applyBulkBtn.disabled = true;
-      try {
-        await Promise.all(conns.map((c) => fetch(`${apiBase}/api/providers/${c.id}`, {
-          method: 'PUT',
-          headers: { ...getHeaders(), 'Content-Type': 'application/json' },
-          body: JSON.stringify({ proxyPoolId: poolId === '__none__' ? null : poolId })
-        })));
-        showToast(`Bulk proxy assigned to all ${conns.length} accounts!`, 'success');
-        await renderProviderDetail(provId);
-      } catch (e) {
-        showToast(`Bulk proxy update failed: ${e.message}`, 'error');
-      }
-    };
-  }
-
-  const distributeBtn = document.querySelector('#btn-distribute-proxies');
-  if (distributeBtn) {
-    distributeBtn.onclick = async () => {
-      const poolPayload = await request('/api/proxy-pools').catch(() => ({ proxyPools: [] }));
-      const activePools = (poolPayload.proxyPools || []).filter(isItemActive);
-      if (activePools.length === 0) return showToast('No active proxy pools available. Deploy or add a proxy in Pools (07) first.', 'error');
-      distributeBtn.disabled = true;
-      try {
-        await Promise.all(conns.map((c, i) => {
-          const poolId = activePools[i % activePools.length].id;
-          return fetch(`${apiBase}/api/providers/${c.id}`, {
-            method: 'PUT',
-            headers: { ...getHeaders(), 'Content-Type': 'application/json' },
-            body: JSON.stringify({ proxyPoolId: poolId })
-          });
-        }));
-        showToast(`Distributed accounts across ${activePools.length} proxy pools!`, 'success');
-        await renderProviderDetail(provId);
-      } catch (e) {
-        showToast(`Distribute failed: ${e.message}`, 'error');
-      }
-    };
-  }
-
-  const resetAllProxiesBtn = document.querySelector('#btn-reset-all-proxies');
-  if (resetAllProxiesBtn) {
-    resetAllProxiesBtn.onclick = async () => {
-      resetAllProxiesBtn.disabled = true;
-      try {
-        await Promise.all(conns.map((c) => fetch(`${apiBase}/api/providers/${c.id}`, {
-          method: 'PUT',
-          headers: { ...getHeaders(), 'Content-Type': 'application/json' },
-          body: JSON.stringify({ proxyPoolId: null })
-        })));
-        showToast('All accounts reset to Direct connection', 'info');
-        await renderProviderDetail(provId);
-      } catch (e) {
-        showToast(`Reset failed: ${e.message}`, 'error');
-      }
-    };
+    document.querySelector('#btn-add-selected-aliases').onclick = () => openBatchAliasModal(provId, Array.from(state.modelSelected));
+    document.querySelector('#btn-remove-selected-models').onclick = () => removeModels(modelRows.filter((r) => r.inInventory && state.modelSelected.has(r.model)).map((r) => r.model));
+    document.querySelector('#btn-clear-selected-models').onclick = () => { state.modelSelected.clear(); renderModelRows(); };
+    renderModelRows();
   }
 
   // Per-Provider Routing Strategy Selector Listener (Fallback vs Round-Robin with Sticky Limit)
@@ -3976,7 +4165,7 @@ function bindProviderDetailActions(provId, conns, meta, activePrefix = '', accou
         });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         showToast(`Provider proxy mode saved: ${mode}`, 'success');
-        await renderProviderDetail(provId);
+        await refresh();
       } catch (err) {
         showToast(`Provider proxy update failed: ${err.message}`, 'error');
       } finally {
@@ -4078,37 +4267,6 @@ function bindProviderDetailActions(provId, conns, meta, activePrefix = '', accou
       }
     };
   }
-  // Delete Custom Model Action
-  document.querySelectorAll('[data-delete-custom-model]').forEach((btn) => {
-    btn.onclick = async () => {
-      const modelId = btn.dataset.deleteCustomModel;
-      const confirmed = await showConfirmModal({
-        title: 'Delete Custom Model',
-        kicker: `DELETE / ${meta.name.toUpperCase()}`,
-        message: `Are you sure you want to remove custom model "${modelId}" from ${meta.name}?`,
-        confirmText: 'Delete Model',
-        danger: true
-      });
-      if (!confirmed) return;
-      try {
-        const res = await fetch(`${apiBase}/api/custom-models`, {
-          method: 'DELETE',
-          headers: { ...headers, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ provider: provId, providerAlias: meta.alias || provId, id: modelId, type: 'llm' })
-        });
-        const resText = await res.text();
-        let resData = {};
-        try { resData = JSON.parse(resText); } catch {}
-        if (!res.ok) throw new Error(resData.error || resText || `${res.status} ${res.statusText}`);
-        showToast(`Model "${modelId}" removed`, 'info');
-        await renderProviderDetail(provId);
-      } catch (err) {
-        showToast(`Failed to delete custom model: ${err.message}`, 'error');
-      } finally {
-        btn.disabled = false;
-      }
-    };
-  });
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -6365,12 +6523,13 @@ function renderCombos(payload) {
         <tbody>
           ${rows.map((item) => {
             const models = parseComboModels(item.models);
+            const aliasRecord = findComboAliasRecord(payload.modelAliasRecords, item.name);
             const strategyClass = item.strategy === 'fallback' ? 'active' : item.strategy === 'round-robin' ? 'purple' : 'active';
             return `
               <tr>
                 <td><span class="table-badge ${strategyClass}">${escapeHtml((item.strategy || 'fallback').toUpperCase())}</span></td>
                 <td><strong style="color:var(--text-bright); font-size:12px;">${escapeHtml(item.name)}</strong></td>
-                <td><code class="model-id-code" style="color:var(--lime);">${escapeHtml(Object.entries(comboAliases).find(([, target]) => target === `combo:${item.name}`)?.[0] || 'not published')}</code></td>
+                <td><code class="model-id-code" style="color:var(--lime);">${escapeHtml(aliasRecord?.alias || Object.entries(comboAliases).find(([, target]) => target === `combo:${item.name}`)?.[0] || 'not published')}</code>${String(aliasRecord?.systemPrompt || '').trim() ? ' <span class="table-badge active" title="A system prompt is injected into every request">System prompt</span>' : ''}</td>
                 <td>
                   <div style="display:flex; align-items:center; flex-wrap:wrap; gap:4px;">
                     ${models.map((m, idx) => `
@@ -7314,6 +7473,7 @@ function renderAliases(payload) {
                     <div style="display:flex; align-items:center; gap:6px;">
                       <code class="model-id-code" style="color:var(--text-bright); font-size:11px; font-weight:600;">${escapeHtml(alias)}</code>
                       <button class="model-copy-btn" data-copy-text="${escapeHtml(alias)}" title="Copy alias identifier" style="font-size:11px; padding:2px;">&boxbox;</button>
+                      ${String(record?.systemPrompt || '').trim() ? '<span class="table-badge active" title="A system prompt is injected into every request">System prompt</span>' : ''}
                     </div>
                   </td>
                   <td>
@@ -7476,7 +7636,7 @@ function renderModelLabs(payload = {}) {
         <span class="material-symbols-outlined">${hasCustomPrompt ? 'auto_awesome' : 'neurology'}</span>
         <span>
           <strong>${escapeHtml(model.id)}${hasCustomPrompt ? ' <span class="table-badge active" style="font-size:9px; padding:1px 6px; margin-left:4px;">SYS</span>' : ''}</strong>
-          <small>${escapeHtml(target)}</small>
+          <small title="${escapeHtml(target)}">${escapeHtml(target)}</small>
         </span>
         <span class="material-symbols-outlined mlab-model-check">${model.id === labsSelectedModel ? 'check_circle' : 'radio_button_unchecked'}</span>
       </button>
@@ -7827,7 +7987,7 @@ function renderModelLabs(payload = {}) {
 
           <div class="mlab-picker-chips" id="labs-provider-chips">
             <button type="button" class="mlab-chip active" data-chip-provider="all">All (${models.length})</button>
-            ${Array.from(providerGroups.entries()).map(([prov, list]) => `<button type="button" class="mlab-chip" data-chip-provider="${escapeHtml(prov.toLowerCase())}">${escapeHtml(prov.toUpperCase())} (${list.length})</button>`).join('')}
+            ${Array.from(providerGroups.entries()).map(([prov, list]) => `<button type="button" class="mlab-chip" data-chip-provider="${escapeHtml(prov.toLowerCase())}">${escapeHtml(prov)} (${list.length})</button>`).join('')}
           </div>
 
           <!-- Provider step (kept for test compatibility) -->
@@ -8244,23 +8404,9 @@ function bindModelLabs(payload = {}) {
   });
   [systemPromptInput, compareInput, compareA, compareB].forEach(bindPlainTextPaste);
 
-  const pasteIntoField = async (field) => {
-    if (!field || !navigator.clipboard?.readText) {
-      showToast('Clipboard read is unavailable in this browser', 'error');
-      return;
-    }
-    try {
-      const text = await navigator.clipboard.readText();
-      if (!text) return;
-      const start = field.selectionStart ?? field.value.length;
-      const end = field.selectionEnd ?? start;
-      field.focus();
-      field.setRangeText(text, start, end, 'end');
-      field.dispatchEvent(new Event('input', { bubbles: true }));
-    } catch {
-      showToast('Clipboard permission was denied. Use Ctrl+V after focusing the field.', 'error');
-    }
-  };
+  attachPromptTools(systemPromptInput, document.querySelector('#labs-tune-panel .mlab-tune-actions'));
+  attachPromptTools(studioPromptInput);
+  attachPromptTools(compareB);
   document.querySelectorAll('[data-labs-paste]').forEach((button) => button.addEventListener('click', () => {
     pasteIntoField(document.querySelector(button.dataset.labsPaste));
   }));
@@ -10097,7 +10243,7 @@ let activeRenderSeq = 0;
 
 function captureScrollAnchor(anchorEl) {
   const scrollY = window.scrollY;
-  const bar = anchorEl?.closest?.('.aliases-pagination-bar, .authlogs-pagination-bar, .provider-accounts-pagination') || anchorEl || null;
+  const bar = anchorEl?.closest?.('.aliases-pagination-bar, .authlogs-pagination-bar') || anchorEl || null;
   const oldTop = bar ? bar.getBoundingClientRect().top : null;
   const active = document.activeElement;
   const focusedId = active?.id ? active.id : '';
@@ -10157,7 +10303,7 @@ async function renderView(name, options = {}) {
         },
         orchestrator: async () => {
           const [combos, aliases] = await Promise.all([request('/api/combos'), request('/api/model-aliases').catch(() => ({ aliases: {} }))]);
-          return { ...combos, modelAliases: aliases.aliases || {} };
+          return { ...combos, modelAliases: aliases.aliases || {}, modelAliasRecords: aliases.records || [] };
         },
         keys: () => request(getKeysRequestPath()),
         'account-types': async () => {
@@ -11302,6 +11448,14 @@ function comboBuilderForm(combo = {}, isNew = false, allActiveModels = [], provi
           </div>
         </div>
 
+        <div class="prov-flow-card">
+          ${systemPromptFieldsMarkup(combo.aliasRecord, {
+            canEdit: isNew || combo.aliasLoaded !== false,
+            placeholder: 'Write, paste, or drop a .md / .txt file. Added to every request that uses this combo.',
+            note: 'Applies to every model in the pipeline. Prompts saved on the member aliases are never used here.'
+          })}
+        </div>
+
         <!-- RAW JSON SURFACE -->
         <div id="combo-raw-surface" class="hidden">
           <label>
@@ -11329,6 +11483,7 @@ function setupComboBuilderInteractions(combo = {}, isNew = false, closeModal = (
   try { availableAliases = JSON.parse(form.dataset.availableAliases || '[]'); } catch {}
 
   let pipeline = parseComboModels(combo.models);
+  const readSystemPrompt = bindSystemPromptFields(form);
 
   function syncToRawJson() {
     form.querySelector('#combo-raw-json').value = JSON.stringify(pipeline, null, 2);
@@ -11556,6 +11711,13 @@ function setupComboBuilderInteractions(combo = {}, isNew = false, closeModal = (
     const strategy = form.querySelector('#combo-strategy-select').value;
     const publicAlias = form.querySelector('#combo-public-alias-input').value.trim();
     const body = { name: comboName, strategy, models: JSON.stringify(finalModels) };
+    let promptFields;
+    try {
+      promptFields = readSystemPrompt();
+    } catch (err) {
+      form.querySelector('.form-error').textContent = err.message;
+      return;
+    }
 
     isSavingCombo = true;
     setBusy(true);
@@ -11575,7 +11737,8 @@ function setupComboBuilderInteractions(combo = {}, isNew = false, closeModal = (
             comboName,
             strategy,
             members: finalModels,
-            isActive: 1
+            isActive: 1,
+            ...promptFields
           })
         });
         const resData = await response.json().catch(() => ({}));
@@ -11592,7 +11755,7 @@ function setupComboBuilderInteractions(combo = {}, isNew = false, closeModal = (
         const aliasResponse = await fetch(`${apiBase}/api/model-aliases/${encodeURIComponent(publicAlias)}`, {
           method: 'PUT',
           headers: { ...getHeaders(), 'Content-Type': 'application/json' },
-          body: JSON.stringify({ alias: publicAlias, target: `combo:${comboName}` })
+          body: JSON.stringify({ alias: publicAlias, target: `combo:${comboName}`, ...promptFields })
         });
         const aliasData = await aliasResponse.json().catch(() => ({}));
         if (!aliasResponse.ok) throw new Error(aliasData.error || `${aliasResponse.status} ${aliasResponse.statusText}`);
@@ -11648,8 +11811,10 @@ function openCreateComboModal(comboId = null) {
       if (found) {
         combo = found;
         isNew = false;
-        const alias = Object.entries(comboAliases).find(([, target]) => target === `combo:${found.name}`);
-        if (alias) combo.publicAlias = alias[0];
+        combo.aliasLoaded = Array.isArray(aliasPayload.records);
+        combo.aliasRecord = findComboAliasRecord(aliasPayload.records, found.name);
+        const alias = combo.aliasRecord?.alias || Object.entries(comboAliases).find(([, target]) => target === `combo:${found.name}`)?.[0];
+        if (alias) combo.publicAlias = alias;
       }
     }
 
@@ -11780,6 +11945,9 @@ async function openCreateAliasModal(editAlias = '', editTarget = '', editActive 
   document.querySelector('#alias-modal-overlay')?.remove();
 
   const isEdit = Boolean(editAlias);
+  const editRecord = isEdit ? publishedAliasRecords.find((record) => record?.alias === editAlias) : null;
+  // If the stored record failed to load, saving must not blank its system prompt.
+  const canEditPrompt = !isEdit || Boolean(editRecord);
   const initialCaps = Array.isArray(editCapabilities) ? editCapabilities : [];
   const capPresets = ['chat', 'vision', 'tools', 'reasoning', 'search', 'audio', 'image'];
   const initialActive = Number(editActive) !== 0 ? 1 : 0;
@@ -11898,6 +12066,9 @@ async function openCreateAliasModal(editAlias = '', editTarget = '', editActive 
               </div>
               <input name="capabilities" id="alias-capabilities-input" class="alias-modal-input" value="${escapeHtml(initialCaps.join(', '))}" placeholder="chat, vision, tools" />
             </div>
+
+            ${systemPromptFieldsMarkup(editRecord, { canEdit: canEditPrompt, placeholder: 'Write, paste, or drop a .md / .txt file. Added to every request that uses this alias.' })}
+            ${isEdit ? '' : '<p class="alias-field-note">Administrator keys can use a new alias right away. For other keys, allow it in Account Types, Manage Models.</p>'}
           </div>
         </div>
       </div>
@@ -11971,6 +12142,8 @@ async function openCreateAliasModal(editAlias = '', editTarget = '', editActive 
   const datalist = form.querySelector('#alias-models-datalist');
   const routePreview = form.querySelector('#alias-route-preview');
   const countBadge = form.querySelector('#alias-model-count-badge');
+
+  const readSystemPrompt = bindSystemPromptFields(form);
 
   const syncRoutePreview = () => {
     if (!routePreview) return;
@@ -12375,7 +12548,8 @@ async function openCreateAliasModal(editAlias = '', editTarget = '', editActive 
           upstreamModel: upstream,
           connectionId: values.connectionId || null,
           capabilities: values.capabilities.split(',').map((item) => item.trim()).filter(Boolean),
-          isActive: Number(values.isActive)
+          isActive: Number(values.isActive),
+          ...readSystemPrompt()
         })
       });
       const payload = await response.json().catch(() => ({}));
@@ -13478,7 +13652,7 @@ function bindSettings() {
           const confirmed = await showConfirmModal({
             title: 'Restore Full Database',
             kicker: 'DATABASE RESTORE',
-            message: 'Restoring this backup will replace all active provider connections, API keys, proxy pools, combos, and custom models with the data from this backup file. Do you want to proceed?',
+            message: 'Restoring this backup will replace all active provider connections, API keys, account type settings, proxy pools, combos, and custom models with the data from this backup file. Do you want to proceed?',
             confirmText: 'Restore Database',
             danger: true
           });
@@ -13499,6 +13673,15 @@ function bindSettings() {
           try { data = JSON.parse(resText); } catch {}
           if (!res.ok) throw new Error(data.error || resText || `${res.status} ${res.statusText}`);
 
+          const skippedKeys = data.summary?.apiKeysSkipped || [];
+          if (skippedKeys.length) {
+            if (dbStatusEl) {
+              dbStatusEl.style.color = 'var(--danger-text)';
+              dbStatusEl.textContent = `Database restored, but ${skippedKeys.length} API key(s) could not be recovered because this older backup only contains their first 12 characters. Create them again: ${skippedKeys.join(', ')}`;
+            }
+            showToast(`Database restored. ${skippedKeys.length} API key(s) must be created again.`, 'error');
+            return;
+          }
           showToast('Database restored successfully! Reloading...', 'success');
           setTimeout(() => window.location.reload(), 1000);
         } catch (err) {
