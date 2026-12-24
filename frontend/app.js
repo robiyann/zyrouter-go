@@ -105,7 +105,19 @@ const headers = new Proxy({}, {
   get: (_, key) => getHeaders()[key],
 });
 
-const request = (path, options = {}) => fetch(`${apiBase}${path}`, {
+const isHtmlResponse = (response) => (response.headers.get('content-type') || '').includes('text/html');
+
+// A reverse proxy answers 429 with an HTML page before the router sees the
+// request, so sending it again is safe for every method.
+async function fetchThroughProxy(url, options) {
+  for (let attempt = 0; ; attempt += 1) {
+    const response = await fetch(url, options);
+    if (response.status !== 429 || !isHtmlResponse(response) || attempt >= 3) return response;
+    await new Promise((resolve) => setTimeout(resolve, 700 * 2 ** attempt));
+  }
+}
+
+const request = (path, options = {}) => fetchThroughProxy(`${apiBase}${path}`, {
   ...options,
   headers: { ...getHeaders(), ...(options.headers || {}) },
   credentials: 'same-origin'
@@ -119,7 +131,11 @@ const request = (path, options = {}) => fetch(`${apiBase}${path}`, {
   }
   if (!response.ok) {
     let errorMsg = '';
-    if (typeof payload.error === 'string') {
+    if (isHtmlResponse(response)) {
+      errorMsg = response.status === 429
+        ? 'Too many requests at once. Wait a few seconds, then try again.'
+        : `The server did not answer correctly (HTTP ${response.status}). Try again.`;
+    } else if (typeof payload.error === 'string') {
       errorMsg = payload.error;
     } else if (payload.error && typeof payload.error.message === 'string') {
       errorMsg = payload.error.message;
@@ -2620,16 +2636,19 @@ async function fetchAllProviderConnections(provId) {
   return Array.from(byId.values());
 }
 
-// Runs fn over items with bounded concurrency and returns the errors.
-async function runBatch(items, fn, concurrency = 6) {
-  const queue = [...items];
-  const errors = [];
-  await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
-    while (queue.length > 0) {
-      try { await fn(queue.shift()); } catch (err) { errors.push(err); }
-    }
-  }));
-  return errors;
+const postJSON = (path, body) => request(path, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body)
+});
+
+// Sends a list to a bulk endpoint, split only where the endpoint has a limit.
+async function postInChunks(items, path, toBody, size = 1000) {
+  const responses = [];
+  for (let i = 0; i < items.length; i += size) {
+    responses.push(await postJSON(path, toBody(items.slice(i, i + size))));
+  }
+  return responses;
 }
 
 // Keeps the end of long IDs visible, since that is usually the part that differs.
@@ -3356,6 +3375,7 @@ function openBatchAliasModal(provId, preselectedModels = null) {
     const publishBatchItems = async (items, prevPublishedCount) => {
       let publishedCount = prevPublishedCount;
       const conflicts = [];
+      const valid = [];
       const seenBatchLower = new Set();
 
       for (const item of items) {
@@ -3375,33 +3395,27 @@ function openBatchAliasModal(provId, preselectedModels = null) {
         }
 
         seenBatchLower.add(lower);
+        valid.push({ alias: cleanAlias, upstream: cleanUpstream });
+      }
+
+      if (valid.length > 0) {
+        const targetOf = (item) => `${provId}/${item.upstream}`;
         try {
-          const res = await fetch(`${apiBase}/api/model-aliases`, {
-            method: 'POST',
-            headers: { ...headers, 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              alias: cleanAlias,
-              target: `${provId}/${cleanUpstream}`
-            })
-          });
-          if (res.ok) {
+          const responses = await postInChunks(valid, '/api/model-aliases/bulk-create', (part) => ({
+            aliases: part.map((item) => ({ alias: item.alias, target: targetOf(item) }))
+          }));
+          const reasons = new Map(responses.flatMap((res) => res.errors || []).map((err) => [err.id, err.error]));
+          valid.forEach((item) => {
+            if (reasons.has(item.alias)) {
+              conflicts.push({ ...item, reason: reasons.get(item.alias) });
+              return;
+            }
             publishedCount++;
-            getProviderDetailState(provId).modelSelected.delete(cleanUpstream);
-            existingAliasMap.set(lower, `${provId}/${cleanUpstream}`);
-          } else {
-            const errBody = await res.json().catch(() => ({}));
-            conflicts.push({
-              alias: cleanAlias,
-              upstream: cleanUpstream,
-              reason: errBody.error || errBody.message || `HTTP ${res.status}`
-            });
-          }
-        } catch (err) {
-          conflicts.push({
-            alias: cleanAlias,
-            upstream: cleanUpstream,
-            reason: err.message
+            getProviderDetailState(provId).modelSelected.delete(item.upstream);
+            existingAliasMap.set(item.alias.toLowerCase(), targetOf(item));
           });
+        } catch (err) {
+          valid.forEach((item) => conflicts.push({ ...item, reason: err.message }));
         }
       }
 
@@ -3501,18 +3515,18 @@ function openBatchAliasModal(provId, preselectedModels = null) {
 
 function bindProviderDetailActions(provId, conns, meta, { modelRows, proxyPools, state }) {
   const refresh = () => renderProviderDetail(provId, { keepContent: true });
-  const updateConn = (id, body) => request(`/api/providers/${encodeURIComponent(id)}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body)
-  });
-  // Applies fn to every item, reports partial failures, then reloads.
-  const applyBatch = async (items, fn, successText, concurrency) => {
-    const errors = await runBatch(items, fn, concurrency);
-    if (errors.length > 0) showToast(`${errors.length} of ${items.length} failed: ${errors[0].message}`, 'error');
-    else if (successText) showToast(successText, 'success');
+  // Runs one bulk change, reports the result, then reloads.
+  const applyChange = async (change, successText) => {
+    try {
+      await change();
+      if (successText) showToast(successText, 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
     await refresh();
   };
+  const updateConns = (updates, successText) => applyChange(
+    () => postInChunks(updates, '/api/providers/bulk-update', (part) => ({ updates: part })), successText);
   const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 
   const connList = document.querySelector('#prov-conn-list');
@@ -3638,13 +3652,13 @@ function bindProviderDetailActions(provId, conns, meta, { modelRows, proxyPools,
       triggerBtn.textContent = 'Checking...';
     }
     try {
-      const res = await fetch(`${apiBase}/api/providers/${encodeURIComponent(provId)}/health-check`, {
-        method: 'POST',
-        headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ connectionIds: connectionIds || [], probes: 2, delayMs: 700 })
-      });
-      const payload = await res.json();
-      if (!res.ok) throw new Error(payload.error || 'Health check gagal');
+      // Checks are slow, so large lists are split to stay below proxy timeouts.
+      const ids = connectionIds?.length ? connectionIds : conns.map((c) => c.id);
+      const parts = await postInChunks(ids, `/api/providers/${encodeURIComponent(provId)}/health-check`, (part) => ({ connectionIds: part, probes: 2, delayMs: 700 }), 20);
+      const payload = { probes: parts[0]?.probes, results: parts.flatMap((part) => part.results || []), summary: {} };
+      parts.forEach((part) => Object.entries(part.summary || {}).forEach(([name, count]) => {
+        payload.summary[name] = (payload.summary[name] || 0) + count;
+      }));
       applyHealthResults(payload, isBatch);
     } catch (err) {
       showToast(err.message, 'error');
@@ -3808,14 +3822,14 @@ function bindProviderDetailActions(provId, conns, meta, { modelRows, proxyPools,
       danger: true
     });
     if (!confirmed) return;
-    await applyBatch(ids, (id) => request(`/api/providers/${encodeURIComponent(id)}`, { method: 'DELETE' }), `Deleted ${plural(ids.length, 'account')}`);
+    await applyChange(() => postJSON(`/api/providers/${encodeURIComponent(provId)}/connections/bulk-delete`, { connectionIds: ids }), `Deleted ${plural(ids.length, 'account')}`);
   };
   // Rewrites every priority that differs from its new position, so ties and gaps cannot scramble the order.
   const moveConn = async (from, to) => {
     const order = [...conns];
     order.splice(to, 0, ...order.splice(from, 1));
     const changed = order.map((conn, i) => ({ conn, priority: i + 1 })).filter(({ conn, priority }) => conn.priority !== priority);
-    await applyBatch(changed, ({ conn, priority }) => updateConn(conn.id, { priority }), '');
+    await updateConns(changed.map(({ conn, priority }) => ({ id: conn.id, priority })), '');
   };
 
   if (connList) {
@@ -3832,7 +3846,7 @@ function bindProviderDetailActions(provId, conns, meta, { modelRows, proxyPools,
         if (toggle.getAttribute('aria-busy') === 'true') return;
         toggle.setAttribute('aria-busy', 'true');
         const enable = toggle.getAttribute('aria-checked') !== 'true';
-        await applyBatch([toggle.dataset.toggleConn], (id) => updateConn(id, { isActive: enable ? 1 : 0 }), '');
+        await updateConns([{ id: toggle.dataset.toggleConn, isActive: enable }], '');
         return;
       }
       const menuBtn = event.target.closest('[data-conn-menu]');
@@ -3877,13 +3891,13 @@ function bindProviderDetailActions(provId, conns, meta, { modelRows, proxyPools,
         btn.disabled = true;
         try {
           if (action === 'enable' || action === 'disable') {
-            await applyBatch(ids, (id) => updateConn(id, { isActive: action === 'enable' ? 1 : 0 }), `${action === 'enable' ? 'Enabled' : 'Disabled'} ${plural(ids.length, 'account')}`);
+            await updateConns(ids.map((id) => ({ id, isActive: action === 'enable' })), `${action === 'enable' ? 'Enabled' : 'Disabled'} ${plural(ids.length, 'account')}`);
           } else if (action === 'proxy') {
             const poolId = document.querySelector('#conn-bulk-proxy').value;
-            await applyBatch(ids, (id) => updateConn(id, { proxyPoolId: poolId === '__none__' ? null : poolId }), `Proxy updated for ${plural(ids.length, 'account')}`);
+            await updateConns(ids.map((id) => ({ id, proxyPoolId: poolId === '__none__' ? null : poolId })), `Proxy updated for ${plural(ids.length, 'account')}`);
           } else if (action === 'distribute') {
             const pools = proxyPools.filter(isItemActive);
-            await applyBatch(ids.map((id, i) => [id, pools[i % pools.length].id]), ([id, proxyPoolId]) => updateConn(id, { proxyPoolId }), `Spread ${plural(ids.length, 'account')} across ${pools.length} proxies`);
+            await updateConns(ids.map((id, i) => ({ id, proxyPoolId: pools[i % pools.length].id })), `Spread ${plural(ids.length, 'account')} across ${pools.length} proxies`);
           }
         } finally {
           btn.disabled = false;
@@ -3972,15 +3986,13 @@ function bindProviderDetailActions(provId, conns, meta, { modelRows, proxyPools,
       danger: true
     });
     if (!confirmed) return;
-    const removed = new Set();
-    // One at a time: the backend rewrites the whole stored inventory on each delete.
-    await applyBatch(models, async (model) => {
-      await request(`/api/providers/${encodeURIComponent(provId)}/models?model=${encodeURIComponent(model)}`, { method: 'DELETE' });
-      removed.add(model);
-      state.modelSelected.delete(model);
-      const cached = providerFetchedModelsCache.get(provId.toLowerCase()) || [];
-      providerFetchedModelsCache.set(provId.toLowerCase(), cached.filter((m) => !removed.has(m)));
-    }, `Removed ${plural(models.length, 'model')}`, 1);
+    await applyChange(async () => {
+      await postInChunks(models, `/api/providers/${encodeURIComponent(provId)}/models/bulk-delete`, (part) => ({ models: part }));
+      const removed = new Set(models);
+      models.forEach((model) => state.modelSelected.delete(model));
+      const cacheKey = provId.toLowerCase();
+      providerFetchedModelsCache.set(cacheKey, (providerFetchedModelsCache.get(cacheKey) || []).filter((m) => !removed.has(m)));
+    }, `Removed ${plural(models.length, 'model')}`);
   };
 
   document.querySelector('#btn-add-provider-alias').onclick = () => openCreateAliasModal('', `${provId}/`, 1);
@@ -5124,6 +5136,9 @@ async function openProviderModal(provId = 'antigravity') {
       form.querySelectorAll('.mode-tab').forEach((t) => t.classList.remove('active'));
       tab.classList.add('active');
       const tabName = tab.dataset.tab;
+      // A required field in a hidden tab would silently block the submit.
+      const singleKeyInput = form.querySelector('#tab-single-key-content input[name="apiKey"]');
+      if (singleKeyInput) singleKeyInput.required = tabName === 'single';
 
       if (tabName === 'zcode-device' || tabName === 'zcode-manual') {
         const isDevice = tabName === 'zcode-device';
@@ -6083,7 +6098,7 @@ async function openProviderModal(provId = 'antigravity') {
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(data.error || `${res.status} ${res.statusText}`);
-          showToast(`Imported ${tokenLines.length} Codex account(s)!`, 'success');
+          showToast(`Imported ${data.count ?? 0} of ${tokenLines.length} Codex accounts`, data.count === tokenLines.length ? 'success' : 'error');
           await finishOAuthConnect(selectedProv);
         } catch (err) {
           form.querySelector('.form-error').textContent = `Codex bulk import error: ${err.message}`;
@@ -6115,32 +6130,29 @@ async function openProviderModal(provId = 'antigravity') {
       }
 
       try {
-        for (let i = 0; i < lines.length; i++) {
-          const line = lines[i];
-          let name = `${values.name || selectedProv} #${i + 1}`;
-          let key = line;
-          if (line.includes('|')) {
-            const parts = line.split('|');
-            name = parts[0].trim();
-            key = parts[1].trim();
-          }
-          const bulkData = { apiKey: key };
+        const connections = lines.map((line, i) => {
+          const split = line.indexOf('|');
+          const bulkData = { apiKey: (split < 0 ? line : line.slice(split + 1)).trim() };
           if (selectedProv === 'mistral') {
             bulkData.providerSpecificData = { poolMode: values.poolMode || 'vibe,apikey' };
           }
-          await fetch(`${apiBase}/api/providers`, {
-            method: 'POST',
-            headers: { ...getHeaders(), 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              provider: selectedProv,
-              name,
-              authType: 'apikey',
-              priority: values.priority ? Number(values.priority) : undefined,
-              data: JSON.stringify(bulkData)
-            })
-          });
-        }
-        showToast(`Imported ${lines.length} ${selectedProv} key(s)!`, 'success');
+          return {
+            provider: selectedProv,
+            name: split < 0 ? `${values.name || selectedProv} #${i + 1}` : line.slice(0, split).trim(),
+            authType: 'apikey',
+            priority: values.priority ? Number(values.priority) : undefined,
+            data: JSON.stringify(bulkData)
+          };
+        });
+        const parts = await postInChunks(connections, '/api/providers/bulk-create', (part) => ({ connections: part }));
+        const sum = (field) => parts.reduce((total, part) => total + (part[field] || 0), 0);
+        const failures = parts.flatMap((part) => part.errors || []);
+        const summary = [
+          `Added ${sum('created')} of ${lines.length} keys`,
+          sum('skipped') ? `${sum('skipped')} already existed` : '',
+          failures.length ? `${failures.length} failed (${failures[0].id}: ${failures[0].error})` : ''
+        ].filter(Boolean).join(', ');
+        showToast(summary, failures.length ? 'error' : 'success');
         await finishOAuthConnect(selectedProv);
       } catch (err) {
         form.querySelector('.form-error').textContent = `Bulk import error: ${err.message}`;
@@ -7636,11 +7648,10 @@ function readCompletionChunk(chunk) {
 // Explains a missing or cut-off answer. Empty when the answer is complete.
 function completionNotice(result) {
   const cutOff = result.finishReason === 'length';
-  const limit = Number(result.limit || 0).toLocaleString('en-US');
-  if (result.text.trim()) return cutOff ? `The answer was cut off at the ${limit}-token output limit.` : '';
+  if (result.text.trim()) return cutOff ? 'The answer was cut off at the output limit of the provider or model. Send "continue" to get the rest.' : '';
   if (cutOff) return result.reasoning
-    ? `The model used all ${limit} output tokens on thinking and wrote no answer. Try a shorter system prompt or another model.`
-    : `The model reached the ${limit}-token output limit without writing an answer.`;
+    ? 'The model reached its output limit while thinking and wrote no answer. Try a shorter system prompt or another model.'
+    : 'The model reached its output limit without writing an answer.';
   return result.reasoning
     ? 'The model finished thinking but wrote no answer. Try again, or try another model.'
     : 'The model sent an empty response. Try again, or check Console Stream for details.';
@@ -8558,22 +8569,13 @@ function bindModelLabs(payload = {}) {
     return body;
   };
 
-  // Reasoning models can spend the whole output limit on thinking, so leave
-  // room for the answer. The listed limit is only a guess for unknown models,
-  // so never go below 8192.
-  const outputLimitFor = (modelID) => {
-    const listed = Number(models.find((model) => model.id === modelID)?.max_completion_tokens) || 8192;
-    return Math.min(Math.max(listed, 8192), 16384);
-  };
-
   const streamCompletion = async (messages, onDelta, signal, modelID = labsSelectedModel) => {
-    const limit = outputLimitFor(modelID);
     const response = await fetch(`${apiBase}/v1/chat/completions`, {
       method: 'POST',
       headers: { ...getHeaders(), 'Content-Type': 'application/json', Accept: 'text/event-stream' },
       credentials: 'same-origin',
       signal,
-      body: JSON.stringify({ model: modelID, messages, stream: true, max_tokens: limit })
+      body: JSON.stringify({ model: modelID, messages, stream: true })
     });
     if (!response.ok) {
       const text = await response.text();
@@ -8584,7 +8586,7 @@ function bindModelLabs(payload = {}) {
     const reader = response.body?.getReader();
     if (!reader) throw new Error('Streaming is unavailable in this browser');
     const decoder = new TextDecoder();
-    const result = { text: '', reasoning: '', finishReason: '', limit };
+    const result = { text: '', reasoning: '', finishReason: '' };
     let buffer = '';
     let raw = '';
     let sawChunk = false;
@@ -9459,6 +9461,18 @@ function getFilteredProxyPools(allRows = []) {
     if (poolStatusFilter === 'error' && !isErr) return false;
     return true;
   });
+}
+
+// Also clears the stored error, which would keep the proxy in "Delete failed".
+function markPoolPassed(pool) {
+  pool.testStatus = 'active';
+  pool.isActive = true;
+  try {
+    const data = typeof pool.data === 'string' ? JSON.parse(pool.data) : { ...pool.data };
+    delete data.lastError;
+    delete data.testStatus;
+    pool.data = typeof pool.data === 'string' ? JSON.stringify(data) : data;
+  } catch {}
 }
 
 function renderPools(payload) {
@@ -13270,14 +13284,10 @@ function bindDeployButtons() {
       }
 
       try {
-        const res = await fetch(`${apiBase}/api/proxy-pools/${encodeURIComponent(poolId)}/test`, {
-          method: 'POST',
-          headers: getHeaders()
-        });
-        const data = await res.json().catch(() => ({}));
+        const data = await request(`/api/proxy-pools/${encodeURIComponent(poolId)}/test`, { method: 'POST' });
         const poolItem = (cachedPoolsPayload.proxyPools || []).find(p => String(p.id) === String(poolId));
         if (data.ok) {
-          if (poolItem) { poolItem.testStatus = 'active'; poolItem.isActive = true; }
+          if (poolItem) markPoolPassed(poolItem);
           if (statusBadge) {
             statusBadge.className = 'table-badge active';
             statusBadge.textContent = 'PASSED';
@@ -13296,11 +13306,10 @@ function bindDeployButtons() {
           showToast(`Proxy test failed: ${data.error || 'Connection error'}`, 'error');
         }
       } catch (err) {
-        const poolItem = (cachedPoolsPayload.proxyPools || []).find(p => String(p.id) === String(poolId));
-        if (poolItem) { poolItem.testStatus = 'error'; }
+        // The test did not run, so the proxy itself is not marked as failed.
         if (statusBadge) {
-          statusBadge.className = 'table-badge error';
-          statusBadge.textContent = 'ERROR';
+          statusBadge.className = 'table-badge inactive';
+          statusBadge.textContent = 'NOT TESTED';
         }
         showToast(`Proxy test error: ${err.message}`, 'error');
       } finally {
@@ -13328,82 +13337,64 @@ function bindDeployButtons() {
 
     let passed = 0;
     let failed = 0;
+    let untested = 0;
     let completed = 0;
     const total = pools.length;
-    const CONCURRENCY = 10;
-    const queue = [...pools];
+    const chunkSize = 20; // the limit of one bulk-test request
 
     const updateProgress = () => {
       const pct = Math.round((completed / total) * 100);
       if (progressFill) progressFill.style.width = `${pct}%`;
-      if (progressStats) progressStats.textContent = `${completed} / ${total} (${passed} passed, ${failed} failed)`;
-      if (progressLabel) progressLabel.textContent = `⚡ Running 10-Worker Parallel Health Check (${pct}%)...`;
+      if (progressStats) progressStats.textContent = `${completed} / ${total} (${passed} passed, ${failed} failed${untested ? `, ${untested} not tested` : ''})`;
+      if (progressLabel) progressLabel.textContent = `Testing proxies (${pct}%)...`;
     };
     updateProgress();
 
-    const worker = async () => {
-      while (queue.length > 0) {
-        const pool = queue.shift();
-        if (!pool) break;
-        const poolId = pool.id;
-        const statusBadge = document.querySelector(`#badge-status-${CSS.escape(poolId)}`);
-        const activeBadge = document.querySelector(`#badge-active-${CSS.escape(poolId)}`);
-        const rowBtn = document.querySelector(`#btn-test-pool-${CSS.escape(poolId)}`);
-
-        if (rowBtn) {
-          rowBtn.disabled = true;
-          rowBtn.innerHTML = '<span class="spinner-icon"></span>';
-        }
-        if (statusBadge) {
-          statusBadge.className = 'table-badge inactive';
-          statusBadge.textContent = 'TESTING...';
-        }
-
-        try {
-          const res = await fetch(`${apiBase}/api/proxy-pools/${encodeURIComponent(poolId)}/test`, {
-            method: 'POST',
-            headers: getHeaders()
-          });
-          const data = await res.json().catch(() => ({}));
-          if (data.ok) {
-            passed++;
-            pool.testStatus = 'active';
-            pool.isActive = true;
-            if (statusBadge) {
-              statusBadge.className = 'table-badge active';
-              statusBadge.textContent = 'PASSED';
-            }
-            if (activeBadge) {
-              activeBadge.className = 'table-badge active';
-              activeBadge.textContent = 'ACTIVE';
-            }
-          } else {
-            failed++;
-            pool.testStatus = 'error';
-            if (statusBadge) {
-              statusBadge.className = 'table-badge error';
-              statusBadge.textContent = 'ERROR';
-            }
-          }
-        } catch {
+    const setBadge = (kind, id, tone, text) => {
+      const badge = document.querySelector(`#badge-${kind}-${CSS.escape(id)}`);
+      if (!badge) return;
+      badge.className = `table-badge ${tone}`;
+      badge.textContent = text;
+    };
+    const setBusy = (id, busy) => {
+      const btn = document.querySelector(`#btn-test-pool-${CSS.escape(id)}`);
+      if (!btn) return;
+      btn.disabled = busy;
+      btn.innerHTML = busy ? '<span class="spinner-icon"></span>' : 'Test';
+    };
+    let requestError = '';
+    for (let start = 0; start < total; start += chunkSize) {
+      const chunk = pools.slice(start, start + chunkSize);
+      chunk.forEach((pool) => { setBusy(pool.id, true); setBadge('status', pool.id, 'inactive', 'TESTING...'); });
+      let results = {};
+      try {
+        results = (await postJSON('/api/proxy-pools/bulk-test', { ids: chunk.map((pool) => String(pool.id)) })).results || {};
+      } catch (err) {
+        requestError = err.message;
+      }
+      chunk.forEach((pool) => {
+        const result = results[pool.id];
+        if (!result) {
+          // The test did not run. Never mark the proxy as failed for that:
+          // "Delete failed" would remove a working proxy.
+          untested++;
+          setBadge('status', pool.id, 'inactive', 'NOT TESTED');
+        } else if (result.ok) {
+          passed++;
+          markPoolPassed(pool);
+          setBadge('status', pool.id, 'active', 'PASSED');
+          setBadge('active', pool.id, 'active', 'ACTIVE');
+        } else {
           failed++;
           pool.testStatus = 'error';
-          if (statusBadge) {
-            statusBadge.className = 'table-badge error';
-            statusBadge.textContent = 'ERROR';
-          }
-        } finally {
-          completed++;
-          if (rowBtn) {
-            rowBtn.disabled = false;
-            rowBtn.innerHTML = 'Test';
-          }
-          updateProgress();
+          setBadge('status', pool.id, 'error', 'ERROR');
         }
-      }
-    };
-
-    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, total) }, worker));
+        completed++;
+        setBusy(pool.id, false);
+      });
+      updateProgress();
+    }
+    if (untested > 0) showToast(`${untested} proxies were not tested${requestError ? `: ${requestError}` : ''}`, 'error');
     showToast(`Health check complete: ${passed} passed, ${failed} failed`, passed > 0 ? 'success' : 'error');
 
     if (progressLabel) progressLabel.textContent = `✓ Health Check Finished (${passed} passed, ${failed} failed)`;
@@ -13420,34 +13411,15 @@ function bindDeployButtons() {
   };
 
   const deleteProxyPoolsByIds = async (poolIds) => {
-    const queue = [...poolIds];
-    const deletedIds = new Set();
-    let failedCount = 0;
-    const worker = async () => {
-      while (queue.length > 0) {
-        const poolId = queue.shift();
-        if (!poolId) break;
-        try {
-          const res = await fetch(`${apiBase}/api/proxy-pools/${encodeURIComponent(poolId)}`, {
-            method: 'DELETE',
-            headers: getHeaders()
-          });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          deletedIds.add(String(poolId));
-        } catch {
-          failedCount++;
-        }
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(10, queue.length || 1) }, worker));
+    const responses = await postInChunks(poolIds, '/api/proxy-pools/bulk-delete', (part) => ({ ids: part }));
+    const deletedIds = new Set(poolIds.map(String));
     deletedIds.forEach((id) => selectedPools.delete(id));
     if (cachedPoolsPayload && Array.isArray(cachedPoolsPayload.proxyPools)) {
       cachedPoolsPayload.proxyPools = cachedPoolsPayload.proxyPools.filter((p) => !deletedIds.has(String(p.id)));
     }
-    return { deletedCount: deletedIds.size, failedCount };
+    return responses.reduce((total, res) => total + (res.deleted || 0), 0);
   };
 
-  // High-Concurrency Parallel Batch Health Check (10-worker pool like 9router ori)
   const testAllBtn = document.querySelector('#btn-test-all-pools');
   if (testAllBtn) {
     testAllBtn.onclick = () => runPoolBatchHealthCheck(cachedPoolsPayload.proxyPools || [], testAllBtn, 'Health Checking...');
@@ -13552,14 +13524,10 @@ function bindDeployButtons() {
       const originalText = deleteSelectedBtn.innerHTML;
       deleteSelectedBtn.innerHTML = '<span class="spinner-icon"></span> Deleting...';
       try {
-        const { deletedCount, failedCount } = await deleteProxyPoolsByIds(poolIds);
+        const deletedCount = await deleteProxyPoolsByIds(poolIds);
         content.innerHTML = renderPools();
         bindDeployButtons();
-        if (failedCount > 0) {
-          showToast(`Deleted ${deletedCount} pool(s), ${failedCount} failed`, 'error');
-        } else {
-          showToast(`Deleted ${deletedCount} selected proxy pool(s)`, 'success');
-        }
+        showToast(`Deleted ${deletedCount} selected proxy pool(s)`, 'success');
       } catch (err) {
         showToast(`Bulk delete failed: ${err.message}`, 'error');
         await renderView('pools');
@@ -13593,16 +13561,12 @@ function bindDeployButtons() {
       const originalText = deleteErrorsBtn.innerHTML;
       deleteErrorsBtn.innerHTML = '<span class="spinner-icon"></span> Deleting...';
       try {
-        const { deletedCount, failedCount } = await deleteProxyPoolsByIds(errorPools.map((p) => String(p.id)));
+        const deletedCount = await deleteProxyPoolsByIds(errorPools.map((p) => String(p.id)));
         poolStatusFilter = 'all';
         poolCurrentPage = 1;
         content.innerHTML = renderPools();
         bindDeployButtons();
-        if (failedCount > 0) {
-          showToast(`Deleted ${deletedCount} failed pool(s), ${failedCount} failed`, 'error');
-        } else {
-          showToast(`Deleted ${deletedCount} failed proxy pools`, 'success');
-        }
+        showToast(`Deleted ${deletedCount} failed proxy pools`, 'success');
       } catch (err) {
         showToast(`Bulk delete failed: ${err.message}`, 'error');
         await renderView('pools');

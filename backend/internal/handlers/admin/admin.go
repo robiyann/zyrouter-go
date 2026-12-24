@@ -604,6 +604,20 @@ func (h *AdminHandler) HandleCreateProvider(w http.ResponseWriter, r *http.Reque
 		handlerutil.WriteJSONError(w, http.StatusForbidden, "provider is disabled by ENABLED_PROVIDERS")
 		return
 	}
+	if err := prepareProviderConnection(&conn, func() int { return h.nextProviderPriority(conn.Provider) }); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	if err := h.repo.CreateProviderConnectionFull(&conn); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	handlerutil.WriteJSON(w, http.StatusCreated, conn)
+}
+
+// prepareProviderConnection validates a new connection and fills in defaults.
+func prepareProviderConnection(conn *models.ProviderConnection, nextPriority func() int) error {
 	if conn.ID == "" {
 		bytes := make([]byte, 8)
 		rand.Read(bytes)
@@ -613,24 +627,18 @@ func (h *AdminHandler) HandleCreateProvider(w http.ResponseWriter, r *http.Reque
 		conn.AuthType = "apikey"
 	}
 	if err := validateProviderConnectionCredentials(conn.AuthType, conn.Data); err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
-		return
+		return err
 	}
 	if conn.Name == nil || strings.TrimSpace(*conn.Name) == "" {
 		name := generatedConnectionName(conn.Provider, conn.Email, conn.Data)
 		conn.Name = &name
 	}
 	if conn.Priority == nil || *conn.Priority <= 0 {
-		priority := h.nextProviderPriority(conn.Provider)
+		priority := nextPriority()
 		conn.Priority = &priority
 	}
 	conn.IsActive = 1
-
-	if err := h.repo.CreateProviderConnectionFull(&conn); err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	handlerutil.WriteJSON(w, http.StatusCreated, conn)
+	return nil
 }
 
 // validateProviderConnectionCredentials prevents a misleading successful
@@ -1691,6 +1699,16 @@ func (h *AdminHandler) HandleTestProxyPool(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	result, err := h.testProxyPool(r.Context(), pool)
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	handlerutil.WriteJSON(w, http.StatusOK, result)
+}
+
+// testProxyPool tests one pool and stores the result.
+func (h *AdminHandler) testProxyPool(ctx context.Context, pool *models.ProxyPool) (map[string]any, error) {
 	var extra map[string]any
 	if json.Unmarshal([]byte(pool.Data), &extra) == nil && extra != nil {
 		// parsed
@@ -1726,7 +1744,7 @@ func (h *AdminHandler) HandleTestProxyPool(w http.ResponseWriter, r *http.Reques
 
 	if pType == "vercel" || pType == "cloudflare" || pType == "deno" {
 		// Test Serverless Relay
-		req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, proxyUrl, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, proxyUrl, nil)
 		if err != nil {
 			errStr = err.Error()
 		} else {
@@ -1749,13 +1767,14 @@ func (h *AdminHandler) HandleTestProxyPool(w http.ResponseWriter, r *http.Reques
 		if proxyUrl != "" {
 			if proxyURLParsed, err := url.Parse(proxyUrl); err == nil {
 				transport := &http.Transport{
-					Proxy: http.ProxyURL(proxyURLParsed),
+					Proxy:             http.ProxyURL(proxyURLParsed),
+					DisableKeepAlives: true,
 				}
 				proxyClient := &http.Client{
 					Transport: transport,
 					Timeout:   10 * time.Second,
 				}
-				req, err := http.NewRequestWithContext(r.Context(), http.MethodHead, "https://google.com", nil)
+				req, err := http.NewRequestWithContext(ctx, http.MethodHead, "https://google.com", nil)
 				if err != nil {
 					errStr = err.Error()
 				} else {
@@ -1774,6 +1793,11 @@ func (h *AdminHandler) HandleTestProxyPool(w http.ResponseWriter, r *http.Reques
 		} else {
 			errStr = "No proxy URL configured"
 		}
+	}
+
+	// The browser went away, so a failure here says nothing about the proxy.
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 
 	elapsedMs := time.Since(start).Milliseconds()
@@ -1804,18 +1828,17 @@ func (h *AdminHandler) HandleTestProxyPool(w http.ResponseWriter, r *http.Reques
 		`UPDATE proxyPools SET isActive = ?, testStatus = ?, data = ?, updatedAt = ? WHERE id = ?`,
 		pool.IsActive, testStatusStr, pool.Data, pool.UpdatedAt, pool.ID,
 	); err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
-		return
+		return nil, err
 	}
 
-	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
+	return map[string]any{
 		"ok":         testOk,
 		"status":     httpStatus,
 		"error":      errStr,
 		"elapsedMs":  elapsedMs,
 		"testedAt":   now,
 		"testStatus": testStatusStr,
-	})
+	}, nil
 }
 
 // Model Aliases Handlers
@@ -2078,6 +2101,14 @@ func (h *AdminHandler) HandleDeleteProviderInventoryModel(w http.ResponseWriter,
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "provider and model are required")
 		return
 	}
+	if err := h.deleteInventoryModels(provider, []string{modelID}); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	handlerutil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (h *AdminHandler) deleteInventoryModels(provider string, modelIDs []string) error {
 	canonical := strings.ToLower(provider)
 	if mapped, ok := providers.ProviderAliasMap[canonical]; ok {
 		canonical = mapped
@@ -2085,18 +2116,21 @@ func (h *AdminHandler) HandleDeleteProviderInventoryModel(w http.ResponseWriter,
 	if canonical == "google" {
 		canonical = "gemini"
 	}
-	_ = h.repo.DeleteCustomModel(provider, modelID, "llm")
+	names := []string{canonical}
 	if canonical != provider {
-		_ = h.repo.DeleteCustomModel(canonical, modelID, "llm")
+		names = append(names, provider)
 	}
-	if err := h.repo.DeleteProviderFetchedInventoryModel(canonical, modelID); err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
-		return
+	for _, name := range names {
+		for _, modelID := range modelIDs {
+			if err := h.repo.DeleteCustomModel(name, strings.TrimSpace(modelID), "llm"); err != nil {
+				return err
+			}
+		}
+		if err := h.repo.DeleteProviderFetchedInventoryModels(name, modelIDs); err != nil {
+			return err
+		}
 	}
-	if canonical != provider {
-		_ = h.repo.DeleteProviderFetchedInventoryModel(provider, modelID)
-	}
-	handlerutil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	return nil
 }
 
 func (h *AdminHandler) HandleTestModelAlias(w http.ResponseWriter, r *http.Request) {

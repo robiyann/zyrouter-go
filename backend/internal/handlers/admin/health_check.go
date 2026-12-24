@@ -207,14 +207,16 @@ func (h *AdminHandler) HandleBulkDeleteProviderConnections(w http.ResponseWriter
 		allowed[c.ID] = true
 	}
 
-	deleted := 0
+	ids := make([]string, 0, len(body.ConnectionIDs))
 	for _, id := range body.ConnectionIDs {
-		if !allowed[id] {
-			continue
+		if allowed[id] {
+			ids = append(ids, id)
 		}
-		if err := h.repo.DeleteProviderConnection(id); err == nil {
-			deleted++
-		}
+	}
+	deleted, err := h.repo.DeleteProviderConnections(ids)
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{

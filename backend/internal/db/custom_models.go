@@ -135,15 +135,24 @@ func (r *Repo) SetProviderFetchedInventory(provider string, modelsList []string)
 
 // DeleteProviderFetchedInventoryModel removes a single model ID from persisted upstream inventory.
 func (r *Repo) DeleteProviderFetchedInventoryModel(provider, modelID string) error {
+	return r.DeleteProviderFetchedInventoryModels(provider, []string{modelID})
+}
+
+// DeleteProviderFetchedInventoryModels removes model IDs from persisted
+// upstream inventory with one write.
+func (r *Repo) DeleteProviderFetchedInventoryModels(provider string, modelIDs []string) error {
 	existing, ok, err := r.GetProviderFetchedInventory(provider)
 	if err != nil || !ok {
 		return err
 	}
-	target := strings.TrimSpace(modelID)
+	targets := make(map[string]bool, len(modelIDs))
+	for _, id := range modelIDs {
+		targets[strings.TrimSpace(id)] = true
+	}
 	filtered := make([]string, 0, len(existing))
 	changed := false
 	for _, m := range existing {
-		if m == target {
+		if targets[m] {
 			changed = true
 			continue
 		}

@@ -77,9 +77,15 @@ assert.match(app, /btn-fetch-combo-models/, 'combo editor must provide an admin-
   assert.deepEqual([parts.reasoning, parts.text], ['d', 'e']);
   assert.equal(read({ error: { message: 'boom' } }).error, 'boom');
   assert.equal(read({ choices: [] }).text, '');
-  assert.match(notice({ text: '', reasoning: 'x', finishReason: 'length', limit: 8192 }), /all 8,192 output tokens on thinking/);
-  assert.equal(notice({ text: 'ok', reasoning: 'x', finishReason: 'stop', limit: 8192 }), '');
+  assert.match(notice({ text: '', reasoning: 'x', finishReason: 'length' }), /output limit while thinking/);
+  assert.equal(notice({ text: 'ok', reasoning: 'x', finishReason: 'stop' }), '');
+  assert.doesNotMatch(app, /stream: true, max_tokens/, 'Model Labs must not set its own output limit');
 }
+for (const path of ['providers/bulk-create', 'providers/bulk-update', 'model-aliases/bulk-create', 'proxy-pools/bulk-delete', 'proxy-pools/bulk-test']) {
+  assert.ok(app.includes(`'/api/${path}'`), `bulk actions must use one request: ${path}`);
+}
+assert.match(app, /connections\/bulk-delete`, \{ connectionIds: ids \}/, 'deleting accounts must use one request');
+assert.match(app, /models\/bulk-delete`/, 'removing models must use one request');
 assert.match(app, /btn-add-combo-target/, 'combo editor must provide an explicit internal target action');
 assert.match(app, /nodesPayload\.nodes/, 'combo provider picker must resolve friendly custom-node metadata');
 assert.match(app, /data-test-model/, 'admin provider inventory must retain a dedicated upstream test action');

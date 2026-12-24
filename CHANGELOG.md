@@ -1,5 +1,20 @@
 # Zyrouter Unified Changelog
 
+### 2026-12-25 · Bulk actions use one request
+
+- Adding keys in bulk, removing models, publishing aliases, changing or deleting accounts, and deleting or testing proxies now send one request per batch instead of one per item. Large batches no longer hit the rate limit of the reverse proxy.
+- Fix bulk key import reporting success for keys that were never saved. It now shows how many were added, already existed, or failed. Keys the provider already has are skipped, so the same list can be pasted again.
+- Fix the Bulk Import tab not saving anything while the hidden Single Key field was empty.
+- Fix proxies being marked as failed when the test itself could not run, or because of an old error after a passed test. "Delete failed" could remove working proxies.
+- The dashboard retries requests that the reverse proxy rejected with `429`, and shows a readable message instead of an HTML page.
+
+### 2026-12-25 · Answers are no longer cut off by the router
+
+- Model Labs no longer sets an output limit. The provider's own limit applies.
+- When a client sets no limit, the router no longer adds a low one: Antigravity thinking models and zcode went from 8,192 to 65,536 tokens, OpenCode message models from 4,096 to 65,536, and Muse uses the provider's default. If a provider rejects the high value, the request is retried with 8,192.
+- Qoder uses the client's limit. It was always 4,096 before.
+- `/v1/models` lists `max_completion_tokens` only when it is known. Clients use that number as their own limit, so the earlier guesses of 4,096 or 8,192 cut answers off.
+
 ### 2026-12-25 · Responses no longer reveal the upstream
 
 - Security: replies from every provider now show only the model ID the client asked for. Previously replies from custom OpenAI-compatible providers contained the upstream model name, and any provider could pass on its own fields, such as `provider` or request cost.
