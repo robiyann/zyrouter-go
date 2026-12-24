@@ -179,7 +179,7 @@ Environment variables can be supplied via `.env` or systemd / PM2:
 | `FRONTEND_DIR` | Override discovery of the dashboard assets | Auto-detected |
 | `INITIAL_PASSWORD` | Set the dashboard password on first startup | No default |
 | `ENABLED_PROVIDERS` | Comma-separated allowlist for built-in provider routing and the dashboard catalog | `antigravity,mistral,zcode,zcode-pass` |
-| `UPSTREAM_GZIP_HOSTS` | Comma-separated HTTPS upstream hosts verified to accept gzip-compressed POST bodies (`>= 10 KiB`, auto-disables 30m on HTTP `415`) | Empty (disabled) |
+| `UPSTREAM_GZIP_HOSTS` | Comma-separated HTTPS upstream hosts verified to accept gzip-compressed POST bodies (`>= 10 KiB`, retried uncompressed on HTTP `400`/`415`, auto-disables 30m when gzip was the cause) | Empty (disabled) |
 
 Custom OpenAI-compatible and Anthropic-compatible nodes have their own settings. Changing the built-in allowlist takes effect when the server restarts and preserves existing connection and alias records.
 

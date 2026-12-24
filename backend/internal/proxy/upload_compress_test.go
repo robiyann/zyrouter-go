@@ -131,3 +131,59 @@ func TestDoRequest_CircuitBreakerDisablesGzipOn415AndFallsBack(t *testing.T) {
 		t.Fatalf("encodings sequence = %v, want [gzip \"\" \"\"]", encodings)
 	}
 }
+
+// Some upstreams answer a gzip body they cannot read with 400 instead of 415.
+func TestDoRequest_RetriesUncompressedOn400(t *testing.T) {
+	payload := []byte(`{"model":"demo","messages":[{"role":"user","content":"` + strings.Repeat("context block ", 1200) + `"}]}`)
+	for _, tc := range []struct {
+		name          string
+		plainStatus   int
+		wantErr       bool
+		wantGzipAgain bool
+	}{
+		{"gzip is the problem", http.StatusOK, false, false},
+		{"the request itself is invalid", http.StatusBadRequest, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetUpstreamGzipStateForTest()
+			defer resetUpstreamGzipStateForTest()
+			var encodings []string
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				encodings = append(encodings, r.Header.Get("Content-Encoding"))
+				body, _ := io.ReadAll(r.Body)
+				if r.Header.Get("Content-Encoding") == "gzip" {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				if !bytes.Equal(body, payload) {
+					t.Error("the retry must carry the original body")
+				}
+				w.WriteHeader(tc.plainStatus)
+				_, _ = w.Write([]byte(`{"from":"plain"}`))
+			}))
+			defer srv.Close()
+			t.Setenv("UPSTREAM_GZIP_HOSTS", strings.TrimPrefix(srv.URL, "https://"))
+
+			for range 2 {
+				resp, err := DoRequest(context.Background(), srv.Client(), http.MethodPost, srv.URL, nil, payload)
+				if (err != nil) != tc.wantErr {
+					t.Fatalf("error = %v, want error %v", err, tc.wantErr)
+				}
+				if err != nil {
+					if !strings.Contains(string(err.(*UpstreamError).Body), "plain") {
+						t.Errorf("the caller must see the answer to the readable request, got %v", err)
+					}
+					continue
+				}
+				resp.Body.Close()
+			}
+			want := "gzip,,"
+			if tc.wantGzipAgain {
+				want = "gzip,,gzip,"
+			}
+			if got := strings.Join(encodings, ","); got != want {
+				t.Errorf("encodings = %q, want %q", got, want)
+			}
+		})
+	}
+}

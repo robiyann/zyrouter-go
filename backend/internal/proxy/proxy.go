@@ -117,13 +117,21 @@ func DoRequest(ctx context.Context, client *http.Client, method, url string, hea
 	if err != nil {
 		return nil, err
 	}
-	if compressed && resp.StatusCode == http.StatusUnsupportedMediaType {
+	if compressed && (resp.StatusCode == http.StatusUnsupportedMediaType || resp.StatusCode == http.StatusBadRequest) {
+		// A 400 may mean unreadable gzip or a bad request. Only the uncompressed
+		// retry tells them apart, so gzip stays on when the retry fails as well.
+		refused := resp.StatusCode == http.StatusUnsupportedMediaType
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
 		resp.Body.Close()
-		disableUpstreamGzip(hostKey, gzipCircuitBreakerTTL)
+		if refused {
+			disableUpstreamGzip(hostKey, gzipCircuitBreakerTTL)
+		}
 		resp, err = sendOnce(body, false)
 		if err != nil {
 			return nil, err
+		}
+		if !refused && resp.StatusCode < http.StatusBadRequest {
+			disableUpstreamGzip(hostKey, gzipCircuitBreakerTTL)
 		}
 	}
 	if resp.StatusCode != http.StatusOK {

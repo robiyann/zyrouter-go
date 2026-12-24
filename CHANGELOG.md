@@ -1,5 +1,9 @@
 # Zyrouter Unified Changelog
 
+### 2026-12-25 · Safer gzip uploads
+
+- When an upstream answers a gzip request body with `400`, the request is sent once more uncompressed. If that works, gzip is off for that host for 30 minutes. Before, only `415` was retried. This matters for hosts in `UPSTREAM_GZIP_HOSTS` such as `api.tokenrouter.com`, which answers unreadable gzip with an empty `400`.
+
 ### 2026-12-25 · The bansos page comes alive
 
 - The remaining tokens are the tank: water fills the number itself up to the real budget. The page opens with a drop that falls into it on every load, and any tap, key, or scroll skips that.
