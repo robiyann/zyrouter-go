@@ -458,6 +458,10 @@ func (h *ChatHandler) tryForwardWithConnection(
 	pubModel := publicModelFromContext(ctx)
 	if pubModel == "" || pubModel == "unknown" {
 		pubModel = model
+	} else {
+		public := newPublicResponseWriter(w, pubModel)
+		defer public.finish()
+		w = public
 	}
 
 	buildExecReq := func(key string, nextBody []byte) *executor.Request {

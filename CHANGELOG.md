@@ -1,5 +1,9 @@
 # Zyrouter Unified Changelog
 
+### 2026-12-25 · Responses no longer reveal the upstream
+
+- Security: replies from every provider now show only the model ID the client asked for. Previously replies from custom OpenAI-compatible providers contained the upstream model name, and any provider could pass on its own fields, such as `provider` or request cost.
+
 ### 2026-12-25 · Model Labs answers and combo model picker
 
 - Model Labs shows a model's thinking, allows up to 16,384 output tokens instead of 1,024, and explains empty or cut-off answers and errors sent inside a stream. Previously a model that spent the limit on thinking looked like an empty response.
