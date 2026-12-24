@@ -170,6 +170,10 @@ func runServer(cCtx *cli.Context) error {
 
 	updater.StartBackgroundCheck(cCtx.Bool("auto-update"))
 
+	retentionCtx, stopRetention := context.WithCancel(context.Background())
+	defer stopRetention()
+	go repo.RunUsageRetention(retentionCtx)
+
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(chiMiddleware.Compress(5))

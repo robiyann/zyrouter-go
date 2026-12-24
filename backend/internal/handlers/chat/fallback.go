@@ -26,8 +26,40 @@ import (
 
 const maxFallbackAttempts = 10
 
-// handleAccountFallback attempts to forward a request with automatic account fallback.
+// handleAccountFallback forwards a request with automatic account fallback.
+// When every usable account is at its concurrency limit it waits briefly for a
+// free slot before giving up with errAccountsBusy.
 func (h *ChatHandler) handleAccountFallback(
+	ctx context.Context,
+	w http.ResponseWriter,
+	provider string,
+	model string,
+	pinnedConnectionID string,
+	body []byte,
+	isStream bool,
+	translateResponse bool,
+	endpoint string,
+) error {
+	deadline := time.NewTimer(accountQueueWait)
+	defer deadline.Stop()
+	for {
+		freed := h.slots.changed()
+		err := h.tryAccounts(ctx, w, provider, model, pinnedConnectionID, body, isStream, translateResponse, endpoint)
+		if !errors.Is(err, errAccountsBusy) {
+			return err
+		}
+		select {
+		case <-freed:
+		case <-deadline.C:
+			return errAccountsBusy
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// tryAccounts makes one pass over the provider's accounts.
+func (h *ChatHandler) tryAccounts(
 	ctx context.Context,
 	w http.ResponseWriter,
 	provider string,
@@ -143,6 +175,7 @@ func (h *ChatHandler) handleAccountFallback(
 	var excludeIDs []string
 	var lastErr error
 	attempts := 0
+	busy := false
 	var consecutive429Count int
 	var first429ConnID string
 
@@ -153,6 +186,7 @@ func (h *ChatHandler) handleAccountFallback(
 			return ctxErr
 		}
 		if attempts >= maxFallbackAttempts {
+			busy = false
 			log.Warn("fallback", "attempt limit reached", "provider", providerLabel, "model", modelLabel, "attempts", attempts, "maxAttempts", maxFallbackAttempts)
 			break
 		}
@@ -178,6 +212,10 @@ func (h *ChatHandler) handleAccountFallback(
 		log.Debug("fallback", "trying connection", "provider", providerLabel, "providerId", provider, "model", modelLabel, "modelId", model, "account", c.Name, "email", c.Email, "priority", c.Priority)
 		if err := h.tryForwardWithConnection(ctx, w, provider, model, c.ID, connData, body, isStream, translateResponse, endpoint); err == nil {
 			return nil
+		} else if errors.Is(err, errAccountsBusy) {
+			busy = true
+			attempts--
+			continue
 		} else {
 			lastErr = err
 		}
@@ -222,7 +260,7 @@ func (h *ChatHandler) handleAccountFallback(
 						_ = h.Repo.UnlockConnectionModel(first429ConnID, model)
 					}
 					// Do not lock this second connection, break out of failover loop
-					break
+					return lastErr
 				}
 			} else if statusCode != http.StatusTooManyRequests {
 				consecutive429Count = 0
@@ -254,6 +292,9 @@ func (h *ChatHandler) handleAccountFallback(
 			continue
 		}
 		return lastErr
+	}
+	if busy {
+		return errAccountsBusy
 	}
 	if lastErr != nil {
 		return lastErr
@@ -341,6 +382,10 @@ func (h *ChatHandler) tryForwardWithConnection(
 	translateResponse bool,
 	endpoint string,
 ) error {
+	if !h.slots.tryAcquire(connectionID, h.accountConcurrencyLimit(provider)) {
+		return errAccountsBusy
+	}
+	defer h.slots.release(connectionID)
 	ctx = translator.WithUsageCapture(ctx)
 
 	providerCfg, err := h.getProviderConfig(provider, connData)
@@ -507,23 +552,7 @@ func (h *ChatHandler) tryForwardWithConnection(
 		if usage == nil {
 			usage = &translator.OpenAIUsage{}
 		}
-		logInfo := &UsageLogInfo{
-			Provider:     provider,
-			Model:        model,
-			ConnectionID: connectionID,
-			ProxyPoolID:  proxyPoolID,
-			APIKey:       apiKey,
-			Endpoint:     endpoint,
-			PublicModel:  publicModelFromContext(ctx),
-			RequestID:    middleware.GetRequestIDFromContext(ctx),
-		}
-		auditMetadata := auditMetadataFromContext(ctx)
-		logInfo.ClientAPIKey = auditMetadata.ClientAPIKey
-		logInfo.APIKeyID = auditMetadata.APIKeyID
-		logInfo.ClientIdentity = auditMetadata.ClientIdentity
-		logInfo.ClientUser = auditMetadata.ClientUser
-		logInfo.ClientIP = auditMetadata.ClientIP
-		logInfo.ClientSource = auditMetadata.ClientSource
+		logInfo := newUsageLogInfo(ctx, provider, model, connectionID, proxyPoolID, apiKey, endpoint)
 		h.logUsage(logInfo, usage, latencyMs, body, metrics)
 	} else {
 		clientCanceled := errors.Is(fwdErr, context.Canceled) || errors.Is(ctx.Err(), context.Canceled)
@@ -552,11 +581,28 @@ func (h *ChatHandler) tryForwardWithConnection(
 				detailedErrMsg = fmt.Sprintf("HTTP %d: %s", ue.StatusCode, msg)
 			}
 		}
+		if auditMetadataFromContext(ctx).BansosID != "" {
+			// Upstream errors can quote the prompt.
+			detailedErrMsg, errBodyStr = fmt.Sprintf("HTTP %d", statusCode), ""
+		}
 
 		if projectProbeCached(connectionID) {
 			log.Debug("fallback", "upstream skipped (cached no-project)", "provider", provider, "model", model, "conn", connectionID, "error", fwdErr)
 		} else {
 			log.Warn("fallback", "upstream failed", "provider", provider, "model", model, "conn", connectionID, "status", statusCode, "error", detailedErrMsg)
+		}
+
+		// Output that already reached the client used tokens, so it counts even
+		// though the stream did not finish.
+		if isStream && metrics.ResponseBuf.LiveTokensEmitted() > 0 {
+			usage := translator.GetAndClearUsage(ctx)
+			logInfo := newUsageLogInfo(ctx, provider, model, connectionID, proxyPoolID, apiKey, endpoint)
+			logInfo.Status, logInfo.ErrorMessage = fmt.Sprintf("%d", statusCode), detailedErrMsg
+			if clientCanceled {
+				logInfo.Status, logInfo.ErrorMessage = "499", "client closed the stream"
+			}
+			h.logUsage(logInfo, usage, latencyMs, body, metrics)
+			return fwdErr
 		}
 
 		// Also record failed request in usagetracker so recent log reflects error immediately

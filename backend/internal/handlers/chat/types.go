@@ -26,6 +26,7 @@ type ChatHandler struct {
 	stickyMu      sync.Mutex
 	stickyState   map[string]*comboStickyState
 	proxyRotState map[string]int
+	slots         accountSlots
 }
 
 // Type aliases for shared types

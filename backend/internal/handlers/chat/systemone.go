@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -47,7 +48,7 @@ func (h *ChatHandler) HandleSystemOne(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.validateRequestRateLimit(r); err != nil {
-		handlerutil.WriteJSONError(w, http.StatusTooManyRequests, err.Error())
+		handlerutil.WriteJSONError(w, limitErrorStatus(err), err.Error())
 		return
 	}
 
@@ -60,10 +61,10 @@ func (h *ChatHandler) HandleSystemOne(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cw := newCommittedResponseWriter(w)
-	forwardErr := h.handleAccountFallback(r.Context(), cw, modelInfo.Provider, modelInfo.Model, modelInfo.ConnectionID, body, false, false, "/v1/systemone")
+	forwardErr := h.handleAccountFallback(context.WithValue(r.Context(), publicModelContextKey{}, rawModel), cw, modelInfo.Provider, modelInfo.Model, modelInfo.ConnectionID, body, false, false, "/v1/systemone")
 	if forwardErr != nil {
 		if !cw.IsCommitted() {
-			handlerutil.WriteUpstreamError(cw)
+			writeForwardError(cw, forwardErr, handlerutil.WriteJSONError)
 		}
 		return
 	}

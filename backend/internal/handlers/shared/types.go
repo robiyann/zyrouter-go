@@ -53,6 +53,12 @@ type UsageLogInfo struct {
 	ClientIP       string
 	ClientSource   string
 	Endpoint       string
+	// Status is the recorded outcome; empty means "200".
+	Status string
+	// ErrorMessage explains a request that failed after output was sent.
+	ErrorMessage string
+	// BansosID marks a public key, whose chat content must never be stored.
+	BansosID string
 }
 
 // ResponseCaptureMax is the maximum response content retained for token

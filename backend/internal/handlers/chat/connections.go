@@ -127,10 +127,13 @@ func (h *ChatHandler) selectOrderedConnections(provider string, excludeIDs []str
 		if limit <= 0 {
 			limit = 1
 		}
-		return h.rotateAvailableConnectionsRing(provider, connections, availByID, len(available), limit), nil, nil, nil
+		ring := h.rotateAvailableConnectionsRing(provider, connections, availByID, len(available), limit)
+		// Sticky rotation keeps an account on purpose, so only plain
+		// round-robin moves work to the least busy account.
+		return h.orderByLoad(ring, strat.MaxConcurrentPerAccount, limit == 1), nil, nil, nil
 	}
 
-	return available, nil, nil, nil
+	return h.orderByLoad(available, h.accountConcurrencyLimit(provider), false), nil, nil, nil
 }
 
 // rotateAvailableConnectionsRing rotates across the full stable provider ring

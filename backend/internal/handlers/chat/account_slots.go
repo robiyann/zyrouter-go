@@ -1,0 +1,107 @@
+package chat
+
+import (
+	"errors"
+	"net/http"
+	"slices"
+	"sync"
+	"time"
+
+	"zyrouter/backend/internal/handlerutil"
+	"zyrouter/backend/internal/models"
+)
+
+var errAccountsBusy = errors.New("all upstream accounts are busy, try again in a few seconds")
+
+// accountQueueWait bounds how long a request waits for a free account.
+var accountQueueWait = 10 * time.Second
+
+// accountSlots counts requests in flight per upstream account.
+type accountSlots struct {
+	mu     sync.Mutex
+	active map[string]int
+	freed  chan struct{}
+}
+
+// tryAcquire takes a slot unless the account already serves limit requests.
+// A limit of 0 always succeeds but is still counted.
+func (s *accountSlots) tryAcquire(id string, limit int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if limit > 0 && sharedAccount(id) && s.active[id] >= limit {
+		return false
+	}
+	if s.active == nil {
+		s.active = make(map[string]int)
+	}
+	s.active[id]++
+	return true
+}
+
+func (s *accountSlots) release(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.active[id]--; s.active[id] <= 0 {
+		delete(s.active, id)
+	}
+	if s.freed != nil {
+		close(s.freed)
+		s.freed = nil
+	}
+}
+
+// changed returns a channel that closes when the next slot is released.
+func (s *accountSlots) changed() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.freed == nil {
+		s.freed = make(chan struct{})
+	}
+	return s.freed
+}
+
+// sharedAccount is false for the placeholder IDs of providers without accounts.
+func sharedAccount(id string) bool {
+	return id != "" && id != "noauth" && id != "default"
+}
+
+func (h *ChatHandler) accountConcurrencyLimit(provider string) int {
+	if strat, ok := h.getProviderStrategy(provider); ok {
+		return strat.MaxConcurrentPerAccount
+	}
+	return 0
+}
+
+// orderByLoad moves accounts at their limit to the end. With leastBusy it also
+// puts the account with the fewest requests in flight first. Ties keep the
+// configured order.
+func (h *ChatHandler) orderByLoad(conns []*models.ProviderConnection, limit int, leastBusy bool) []*models.ProviderConnection {
+	if len(conns) < 2 || (limit <= 0 && !leastBusy) {
+		return conns
+	}
+	h.slots.mu.Lock()
+	load := make(map[string]int, len(conns))
+	for _, c := range conns {
+		n := h.slots.active[c.ID]
+		switch {
+		case limit > 0 && n >= limit:
+			load[c.ID] = limit
+		case leastBusy:
+			load[c.ID] = n
+		}
+	}
+	h.slots.mu.Unlock()
+	slices.SortStableFunc(conns, func(a, b *models.ProviderConnection) int { return load[a.ID] - load[b.ID] })
+	return conns
+}
+
+// writeForwardError reports a failed forward. A full account pool tells the
+// client to retry; other upstream details stay private.
+func writeForwardError(w http.ResponseWriter, err error, write func(http.ResponseWriter, int, string)) {
+	if errors.Is(err, errAccountsBusy) {
+		w.Header().Set("Retry-After", "5")
+		write(w, http.StatusTooManyRequests, errAccountsBusy.Error())
+		return
+	}
+	handlerutil.WriteUpstreamError(w)
+}

@@ -18,6 +18,7 @@ type auditRequestMetadata struct {
 	ClientUser     string
 	ClientIP       string
 	ClientSource   string
+	BansosID       string
 }
 
 // auditMetadataFromContext returns the inbound request identity from the
@@ -38,6 +39,7 @@ func auditMetadataFromContext(ctx context.Context) auditRequestMetadata {
 		ClientUser:   middleware.GetClientUserFromContext(ctx),
 		ClientIP:     middleware.GetClientIPFromContext(ctx),
 		ClientSource: middleware.GetClientSourceFromContext(ctx),
+		BansosID:     key.BansosID,
 	}
 	if key.ID == "session-admin" {
 		metadata.ClientIdentity = "Dashboard Admin"

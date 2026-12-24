@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -42,7 +43,7 @@ func (h *ChatHandler) HandleResponses(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.validateRequestRateLimit(r); err != nil {
-		handlerutil.WriteJSONError(w, http.StatusTooManyRequests, err.Error())
+		handlerutil.WriteJSONError(w, limitErrorStatus(err), err.Error())
 		return
 	}
 	chatBody, err := responsesToChatRequest(body, modelInfo.Model)
@@ -54,9 +55,9 @@ func (h *ChatHandler) HandleResponses(w http.ResponseWriter, r *http.Request) {
 		chatBody = applyAliasSystemPrompt(chatBody, modelInfo.SystemPrompt, modelInfo.SystemPromptMode)
 	}
 	recorder := httptest.NewRecorder()
-	forwardErr := h.handleAccountFallback(r.Context(), recorder, modelInfo.Provider, modelInfo.Model, modelInfo.ConnectionID, chatBody, false, false, "/v1/responses")
+	forwardErr := h.handleAccountFallback(context.WithValue(r.Context(), publicModelContextKey{}, input.Model), recorder, modelInfo.Provider, modelInfo.Model, modelInfo.ConnectionID, chatBody, false, false, "/v1/responses")
 	if forwardErr != nil {
-		handlerutil.WriteUpstreamError(w)
+		writeForwardError(w, forwardErr, handlerutil.WriteJSONError)
 		return
 	}
 	responseBody, err := chatToResponsesResponse(recorder.Body.Bytes(), input.Model)

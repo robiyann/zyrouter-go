@@ -63,10 +63,12 @@ func (r *Repo) InvalidateSettingsCache() {
 
 // ProviderStrategy defines routing, fallback strategy, and proxy pool options for a specific provider.
 type ProviderStrategy struct {
-	FallbackStrategy      *string `json:"fallbackStrategy,omitempty"`      // "round-robin", "fallback", or null (default priority)
-	StickyRoundRobinLimit int     `json:"stickyRoundRobinLimit,omitempty"` // default 1 or N requests
-	ProxyPoolID           string  `json:"proxyPoolId,omitempty"`
-	RotateStrategy        string  `json:"rotateStrategy,omitempty"` // "none", "round-robin", "random"
+	FallbackStrategy *string `json:"fallbackStrategy,omitempty"` // "round-robin", "fallback", or null (default priority)
+	// MaxConcurrentPerAccount caps in-flight requests per account; 0 means no cap.
+	MaxConcurrentPerAccount int    `json:"maxConcurrentPerAccount,omitempty"`
+	StickyRoundRobinLimit   int    `json:"stickyRoundRobinLimit,omitempty"` // default 1 or N requests
+	ProxyPoolID             string `json:"proxyPoolId,omitempty"`
+	RotateStrategy          string `json:"rotateStrategy,omitempty"` // "none", "round-robin", "random"
 }
 
 // SettingsData represents token saver and general settings stored in the settings table.
@@ -90,7 +92,9 @@ type SettingsData struct {
 	BrandIcon           string                                   `json:"brandIcon,omitempty"`
 	Favicon             string                                   `json:"favicon,omitempty"`
 	Password            *string                                  `json:"password,omitempty"`
-	RequireLogin        *bool                                    `json:"requireLogin,omitempty"`
+	// UsageRetentionDays deletes older usage rows; 0 keeps everything.
+	UsageRetentionDays int   `json:"usageRetentionDays"`
+	RequireLogin       *bool `json:"requireLogin,omitempty"`
 }
 
 // DefaultSettings returns fallback settings.
@@ -183,6 +187,9 @@ func (r *Repo) GetSettings() (*SettingsData, error) {
 	if v := getBoundedString(raw, "favicon", 2<<20); v != "" {
 		s.Favicon = v
 	}
+	if v, ok := raw["usageRetentionDays"].(float64); ok && ValidUsageRetention(int(v)) {
+		s.UsageRetentionDays = int(v)
+	}
 	if ps, ok := raw["providerStrategies"].(map[string]any); ok {
 		s.ProviderStrategies = make(map[string]ProviderStrategy)
 		for k, v := range ps {
@@ -196,6 +203,9 @@ func (r *Repo) GetSettings() (*SettingsData, error) {
 				}
 				if sl, ok := vm["stickyRoundRobinLimit"].(float64); ok {
 					strat.StickyRoundRobinLimit = int(sl)
+				}
+				if limit, ok := vm["maxConcurrentPerAccount"].(float64); ok && limit > 0 {
+					strat.MaxConcurrentPerAccount = int(limit)
 				}
 				s.ProviderStrategies[k] = strat
 			}

@@ -17,6 +17,8 @@ import (
 
 	"zyrouter/backend/internal/constants"
 	internalproxy "zyrouter/backend/internal/proxy"
+	"zyrouter/backend/internal/translator"
+	"zyrouter/backend/internal/usagetracker"
 )
 
 // MiMo anti-abuse: the free chat endpoint returns 403 "Illegal access"
@@ -65,6 +67,34 @@ func generateMimoFingerprint() string {
 // It bootstraps a JWT if needed, injects the anti-abuse system message marker,
 // and forwards the request to the MiMo free endpoint.
 func (h *ChatHandler) MimoFreeChat(ctx context.Context, w http.ResponseWriter, body []byte, isStream bool, metrics *streamMetrics) error {
+	ctx = translator.WithUsageCapture(ctx)
+	if isStream {
+		metrics.ResponseBuf.OnOutputTokens = usagetracker.GetTracker().RecordLiveTokens
+	}
+	start := time.Now()
+	err := h.forwardMimoFree(ctx, w, body, isStream, metrics)
+	if err == nil || metrics.ResponseBuf.LiveTokensEmitted() > 0 {
+		info := newUsageLogInfo(ctx, "mimo-free", requestModel(body), "", "", "", "/v1/chat/completions")
+		if err != nil && !metrics.ResponseBuf.SawTerminalSentinel() {
+			info.Status, info.ErrorMessage = "502", "stream ended early"
+			if ctx.Err() != nil {
+				info.Status, info.ErrorMessage = "499", "client closed the stream"
+			}
+		}
+		h.logUsage(info, translator.GetAndClearUsage(ctx), time.Since(start).Milliseconds(), body, metrics)
+	}
+	return err
+}
+
+func requestModel(body []byte) string {
+	var request struct {
+		Model string `json:"model"`
+	}
+	_ = json.Unmarshal(body, &request)
+	return request.Model
+}
+
+func (h *ChatHandler) forwardMimoFree(ctx context.Context, w http.ResponseWriter, body []byte, isStream bool, metrics *streamMetrics) error {
 	jwt, err := getMimoJWT()
 	if err != nil {
 		return fmt.Errorf("mimo bootstrap: %w", err)
@@ -131,6 +161,10 @@ func (h *ChatHandler) MimoFreeChat(ctx context.Context, w http.ResponseWriter, b
 		}
 		if !json.Valid(body) {
 			return &upstreamError{StatusCode: http.StatusBadGateway, Body: body}
+		}
+		metrics.ResponseBuf.Write(body)
+		if usage := translator.ParseResponseUsage(body); usage != nil {
+			translator.SetUsage(ctx, usage)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)

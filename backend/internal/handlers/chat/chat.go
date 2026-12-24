@@ -59,11 +59,7 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if err := h.validateRequestRateLimit(r); err != nil {
-		status := http.StatusTooManyRequests
-		if !errors.Is(err, auth.ErrRateLimitExceeded) {
-			status = http.StatusInternalServerError
-		}
-		handlerutil.WriteJSONError(w, status, err.Error())
+		handlerutil.WriteJSONError(w, limitErrorStatus(err), err.Error())
 		return
 	}
 	// Bypass synthetic requests (Claude Code naming, warmup, keepalive) after policy checks.
@@ -118,7 +114,7 @@ func (h *ChatHandler) handleSingleModel(ctx context.Context, w http.ResponseWrit
 			log.Error("chat", "upstream error after headers committed", "error", result)
 			return
 		}
-		handlerutil.WriteUpstreamError(cw)
+		writeForwardError(cw, result, handlerutil.WriteJSONError)
 	}
 }
 
@@ -158,11 +154,7 @@ func (h *ChatHandler) HandleMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.validateRequestRateLimit(r); err != nil {
-		status := http.StatusTooManyRequests
-		if !errors.Is(err, auth.ErrRateLimitExceeded) {
-			status = http.StatusInternalServerError
-		}
-		handlerutil.WriteAnthropicJSONError(w, status, err.Error())
+		handlerutil.WriteAnthropicJSONError(w, limitErrorStatus(err), err.Error())
 		return
 	}
 	translateResponse := true
@@ -329,10 +321,36 @@ func minPositiveInt64(a, b int64) int64 {
 	return min(a, b)
 }
 
+// limitErrorStatus maps a validateRequestRateLimit error to an HTTP status.
+// A used-up budget is 403, not 429, so clients do not keep retrying.
+func limitErrorStatus(err error) int {
+	switch {
+	case errors.Is(err, auth.ErrRateLimitExceeded):
+		return http.StatusTooManyRequests
+	case errors.Is(err, auth.ErrBudgetExhausted):
+		return http.StatusForbidden
+	default:
+		return http.StatusInternalServerError
+	}
+}
+
 func (h *ChatHandler) validateRequestRateLimit(r *http.Request) error {
 	key := middleware.GetAuthenticatedApiKey(r)
 	if key == nil || h.Repo == nil {
 		return nil
+	}
+
+	if key.TokenBudget > 0 {
+		counter, err := h.Repo.GetKeyCounter(key.ID)
+		if err != nil {
+			return fmt.Errorf("token budget lookup failed: %w", err)
+		}
+		if counter == nil {
+			return errors.New("token budget has no usage counter")
+		}
+		if counter.TotalTokens >= key.TokenBudget {
+			return auth.ErrBudgetExhausted
+		}
 	}
 
 	var keyRPM int
@@ -393,7 +411,7 @@ func (h *ChatHandler) handleMessagesSingleModel(ctx context.Context, w http.Resp
 			log.Error("chat", "upstream error after headers committed", "error", result)
 			return
 		}
-		handlerutil.WriteUpstreamError(cw)
+		writeForwardError(cw, result, handlerutil.WriteAnthropicJSONError)
 	}
 }
 

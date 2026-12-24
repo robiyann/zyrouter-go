@@ -1485,6 +1485,12 @@ func (h *AdminHandler) HandleUpdateSettings(w http.ResponseWriter, r *http.Reque
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
+	if days, ok := body["usageRetentionDays"]; ok {
+		if v, isNumber := days.(float64); !isNumber || v != float64(int(v)) || !db.ValidUsageRetention(int(v)) {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, fmt.Sprintf("usage history must be kept forever (0) or for at least %d days", db.MinUsageRetentionDays))
+			return
+		}
+	}
 	// Preserve the stored password hash so settings updates cannot wipe or overwrite it raw.
 	delete(body, "password")
 	if existing, err := h.repo.GetSettings(); err == nil && existing != nil && existing.Password != nil && *existing.Password != "" {

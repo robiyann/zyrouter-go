@@ -316,6 +316,7 @@ func (h *ChatHandler) handleComboFallback(ctx context.Context, w http.ResponseWr
 	cw := newCommittedResponseWriter(w)
 	var lastErr *upstreamError
 	var earliestRetryAfter string
+	busy := false
 	// Connections that failed with a retryable status this request; remaining
 	// combo models must not re-select them (same account = same 429 quota).
 	var excludeIDs []string
@@ -425,6 +426,12 @@ func (h *ChatHandler) handleComboFallback(ctx context.Context, w http.ResponseWr
 					fwdErr = h.tryForwardWithConnection(ctx, cw, modelInfo.Provider, modelInfo.Model, connID, connData, upstreamJSON, isStream, translateResponse, "/v1/chat/completions")
 				}
 
+				if errors.Is(fwdErr, errAccountsBusy) {
+					// Another account or model may be free; a full one is not at fault.
+					busy = true
+					excludeIDs = append(excludeIDs, connID)
+					continue
+				}
 				if fwdErr != nil {
 					if cw.IsCommitted() || ctx.Err() != nil {
 						if ctx.Err() != nil {
@@ -507,6 +514,10 @@ func (h *ChatHandler) handleComboFallback(ctx context.Context, w http.ResponseWr
 	if cw.IsCommitted() {
 		return
 	}
+	if busy {
+		writeForwardError(cw, errAccountsBusy, handlerutil.WriteJSONError)
+		return
+	}
 	handlerutil.WriteUpstreamError(cw)
 }
 
@@ -516,6 +527,7 @@ func (h *ChatHandler) handleMessagesComboFallback(ctx context.Context, w http.Re
 	cw := newCommittedResponseWriter(w)
 	var lastErr *upstreamError
 	var earliestRetryAfter string
+	busy := false
 
 	// Auto-capability-switch: convert body to JSON for detection
 	bodyJSON, _ := json.Marshal(translatedReq)
@@ -602,6 +614,12 @@ func (h *ChatHandler) handleMessagesComboFallback(ctx context.Context, w http.Re
 
 				fwdErr := h.tryForwardWithConnection(ctx, cw, modelInfo.Provider, modelInfo.Model, connID, connData, upstreamJSON, isStream, true, "/v1/messages")
 
+				if errors.Is(fwdErr, errAccountsBusy) {
+					// Another account or model may be free; a full one is not at fault.
+					busy = true
+					excludeIDs = append(excludeIDs, connID)
+					continue
+				}
 				if fwdErr != nil {
 					if cw.IsCommitted() || ctx.Err() != nil {
 						if ctx.Err() != nil {
@@ -682,6 +700,10 @@ func (h *ChatHandler) handleMessagesComboFallback(ctx context.Context, w http.Re
 		return
 	}
 	if cw.IsCommitted() {
+		return
+	}
+	if busy {
+		writeForwardError(cw, errAccountsBusy, handlerutil.WriteAnthropicJSONError)
 		return
 	}
 	handlerutil.WriteUpstreamError(cw)
