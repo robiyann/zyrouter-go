@@ -255,7 +255,7 @@ func (h *AdminHandler) HandleHealthCheckProviderConnections(w http.ResponseWrite
 	filter := db.ConnectionFilter{Provider: canonical}
 	limit := 0
 	if req.All {
-		filter, _ = req.filter(canonical)
+		filter, _ = req.filter(canonical, h.accountNameBase(canonical))
 		limit = max(req.Limit, 0)
 	} else if len(req.ConnectionIDs) > 0 {
 		filter.IDs = req.ConnectionIDs

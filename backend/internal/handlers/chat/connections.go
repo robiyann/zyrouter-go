@@ -316,7 +316,7 @@ func (h *ChatHandler) displayAccountLabel(connectionID string) string {
 	if h.Repo != nil {
 		if conn, err := h.Repo.GetProviderConnectionByID(connectionID); err == nil && conn != nil {
 			if conn.Name != nil && strings.TrimSpace(*conn.Name) != "" {
-				return strings.TrimSpace(*conn.Name)
+				return labels.Account(strings.TrimSpace(*conn.Name), conn.Provider, labels.AccountBase(h.Repo, conn.Provider))
 			}
 			if conn.Email != nil && strings.TrimSpace(*conn.Email) != "" {
 				return strings.TrimSpace(*conn.Email)

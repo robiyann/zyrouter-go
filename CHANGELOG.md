@@ -1,5 +1,11 @@
 # Zyrouter Unified Changelog
 
+### 2026-12-25 · Provider names instead of internal IDs
+
+- Custom providers are shown by the name you gave them, such as `coral`, instead of `openai-compatible-crl-56547`. This covers Model Labs, the alias and combo forms, the breadcrumb, topology, and usage.
+- Accounts created by older versions are shown as `coral-1` and can be searched by that name. The stored names do not change.
+- The usage history shows the account name instead of its internal ID.
+
 ### 2026-12-25 · Short account names and lists that scale
 
 - New accounts are named after their provider with a number, such as `coral-1` and `coral-2`. A name typed during a bulk import replaces the provider name. "Rename" in the bulk actions does the same for existing accounts.

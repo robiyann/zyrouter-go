@@ -123,6 +123,16 @@ assert.match(app, /\['unpublished', 'Unpublished'/, 'internal provider inventory
   assert.deepEqual(selectionBody({ all: false, ids: new Set(['x']) }, { connQuery: 'a', connStatus: 'all' }), { ids: ['x'] });
 }
 assert.doesNotMatch(app, /providers\?summary=1['"`]/, 'no page may download every account');
+// Custom providers are shown by name; their generated ID never reaches a label.
+{
+  const source = app.match(/const providerName = [\s\S]*?\nfunction withProviderNames\(text\) \{[\s\S]*?\n\}/)?.[0];
+  assert.ok(source, 'provider labels must go through withProviderNames');
+  const show = new Function('formatProviderBadge', `${source}; return withProviderNames;`)((id) => ({ label: id === 'openai-compatible-crl-56547' ? 'coral' : id }));
+  assert.equal(show('openai-compatible-crl-56547/org/model'), 'coral/org/model');
+  assert.equal(show('openai-compatible-crl-56547 #12'), 'coral-12');
+  assert.equal(show('openai-compatible-crl-56547 account (Ab12)'), 'coral account (Ab12)');
+  assert.equal(show('mistral/model'), 'mistral/model');
+}
 // System prompt uploads: decode text, refuse anything the API or a model cannot use.
 {
   const source = app.match(/function decodePromptFile\(name, buffer\) \{[\s\S]*?\n\}/)?.[0];

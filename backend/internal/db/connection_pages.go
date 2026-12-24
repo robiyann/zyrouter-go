@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"zyrouter/backend/internal/labels"
 	"zyrouter/backend/internal/models"
 )
 
@@ -24,6 +25,8 @@ type ConnectionFilter struct {
 	Provider string
 	IDs      []string
 	Query    string
+	// NameBase makes the search also match names as labels.Account shows them.
+	NameBase string
 	Status   string // "active", "disabled", or empty for both
 	Exclude  []string
 }
@@ -46,6 +49,10 @@ func (f ConnectionFilter) where() (string, []any) {
 		for i := range fields {
 			fields[i] += ` LIKE ? ESCAPE '\'`
 			args = append(args, like)
+		}
+		if f.NameBase != "" {
+			fields = append(fields, `replace(replace(name, provider || ' #', ? || '-'), provider, ?) LIKE ? ESCAPE '\'`)
+			args = append(args, f.NameBase, f.NameBase, like)
 		}
 		parts = append(parts, "("+strings.Join(fields, " OR ")+")")
 	}
@@ -80,6 +87,30 @@ func (r *Repo) ListConnections(f ConnectionFilter, limit, offset int) ([]*models
 		conns = append(conns, &c)
 	}
 	return conns, rows.Err()
+}
+
+// connectionNames returns display names by account ID.
+func (r *Repo) connectionNames(ids []string) map[string]string {
+	names := map[string]string{}
+	raw, _ := json.Marshal(ids)
+	rows, err := r.db.Query("SELECT id, provider, COALESCE(NULLIF(name, ''), email, '') FROM providerConnections WHERE id IN (SELECT value FROM json_each(?))", string(raw))
+	if err != nil {
+		return names
+	}
+	defer rows.Close()
+	type account struct{ id, provider, name string }
+	accounts := []account{}
+	for rows.Next() {
+		var a account
+		if rows.Scan(&a.id, &a.provider, &a.name) == nil && a.name != "" {
+			accounts = append(accounts, a)
+		}
+	}
+	_ = rows.Close()
+	for _, a := range accounts {
+		names[a.id] = labels.Account(a.name, a.provider, labels.AccountBase(r, a.provider))
+	}
+	return names
 }
 
 // CountConnections returns how many accounts match the filter.
@@ -156,30 +187,46 @@ type querier interface {
 	Query(query string, args ...any) (*sql.Rows, error)
 }
 
-// maxNameNumber returns the highest N among accounts named "<base>-N".
-func maxNameNumber(q querier, provider, base string, skip map[string]bool) (int, error) {
-	prefix := base + "-"
-	rows, err := q.Query("SELECT id, name FROM providerConnections WHERE provider = ? AND substr(name, 1, length(?)) = ?", provider, prefix, prefix)
-	if err != nil {
-		return 0, err
+// numberedPrefixes lists what can precede the number in a name shown as
+// "<base>-N". It includes the form older versions stored, see labels.Account.
+func (r *Repo) numberedPrefixes(provider, base string) []string {
+	prefixes := []string{base + "-"}
+	if base == labels.AccountBase(r, provider) {
+		prefixes = append(prefixes, provider+" #")
 	}
-	defer rows.Close()
-	highest := 0
-	for rows.Next() {
-		var id, name string
-		if err := rows.Scan(&id, &name); err != nil {
-			return 0, err
-		}
-		if n, err := strconv.Atoi(name[len(prefix):]); err == nil && !skip[id] {
-			highest = max(highest, n)
-		}
-	}
-	return highest, rows.Err()
+	return prefixes
 }
 
-// MaxConnectionNameNumber returns the highest N among accounts named "<base>-N".
+// maxNameNumber returns the highest number that follows one of the prefixes.
+func maxNameNumber(q querier, provider string, prefixes []string, skip map[string]bool) (int, error) {
+	highest := 0
+	for _, prefix := range prefixes {
+		rows, err := q.Query("SELECT id, name FROM providerConnections WHERE provider = ? AND substr(name, 1, length(?)) = ?", provider, prefix, prefix)
+		if err != nil {
+			return 0, err
+		}
+		for rows.Next() {
+			var id, name string
+			if err := rows.Scan(&id, &name); err != nil {
+				_ = rows.Close()
+				return 0, err
+			}
+			if n, err := strconv.Atoi(name[len(prefix):]); err == nil && !skip[id] {
+				highest = max(highest, n)
+			}
+		}
+		err = rows.Err()
+		_ = rows.Close()
+		if err != nil {
+			return 0, err
+		}
+	}
+	return highest, nil
+}
+
+// MaxConnectionNameNumber returns the highest N among accounts shown as "<base>-N".
 func (r *Repo) MaxConnectionNameNumber(provider, base string) (int, error) {
-	return maxNameNumber(r.db, provider, base, nil)
+	return maxNameNumber(r.db, provider, r.numberedPrefixes(provider, base), nil)
 }
 
 func now() string { return time.Now().UTC().Format(time.RFC3339) }
@@ -222,6 +269,7 @@ func (r *Repo) AssignConnectionProxies(f ConnectionFilter, poolIDs []string) (in
 // on, in routing order. Accounts with an email keep their name, and numbers
 // used by accounts outside the selection are not reused.
 func (r *Repo) RenameConnections(f ConnectionFilter, base string) (int, error) {
+	prefixes := r.numberedPrefixes(f.Provider, base)
 	return r.updateEach(f, func(tx *sql.Tx, conns []connectionRef) (int, error) {
 		selected := make(map[string]bool, len(conns))
 		targets := conns[:0]
@@ -231,7 +279,7 @@ func (r *Repo) RenameConnections(f ConnectionFilter, base string) (int, error) {
 				targets = append(targets, c)
 			}
 		}
-		start, err := maxNameNumber(tx, f.Provider, base, selected)
+		start, err := maxNameNumber(tx, f.Provider, prefixes, selected)
 		if err != nil {
 			return 0, err
 		}

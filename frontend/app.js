@@ -2991,7 +2991,7 @@ async function renderProviderDetail(provId, options = {}) {
       request('/api/settings'),
       request('/api/custom-models').catch(() => ({ customModels: [] })),
       request('/api/provider-prefixes').catch(() => ({ prefixes: {} })),
-      request('/api/provider-nodes').catch(() => ({ nodes: [] })),
+      fetchProviderNodes().catch(() => ({ nodes: [] })),
       request('/api/model-aliases').catch(() => ({ aliases: {}, records: [] })),
       request(`/api/providers/${encodeURIComponent(provId)}/models?cached=1`).catch(() => ({ models: [], inventory: {} }))
     ]);
@@ -3022,6 +3022,7 @@ async function renderProviderDetail(provId, options = {}) {
       meta = { id: provId, name: provId.toUpperCase(), desc: 'Custom Provider', icon: '🔌', defaultModels: [] };
     }
 
+    breadcrumb.textContent = `Providers / ${providerName(provId)}`;
     const isFreeProvider = meta.category === 'free' || meta.authType === 'free' || meta.authType === 'noauth';
     const activePrefix = (prefixPayload.prefixes || {})[provId] || matchedNode?.prefix || meta.alias || provId;
     const providerStrategy = (settingsPayload.providerStrategies || {})[provId] || {};
@@ -3430,7 +3431,7 @@ function openBatchAliasModal(provId, preselectedModels = null) {
             <div class="prov-modal-identity">
               <div style="min-width:0;">
                 <span class="kicker" style="color:var(--lime);">Batch publish alias</span>
-                <h3>Batch Add Alias &bull; ${escapeHtml(provId)}</h3>
+                <h3>Batch Add Alias &bull; ${escapeHtml(providerName(provId))}</h3>
               </div>
             </div>
             <button class="alias-modal-close" type="button" id="btn-close-batch-alias">&times;</button>
@@ -3612,7 +3613,7 @@ function openBatchAliasModal(provId, preselectedModels = null) {
               ${conflicts.map((c, idx) => `
                 <div class="zy-batch-row" data-conflict-idx="${idx}" style="display:grid; grid-template-columns: 1fr 1fr auto; gap:10px; align-items:center;">
                   <div style="min-width:0;">
-                    <code class="model-id-code">${escapeHtml(provId)}/${escapeHtml(c.upstream)}</code>
+                    <code class="model-id-code">${escapeHtml(providerName(provId))}/${escapeHtml(c.upstream)}</code>
                     <div class="ui-mono-muted" style="font-size:12px; color:var(--danger-text);">${escapeHtml(c.reason)}</div>
                   </div>
                   <input type="text" class="conflict-new-alias" value="${escapeHtml(c.alias)}" placeholder="Nama alias baru..." />
@@ -5305,7 +5306,7 @@ async function openProviderModal(provId = 'antigravity') {
   let customNodeMeta = null;
   if (provId.startsWith('openai-compatible') || provId.startsWith('anthropic-compatible')) {
     try {
-      const nodesData = await request('/api/provider-nodes');
+      const nodesData = await fetchProviderNodes();
       const node = (nodesData.nodes || []).find((n) => n.id === provId);
       if (node) {
         customNodeMeta = {
@@ -6801,7 +6802,7 @@ function renderCombos(payload) {
                   <div style="display:flex; align-items:center; flex-wrap:wrap; gap:4px;">
                     ${models.map((m, idx) => `
                       <span style="display:inline-flex; align-items:center; gap:4px;">
-                        <code class="model-id-code" style="font-size:12px;">${escapeHtml(m)}</code>
+                        <code class="model-id-code" style="font-size:12px;" title="${escapeHtml(m)}">${escapeHtml(withProviderNames(m))}</code>
                         ${idx < models.length - 1 ? '<span style="color:var(--dim); font-size:12px;">&rarr;</span>' : ''}
                       </span>
                     `).join('')}
@@ -7563,6 +7564,16 @@ function sentenceCase(value) {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+// Custom providers have generated IDs such as openai-compatible-crl-56547. These
+// show the name the user chose instead; the ID stays in tooltips and in data.
+const providerName = (provId) => formatProviderBadge(provId).label;
+function withProviderNames(text) {
+  return String(text ?? '').replace(/(?:openai|anthropic)-compatible-[a-z0-9]+-\w+(?: #(?=\d))?/gi, (match) => {
+    const numbered = match.endsWith(' #');
+    return providerName(numbered ? match.slice(0, -2) : match) + (numbered ? '-' : '');
+  });
+}
+
 function formatProviderBadge(provId) {
   if (!provId) return { label: 'Gateway', title: '', icon: '' };
   const raw = String(provId).trim();
@@ -7598,11 +7609,11 @@ function formatProviderBadge(provId) {
   }
 
   // 3. Fallback for raw UUID node IDs if not found in cache
-  if (lower.startsWith('openai-compatible-chat-') || lower.startsWith('anthropic-compatible-')) {
+  if (lower.startsWith('openai-compatible-') || lower.startsWith('anthropic-compatible-')) {
     const parts = raw.split('-');
     const shortId = parts[parts.length - 1] || raw;
     return {
-      label: `Node ${shortId.slice(0, 6)}`,
+      label: `Custom ${shortId.slice(0, 6)}`,
       title: raw,
       icon: lower.startsWith('anthropic') ? '🎭' : '🔌'
     };
@@ -7976,10 +7987,10 @@ function renderModelLabs(payload = {}) {
   const activeProvider = String(activeRecord.provider || (labsSelectedModel.includes('/') ? labsSelectedModel.split('/')[0] : 'gateway'));
 
   const providerRows = Array.from(providerGroups.entries()).sort(([a], [b]) => a.localeCompare(b)).map(([provider, entries]) => `
-    <button type="button" class="mlab-provider-card" data-labs-provider="${escapeHtml(provider)}" data-labs-search="${escapeHtml(provider.toLowerCase())}">
+    <button type="button" class="mlab-provider-card" data-labs-provider="${escapeHtml(provider)}" data-labs-search="${escapeHtml(`${provider} ${providerName(provider)}`.toLowerCase())}">
       <span class="material-symbols-outlined mlab-provider-icon">hub</span>
       <span>
-        <strong>${escapeHtml(provider)}</strong>
+        <strong>${escapeHtml(providerName(provider))}</strong>
         <small>${entries.length} published model${entries.length === 1 ? '' : 's'}</small>
       </span>
       <span class="material-symbols-outlined mlab-model-check">arrow_forward</span>
@@ -7989,7 +8000,7 @@ function renderModelLabs(payload = {}) {
   const modelRows = models.map((model) => {
     const record = aliasMap.get(model.id) || {};
     const hasCustomPrompt = Boolean(String(record.systemPrompt || '').trim());
-    const target = record.provider && record.upstreamModel ? `${record.provider} / ${record.upstreamModel}` : 'Published gateway alias';
+    const target = record.provider && record.upstreamModel ? `${providerName(record.provider)} / ${record.upstreamModel}` : 'Published gateway alias';
     const prov = String(record.provider || (model.id.includes('/') ? model.id.split('/')[0] : 'gateway')).toLowerCase();
     return `
       <button type="button" class="mlab-model-row${model.id === labsSelectedModel ? ' selected' : ''}" data-labs-model="${escapeHtml(model.id)}" data-labs-provider="${escapeHtml(prov)}" data-labs-search="${escapeHtml(`${model.id} ${target} ${prov}`.toLowerCase())}">
@@ -8017,7 +8028,7 @@ function renderModelLabs(payload = {}) {
         const promptText = String(rec.systemPrompt || '').trim();
         const estToks = Math.max(1, Math.ceil(promptText.length / 4));
         const mode = String(rec.systemPromptMode || 'append').toLowerCase();
-        const targetLabel = rec.provider === '__combo__' ? `combo: ${rec.upstreamModel}` : `${rec.provider}/${rec.upstreamModel}`;
+        const targetLabel = rec.provider === '__combo__' ? `combo: ${rec.upstreamModel}` : `${providerName(rec.provider)}/${rec.upstreamModel}`;
         return `
           <div class="mlab-studio-item" data-studio-alias="${escapeHtml(rec.alias)}">
             <div class="mlab-studio-item-head">
@@ -8050,7 +8061,7 @@ function renderModelLabs(payload = {}) {
             <button type="button" class="mlab-model-badge" id="labs-open-picker" title="Switch active model">
               <span class="material-symbols-outlined mlab-model-badge-icon">psychology</span>
               <div class="mlab-model-badge-text">
-                <span class="mlab-model-badge-provider" id="labs-selected-provider-pill">${escapeHtml(activeProvider)}</span>
+                <span class="mlab-model-badge-provider" id="labs-selected-provider-pill">${escapeHtml(providerName(activeProvider))}</span>
                 <strong class="mlab-model-badge-name" id="labs-selected-model">${escapeHtml(labsSelectedModel || 'Select model')}</strong>
               </div>
               <span class="material-symbols-outlined mlab-model-badge-arrow">unfold_more</span>
@@ -8346,7 +8357,7 @@ function renderModelLabs(payload = {}) {
 
           <div class="mlab-picker-chips" id="labs-provider-chips">
             <button type="button" class="mlab-chip active" data-chip-provider="all">All (${models.length})</button>
-            ${Array.from(providerGroups.entries()).map(([prov, list]) => `<button type="button" class="mlab-chip" data-chip-provider="${escapeHtml(prov.toLowerCase())}">${escapeHtml(prov)} (${list.length})</button>`).join('')}
+            ${Array.from(providerGroups.entries()).map(([prov, list]) => `<button type="button" class="mlab-chip" data-chip-provider="${escapeHtml(prov.toLowerCase())}">${escapeHtml(providerName(prov))} (${list.length})</button>`).join('')}
           </div>
 
           <!-- Provider step (kept for test compatibility) -->
@@ -8693,7 +8704,7 @@ function bindModelLabs(payload = {}) {
     const modelLabel = document.querySelector('#labs-selected-model');
     if (modelLabel) modelLabel.textContent = modelID;
     const providerPill = document.querySelector('#labs-selected-provider-pill');
-    if (providerPill) providerPill.textContent = provName;
+    if (providerPill) providerPill.textContent = providerName(provName);
     const inline = document.querySelector('#labs-open-picker-inline');
     if (inline) inline.textContent = modelID;
     if (input) input.placeholder = `Message ${modelID}…`;
@@ -9059,7 +9070,7 @@ function bindModelLabs(payload = {}) {
       const model = String(compareModelSelect?.value || '') || 'Base model';
       const baseRec = aliasMap.get(model);
       const targetEl = document.querySelector('#ib-base-target');
-      if (targetEl) targetEl.textContent = !baseRec ? '' : baseRec.provider === '__combo__' ? `Combo ${baseRec.upstreamModel}` : `Routes to ${baseRec.provider}/${baseRec.upstreamModel}`;
+      if (targetEl) targetEl.textContent = !baseRec ? '' : baseRec.provider === '__combo__' ? `Combo ${baseRec.upstreamModel}` : `Routes to ${providerName(baseRec.provider)}/${baseRec.upstreamModel}`;
       if (beforeLabel) beforeLabel.textContent = model;
       if (afterLabel) afterLabel.textContent = `${model} + ${benchDraftMode}`;
     }
@@ -9137,7 +9148,7 @@ function bindModelLabs(payload = {}) {
       if (!rec) { showToast('Pick a published custom model first', 'error'); return; }
       const base = findBaseAliasFor(rec);
       if (!base) {
-        showToast(`No plain alias targets ${rec.provider}/${rec.upstreamModel}; publish one to get a clean baseline`, 'error');
+        showToast(`No plain alias targets ${providerName(rec.provider)}/${rec.upstreamModel}; publish one to get a clean baseline`, 'error');
         return;
       }
       beforeModel = base.alias;
@@ -9429,7 +9440,7 @@ function renderUsage(payload) {
                 const isErr = item.status === 'error' || String(item.status).startsWith('4') || String(item.status).startsWith('5');
                 const displayStatus = (item.status === 'ok' || item.status === 'success') ? '200' : String(item.status || item.count || '200');
                 const pName = item.provider || item.rawProvider || 'Gateway';
-                const accName = item.account || item.connectionId || '--';
+                const accName = withProviderNames(item.account || item.connectionId || '--');
                 const proxyName = item.proxy || 'Direct';
                 const isRelay = proxyName !== 'Direct' && proxyName !== '--';
                 const displayModel = (item.publicModel && item.publicModel !== 'unknown') ? item.publicModel : (item.model || '--');
@@ -10237,7 +10248,7 @@ function routeExplorerStandbyDetail(branch) {
     ? `${branch.comboModels?.length || 0} models`
     : branch.totalAccounts > 0
       ? `${branch.activeAccounts}/${branch.totalAccounts} active`
-      : (branch.account || 'Ready');
+      : withProviderNames(branch.account || 'Ready');
   const tone = branch.kind === 'pruned' ? 'error' : (branch.activeAccounts > 0 || branch.lastStatus === 'Ready' || branch.lastStatus === 'Active' || isCombo) ? 'ok' : 'unknown';
   const provTarget = isCombo
     ? 'orchestrator'
@@ -10287,7 +10298,7 @@ async function fetchTopologyCatalogs(force = false) {
   const hasServerIngressSummary = Boolean(latestTopologyMapPayload?.ingressSummary?.topKeys);
   const [provRes, nodesRes, combosRes, keysRes] = await Promise.all([
     request('/api/providers?summary=1&limit=60&offset=0').catch(() => null),
-    request('/api/provider-nodes').catch(() => null),
+    fetchProviderNodes().catch(() => null),
     request('/api/combos').catch(() => null),
     hasServerIngressSummary
       ? Promise.resolve(null)
@@ -10658,8 +10669,26 @@ function captureScrollAnchor(anchorEl) {
   };
 }
 
+// Every page that reads the custom providers goes through here, so their names
+// stay current after one is added or renamed.
+async function fetchProviderNodes() {
+  const payload = await request('/api/provider-nodes');
+  cachedProviderNodes = payload.nodes || [];
+  return payload;
+}
+let providerNodesLoaded = null;
+function loadProviderNodes() {
+  providerNodesLoaded ||= fetchProviderNodes().catch(() => { providerNodesLoaded = null; });
+  return providerNodesLoaded;
+}
+window.zyProviderName = (provId) => providerName(provId);
+
 async function renderView(name, options = {}) {
-  if (name === 'overview') return;
+  if (name === 'overview') {
+    loadProviderNodes();
+    return;
+  }
+  await loadProviderNodes();
   if (name.startsWith('provider/')) {
     const provId = name.split('/')[1];
     await renderProviderDetail(provId, options);
@@ -10682,7 +10711,7 @@ async function renderView(name, options = {}) {
         providers: async () => {
           const [connsRes, nodesRes] = await Promise.all([
             request(`/api/providers?summary=1&limit=${providerPageSize}&offset=${(providerCurrentPage - 1) * providerPageSize}`).catch(() => ({ connections: [] })),
-            request('/api/provider-nodes').catch(() => ({ nodes: [] }))
+            fetchProviderNodes().catch(() => ({ nodes: [] }))
           ]);
           return {
             connections: connsRes.connections || [],
@@ -10742,7 +10771,7 @@ async function renderView(name, options = {}) {
         aliases: async () => {
           let [aliasRes, nodesRes] = await Promise.all([
             request(`/api/model-aliases?${new URLSearchParams({ page: aliasCurrentPage, pageSize: aliasPageSize, q: aliasSearchQuery, provider: aliasProviderFilter })}`),
-            request('/api/provider-nodes').catch(() => ({ nodes: [] }))
+            fetchProviderNodes().catch(() => ({ nodes: [] }))
           ]);
           if (aliasRes.page > 1 && (!aliasRes.records || aliasRes.records.length === 0) && Number(aliasRes.total || 0) > 0) {
             aliasCurrentPage = Math.max(1, Number(aliasRes.totalPages) || 1);
@@ -11928,7 +11957,7 @@ function setupComboBuilderInteractions(combo = {}, isNew = false, closeModal = (
         <div class="combo-step-row detail-model-row">
           <div class="ui-row" style="min-width:0; flex:1;">
             <span class="table-badge active">Step ${idx + 1}</span>
-            <code class="model-id-code">${escapeHtml(model)}</code>
+            <code class="model-id-code" title="${escapeHtml(model)}">${escapeHtml(withProviderNames(model))}</code>
           </div>
           <div class="ui-row">
             <button type="button" class="reorder-btn" data-step-up="${idx}" ${idx === 0 ? 'disabled' : ''} title="Move Up">▲</button>
@@ -12217,7 +12246,7 @@ function openCreateComboModal(comboId = null) {
     request('/api/providers?summary=1&includeConnections=0').catch(() => ({ providerStats: {} })),
     request('/models').catch(() => ({ data: [] })),
     request('/api/model-aliases').catch(() => ({ aliases: {} })),
-    request('/api/provider-nodes').catch(() => ({ nodes: [] }))
+    fetchProviderNodes().catch(() => ({ nodes: [] }))
   ]).then(([comboPayload, provPayload, modelPayload, aliasPayload, nodesPayload]) => {
     // Combos cannot contain other combos, so their aliases are not offered.
     const allActiveModels = (modelPayload.data || []).map((model) => typeof model === 'string' ? model : model.id)
@@ -12273,7 +12302,7 @@ function bindComboEditors() {
 async function openCreateAliasModal(editAlias = '', editTarget = '', editActive = 1, editConnectionID = '', editCapabilities = []) {
   const [provPayload, nodesPayload, aliasPayload] = await Promise.all([
     request('/api/providers?summary=1&includeConnections=0').catch(() => ({ providerStats: {} })),
-    request('/api/provider-nodes').catch(() => ({ nodes: [] })),
+    fetchProviderNodes().catch(() => ({ nodes: [] })),
     request('/api/model-aliases').catch(() => ({ aliases: {}, records: [] }))
   ]);
   const accountCount = (provider) => provPayload.providerStats?.[provider]?.total || 0;
@@ -12401,7 +12430,7 @@ async function openCreateAliasModal(editAlias = '', editTarget = '', editActive 
           <div class="alias-route-preview" id="alias-route-preview">
             <strong>${escapeHtml(editAlias || 'alias-id')}</strong>
             <span>&rarr;</span>
-            <code>${escapeHtml(selectedProvider)}/${escapeHtml(selectedModel || '...')}</code>
+            <code>${escapeHtml(providerName(selectedProvider))}/${escapeHtml(selectedModel || '...')}</code>
           </div>
         </div>
         <button class="alias-modal-close" type="button" id="btn-close-alias-modal" aria-label="Close modal">&times;</button>
@@ -12585,7 +12614,7 @@ async function openCreateAliasModal(editAlias = '', editTarget = '', editActive 
     const aliasName = String(aliasInput?.value || '').trim() || 'alias-id';
     const prov = String(providerSelect?.value || '').trim() || 'provider';
     const model = String(targetModelInput?.value || '').trim() || '...';
-    routePreview.innerHTML = `<strong>${escapeHtml(aliasName)}</strong><span>&rarr;</span><code>${escapeHtml(prov)}/${escapeHtml(model)}</code>`;
+    routePreview.innerHTML = `<strong>${escapeHtml(aliasName)}</strong><span>&rarr;</span><code>${escapeHtml(prov === 'provider' ? prov : providerName(prov))}/${escapeHtml(model)}</code>`;
   };
 
   form.querySelectorAll('[data-active-choice]').forEach((btn) => {
@@ -12820,7 +12849,7 @@ async function openCreateAliasModal(editAlias = '', editTarget = '', editActive 
       <span class="alias-combo-val">
         <span class="alias-combo-icon">${renderProviderIcon(item.id, item.icon)}</span>
         <span class="alias-combo-name">${escapeHtml(item.name)}</span>
-        <code class="alias-combo-id">${escapeHtml(item.id)}</code>
+        ${/-compatible-/.test(item.id) ? '' : `<code class="alias-combo-id">${escapeHtml(item.id)}</code>`}
       </span>
       <span class="alias-combo-right">
         <span class="alias-combo-badge ${escapeHtml(item.badgeClass)}">${escapeHtml(item.badge)}</span>
@@ -12897,7 +12926,7 @@ async function openCreateAliasModal(editAlias = '', editTarget = '', editActive 
             <span class="alias-combo-val">
               <span class="alias-combo-icon">${renderProviderIcon(item.id, item.icon)}</span>
               <span class="alias-combo-name">${escapeHtml(item.name)}</span>
-              <code class="alias-combo-id">${escapeHtml(item.id)}</code>
+              ${/-compatible-/.test(item.id) ? '' : `<code class="alias-combo-id">${escapeHtml(item.id)}</code>`}
             </span>
             <span class="alias-combo-right">
               <span class="alias-combo-badge ${escapeHtml(item.badgeClass)}">${escapeHtml(item.badge)}</span>
@@ -14646,7 +14675,7 @@ function openPayloadInspectorDrawer(reqData = {}) {
             <div><span class="ui-mono-muted">Model:</span> <strong class="ui-text-accent">${escapeHtml((reqData.publicModel && reqData.publicModel !== 'unknown') ? reqData.publicModel : (reqData.model || '--'))}</strong></div>
             <div><span class="ui-mono-muted">Key Name:</span> <strong style="color:var(--text-bright);">${escapeHtml(reqData.clientIdentity || '--')}</strong>${reqData.clientUser ? ` <span class="ui-mono-muted">(${escapeHtml(reqData.clientUser)})</span>` : ''}</div>
             <div><span class="ui-mono-muted">Client IP &amp; Source:</span> <span style="color:var(--text-bright);">${escapeHtml([reqData.clientIp, reqData.clientSource].filter(Boolean).join(' · ') || '--')}</span></div>
-            <div><span class="ui-mono-muted">Account:</span> <span style="color:var(--text-bright);">${escapeHtml(reqData.account || reqData.connectionId || 'Primary Node')}</span></div>
+            <div><span class="ui-mono-muted">Account:</span> <span style="color:var(--text-bright);">${escapeHtml(withProviderNames(reqData.account || reqData.connectionId || 'Primary Node'))}</span></div>
             <div><span class="ui-mono-muted">Outbound Proxy:</span> <span class="table-badge ${reqData.proxy && reqData.proxy !== 'Direct' ? 'purple' : ''}">${escapeHtml(reqData.proxy || 'Direct')}</span></div>
             <div><span class="ui-mono-muted">Strategy:</span> <span>${escapeHtml(reqData.strategy || 'fallback')}</span></div>
           </div>
@@ -14745,7 +14774,7 @@ function setView(name) {
     generic.classList.toggle('hidden', name === 'overview');
     generic.classList.toggle('labs-mode', name === 'labs');
     generic.classList.toggle('topology-mode', name === 'topology');
-    breadcrumb.textContent = name.startsWith('provider/') ? `Providers / ${name.split('/')[1]}` : data[0];
+    breadcrumb.textContent = name.startsWith('provider/') ? `Providers / ${providerName(name.split('/')[1])}` : data[0];
     if (name !== 'overview') {
       document.querySelector('#generic-title').textContent = data[1];
       document.querySelector('#generic-subtitle').textContent = data[2];
@@ -15938,7 +15967,7 @@ startStream('/api/usage/stream', (payload) => {
         tr.innerHTML = `
           <td><div style="font-family:var(--mono); line-height:1.2;"><span style="font-size:12px; color:var(--text-bright); font-weight:500;">${escapeHtml(timeStr)}</span><small style="display:block; font-size:12px; color:var(--muted);">${escapeHtml(dateStr)}</small></div></td>
           <td><code class="model-id-code" style="font-size:12px;">${escapeHtml(displayModel)}</code></td>
-          <td><div style="line-height:1.25;"><strong style="color:var(--text-bright); font-size:12px;">${escapeHtml(topReq.provider || '--')}</strong><small style="display:block; font-size:12px; font-family:var(--mono); color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:180px;">${escapeHtml(topReq.account || topReq.connectionId || '--')}</small></div></td>
+          <td><div style="line-height:1.25;"><strong style="color:var(--text-bright); font-size:12px;">${escapeHtml(topReq.provider || '--')}</strong><small style="display:block; font-size:12px; font-family:var(--mono); color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:180px;">${escapeHtml(withProviderNames(topReq.account || topReq.connectionId || '--'))}</small></div></td>
           <td><div style="line-height:1.25;"><span class="table-badge ${proxyName !== 'Direct' && proxyName !== '--' ? 'purple' : ''}">${escapeHtml(proxyName)}</span>${topReq.strategy ? `<small class="ui-mono-muted" style="display:block; font-size:12px;  margin-top:2px;">${escapeHtml(topReq.strategy)}</small>` : ''}</div></td>
           <td><div style="line-height:1.3; max-width:230px;"><strong style="display:block; color:var(--text-bright); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(clientTitle)}">${escapeHtml(clientIdentity)}${clientUser ? ` <span style="font-weight:500; color:var(--muted);">(${escapeHtml(clientUser)})</span>` : ''}</strong><small style="display:block; font-size:12px; font-family:var(--mono); color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(clientMeta)}">${escapeHtml(clientMeta)}</small></div></td>
           <td><span class="table-cell-mono" style="font-size:12px; color:var(--text);">${toks > 0 ? toks.toLocaleString() : '--'}</span></td>

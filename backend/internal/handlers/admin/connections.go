@@ -6,12 +6,12 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"github.com/go-chi/chi/v5"
 
 	"zyrouter/backend/internal/db"
 	"zyrouter/backend/internal/handlerutil"
+	"zyrouter/backend/internal/labels"
 	"zyrouter/backend/internal/models"
 	"zyrouter/backend/internal/providers"
 )
@@ -29,7 +29,7 @@ type connectionRow struct {
 	ProxyPoolID string `json:"proxyPoolId,omitempty"`
 }
 
-func newConnectionRow(c *models.ProviderConnection) connectionRow {
+func newConnectionRow(c *models.ProviderConnection, base string) connectionRow {
 	var data struct {
 		APIKey      string `json:"apiKey"`
 		BaseURL     string `json:"baseUrl"`
@@ -38,7 +38,7 @@ func newConnectionRow(c *models.ProviderConnection) connectionRow {
 	_ = json.Unmarshal([]byte(c.Data), &data)
 	row := connectionRow{ID: c.ID, Name: c.ID, Priority: c.Priority, IsActive: c.IsActive == 1}
 	if c.Name != nil && *c.Name != "" {
-		row.Name = *c.Name
+		row.Name = labels.Account(*c.Name, c.Provider, base)
 	}
 	if data.ProxyPoolID != "__none__" {
 		row.ProxyPoolID = data.ProxyPoolID
@@ -73,9 +73,9 @@ type connectionSelection struct {
 	Exclude []string `json:"exclude"`
 }
 
-func (s connectionSelection) filter(provider string) (db.ConnectionFilter, bool) {
+func (s connectionSelection) filter(provider, base string) (db.ConnectionFilter, bool) {
 	if s.All {
-		return db.ConnectionFilter{Provider: provider, Query: s.Query, Status: s.Status, Exclude: s.Exclude}, true
+		return db.ConnectionFilter{Provider: provider, NameBase: base, Query: s.Query, Status: s.Status, Exclude: s.Exclude}, true
 	}
 	return db.ConnectionFilter{Provider: provider, IDs: s.IDs}, len(s.IDs) > 0
 }
@@ -91,7 +91,8 @@ func (h *AdminHandler) HandleListConnections(w http.ResponseWriter, r *http.Requ
 		limit = 100
 	}
 	offset, _ := strconv.Atoi(query.Get("offset"))
-	filter := db.ConnectionFilter{Provider: provider, Query: query.Get("q"), Status: query.Get("status")}
+	base := h.accountNameBase(provider)
+	filter := db.ConnectionFilter{Provider: provider, NameBase: base, Query: query.Get("q"), Status: query.Get("status")}
 	fail := func(err error) { handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error()) }
 
 	conns, err := h.repo.ListConnections(filter, limit, max(offset, 0))
@@ -101,7 +102,7 @@ func (h *AdminHandler) HandleListConnections(w http.ResponseWriter, r *http.Requ
 	}
 	items := make([]connectionRow, len(conns))
 	for i, c := range conns {
-		items[i] = newConnectionRow(c)
+		items[i] = newConnectionRow(c, base)
 	}
 	out := map[string]any{"items": items}
 	for name, f := range map[string]db.ConnectionFilter{
@@ -139,7 +140,7 @@ func (h *AdminHandler) HandleConnectionAction(w http.ResponseWriter, r *http.Req
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	filter, ok := body.filter(provider)
+	filter, ok := body.filter(provider, h.accountNameBase(provider))
 	if !ok {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "select at least one account")
 		return
@@ -205,36 +206,15 @@ func (h *AdminHandler) activeProxyPoolIDs() ([]string, error) {
 	return ids, nil
 }
 
-// accountNameBase is the part before the number in generated account names:
-// the name the user gave a custom provider, or the ID of a built-in one.
+// accountNameBase is the part before the number in generated account names.
 func (h *AdminHandler) accountNameBase(provider string) string {
-	if name, err := h.repo.ProviderNodeName(provider); err == nil {
-		if base := slugName(name); base != "" {
-			return base
-		}
-	}
-	if base := slugName(provider); base != "" {
-		return base
-	}
-	return "account"
-}
-
-func slugName(name string) string {
-	var b strings.Builder
-	for _, c := range strings.ToLower(name) {
-		if unicode.IsLetter(c) || unicode.IsDigit(c) || c == '.' || c == '_' {
-			b.WriteRune(c)
-		} else if s := b.String(); s != "" && !strings.HasSuffix(s, "-") {
-			b.WriteByte('-')
-		}
-	}
-	return strings.Trim(b.String(), "-")
+	return labels.AccountBase(h.repo, provider)
 }
 
 // accountNamer returns a function that yields "<base>-N" for a provider,
 // continuing after the highest number in use.
 func (h *AdminHandler) accountNamer(provider, base string) func() string {
-	if base = slugName(base); base == "" {
+	if base = labels.Slug(base); base == "" {
 		base = h.accountNameBase(provider)
 	}
 	next := -1

@@ -96,6 +96,35 @@ func TestGeneratedAccountNames(t *testing.T) {
 	}
 }
 
+// Names from older versions contain the provider ID. They are shown, and can be
+// searched, in the current form without changing the stored name.
+func TestOldAccountNamesAreShownShort(t *testing.T) {
+	repo, cleanup := setupAdminTestDB(t)
+	defer cleanup()
+	h := NewAdminHandler(repo)
+	const id = "openai-compatible-crl-1"
+	if _, err := repo.RawDB().Exec(`INSERT INTO providerNodes (id, type, name, data, createdAt, updatedAt) VALUES (?, 'openai-compatible', 'Coral', '{}', 'x', 'x')`, id); err != nil {
+		t.Fatal(err)
+	}
+	seedAccounts(t, repo, id, 12)
+	if got := names(t, h, id, "q=coral-1&limit=2"); got != "coral-1 coral-10" {
+		t.Fatalf("shown: %s", got)
+	}
+	if code, out := postBulk(t, h.HandleConnectionAction, id, `{"action":"disable","all":true,"q":"coral-12"}`); code != 200 || out["updated"] != 1.0 {
+		t.Fatalf("action must match the shown names: %d %v", code, out)
+	}
+	// New accounts continue after the old numbers, so no name is shown twice.
+	if code, _ := postBulk(t, h.HandleBulkCreateProviderConnections, "", `{"connections":[{"provider":"`+id+`","data":"{\"apiKey\":\"new\"}"}]}`); code != 200 {
+		t.Fatal(code)
+	}
+	if got := names(t, h, id, "q=coral-13"); got != "coral-13" {
+		t.Fatalf("next name: %s", got)
+	}
+	if c, _ := repo.GetProviderConnectionByID(id + "-000001"); *c.Name != id+" #1" {
+		t.Fatalf("stored name changed: %s", *c.Name)
+	}
+}
+
 func TestConnectionPagesAndActions(t *testing.T) {
 	repo, cleanup := setupAdminTestDB(t)
 	defer cleanup()
@@ -116,7 +145,7 @@ func TestConnectionPagesAndActions(t *testing.T) {
 	if strings.Contains(raw, "sk-secret-0") || strings.Contains(raw, "apiKey") {
 		t.Fatal("the list must not contain credentials")
 	}
-	if got := names(t, h, "mistral", "q=%2325"); got != "mistral #25 mistral #250" {
+	if got := names(t, h, "mistral", "q=%2325"); got != "mistral-25 mistral-250" {
 		t.Fatalf("search: %s", got)
 	}
 	if got := names(t, h, "mistral", "q=%25"); got != "" {
@@ -124,7 +153,7 @@ func TestConnectionPagesAndActions(t *testing.T) {
 	}
 
 	act(`{"action":"disable","all":true,"q":"#25","exclude":["mistral-000250"]}`, 1)
-	if got := names(t, h, "mistral", "status=disabled"); got != "mistral #25" {
+	if got := names(t, h, "mistral", "status=disabled"); got != "mistral-25" {
 		t.Fatalf("disabled: %s", got)
 	}
 	act(`{"action":"proxy","ids":["mistral-000001"],"proxyPoolId":"p9"}`, 1)
@@ -140,7 +169,7 @@ func TestConnectionPagesAndActions(t *testing.T) {
 	act(`{"action":"top","ids":["mistral-000003"]}`, 1)
 	act(`{"action":"down","ids":["mistral-000003"]}`, 1)
 	act(`{"action":"up","ids":["mistral-000002"]}`, 1)
-	if got := names(t, h, "mistral", "limit=4"); got != "mistral #1 mistral #2 mistral #3 mistral #4" {
+	if got := names(t, h, "mistral", "limit=4"); got != "mistral-1 mistral-2 mistral-3 mistral-4" {
 		t.Fatalf("order: %s", got)
 	}
 

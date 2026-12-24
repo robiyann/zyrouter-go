@@ -191,8 +191,18 @@ func (r *Repo) GetAdminUsageHistoryCursor(limit int, rawCursor, providerFilter, 
 		}
 	}
 
+	accountIDs := make([]string, 0, len(result))
+	for _, item := range result {
+		accountIDs = append(accountIDs, item.connectionID)
+	}
+	accountNames := r.connectionNames(accountIDs)
+
 	items := make([]map[string]any, 0, len(result))
 	for _, item := range result {
+		account := item.connectionID
+		if name := accountNames[account]; name != "" {
+			account = name
+		}
 		displayProvider := labels.Provider(r, item.provider)
 		displayModel := labels.Model(r, item.provider, item.model)
 		if item.publicModel != "" && item.publicModel != "unknown" {
@@ -214,7 +224,7 @@ func (r *Repo) GetAdminUsageHistoryCursor(limit int, rawCursor, providerFilter, 
 			"id": item.dbID, "timestamp": item.timestamp,
 			"provider": displayProvider, "rawProvider": item.provider,
 			"model": displayModel, "rawModel": item.model, "publicModel": item.publicModel,
-			"account": item.connectionID, "proxy": item.proxy, "strategy": item.strategy,
+			"account": account, "connectionId": item.connectionID, "proxy": item.proxy, "strategy": item.strategy,
 			"promptTokens": item.prompt, "completionTokens": item.completion, "totalTokens": item.prompt + item.completion,
 			"status": item.status, "durationMs": item.latency,
 			"clientIdentity": clientIdent, "clientUser": clientUser, "clientIp": item.ip, "clientSource": item.source, "apiKeyId": item.apiKeyID,
