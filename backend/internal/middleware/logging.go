@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"net/http"
+	"strings"
 	"time"
 
 	"zyrouter/backend/internal/log"
@@ -67,6 +68,8 @@ func RequestLogger(next http.Handler) http.Handler {
 			log.Error("request", msg, "status", ww.status, "duration", durStr, "id", reqID)
 		case ww.status >= 400:
 			log.Warn("request", msg, "status", ww.status, "duration", durStr, "id", reqID)
+		case strings.HasPrefix(path, "/bansos/"):
+			// Every open page polls, which would push useful lines out of the log.
 		default:
 			log.Info("request", msg, "status", ww.status, "duration", durStr, "id", reqID)
 		}

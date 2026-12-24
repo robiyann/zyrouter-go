@@ -275,6 +275,9 @@ func (h *AdminHandler) HandleRotateKey(w http.ResponseWriter, r *http.Request) {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing key id")
 		return
 	}
+	if h.rejectBansosKey(w, id) {
+		return
+	}
 	newSecret, err := GenerateRandomKey()
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to generate rotated api key")
@@ -319,15 +322,43 @@ func maskAPIKey(value string) string {
 	return value[:7] + "..." + value[len(value)-4:]
 }
 
+// checkKeyLimits validates the expiry and budget of a key and normalizes the
+// expiry to UTC. An empty expiry means the key never expires.
+func checkKeyLimits(policy *models.KeyRestrictions, budget *int64) error {
+	if budget != nil && *budget < 0 {
+		return errors.New("token budget cannot be negative")
+	}
+	if policy == nil || policy.ExpiresAt == nil {
+		return nil
+	}
+	if strings.TrimSpace(*policy.ExpiresAt) == "" {
+		policy.ExpiresAt = nil
+		return nil
+	}
+	expires, err := time.Parse(time.RFC3339, strings.TrimSpace(*policy.ExpiresAt))
+	if err != nil {
+		return errors.New("expiry is not a valid date")
+	}
+	normalized := expires.UTC().Format(time.RFC3339)
+	policy.ExpiresAt = &normalized
+	return nil
+}
+
 func (h *AdminHandler) HandleCreateKey(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name          string                  `json:"name"`
 		MachineID     string                  `json:"machineId,omitempty"`
 		AccountTypeID string                  `json:"accountTypeId,omitempty"`
 		Restrictions  *models.KeyRestrictions `json:"restrictions,omitempty"`
+		TokenBudget   *int64                  `json:"tokenBudget,omitempty"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	if err := checkKeyLimits(body.Restrictions, body.TokenBudget); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -361,6 +392,16 @@ func (h *AdminHandler) HandleCreateKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if body.TokenBudget != nil && *body.TokenBudget > 0 {
+		if err := h.repo.SetKeyBudget(id, *body.TokenBudget, time.Now()); err != nil {
+			// Never leave behind a key without the limit that was asked for.
+			_ = h.repo.DeleteApiKey(id)
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to set the token budget")
+			return
+		}
+		apiKey.TokenBudget = *body.TokenBudget
+	}
+
 	accountTypeVal := "administrator"
 	if apiKey.AccountTypeID != nil && *apiKey.AccountTypeID != "" {
 		accountTypeVal = *apiKey.AccountTypeID
@@ -370,6 +411,7 @@ func (h *AdminHandler) HandleCreateKey(w http.ResponseWriter, r *http.Request) {
 		"id": apiKey.ID, "name": apiKey.Name, "key": keyStr,
 		"accountTypeId": accountTypeVal, "isActive": apiKey.IsActive,
 		"restrictions": apiKey.Restrictions, "createdAt": apiKey.CreatedAt,
+		"tokenBudget": apiKey.TokenBudget,
 		"recoverable": true,
 		"warning":     "Key encrypted at rest. Only authenticated dashboard sessions can reveal or copy it.",
 	})
@@ -387,6 +429,7 @@ func (h *AdminHandler) HandleUpdateKey(w http.ResponseWriter, r *http.Request) {
 		IsActive      *int                    `json:"isActive,omitempty"`
 		AccountTypeID *string                 `json:"accountTypeId,omitempty"`
 		Restrictions  *models.KeyRestrictions `json:"restrictions,omitempty"`
+		TokenBudget   *int64                  `json:"tokenBudget,omitempty"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid request body")
@@ -402,6 +445,28 @@ func (h *AdminHandler) HandleUpdateKey(w http.ResponseWriter, r *http.Request) {
 		body.AccountTypeID = &trimmed
 	}
 
+	if h.rejectBansosKey(w, id) {
+		return
+	}
+	if body.Restrictions != nil && body.Restrictions.ExpiresAt == nil {
+		// A client that does not know about expiry must not remove it. An empty
+		// string clears it on purpose.
+		current, err := h.repo.GetApiKeyByID(id)
+		if err != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to read API key")
+			return
+		}
+		if current != nil {
+			if policy, err := current.ParseRestrictions(); err == nil && policy != nil {
+				body.Restrictions.ExpiresAt = policy.ExpiresAt
+			}
+		}
+	}
+	if err := checkKeyLimits(body.Restrictions, body.TokenBudget); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
 	var restrictionsStr *string
 	if body.Restrictions != nil {
 		b, _ := json.Marshal(body.Restrictions)
@@ -414,6 +479,13 @@ func (h *AdminHandler) HandleUpdateKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if body.TokenBudget != nil {
+		if err := h.repo.SetKeyBudget(id, *body.TokenBudget, time.Now()); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to set the token budget")
+			return
+		}
+	}
+
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
@@ -421,6 +493,9 @@ func (h *AdminHandler) HandleDeleteKey(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	if id == "" {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing key id")
+		return
+	}
+	if h.rejectBansosKey(w, id) {
 		return
 	}
 	if err := h.repo.DeleteApiKey(id); err != nil {

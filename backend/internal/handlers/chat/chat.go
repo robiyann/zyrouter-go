@@ -463,41 +463,38 @@ func (h *ChatHandler) HandleModels(w http.ResponseWriter, r *http.Request) {
 	return
 }
 
-// handlePublishedAliasModels exposes only the admin-published alias registry.
-// Provider inventories and raw provider/model identifiers are never public.
-func (h *ChatHandler) handlePublishedAliasModels(w http.ResponseWriter, r *http.Request) {
-	type modelObj struct {
-		ID                  string `json:"id"`
-		Object              string `json:"object"`
-		Created             int64  `json:"created"`
-		OwnedBy             string `json:"owned_by"`
-		ContextLength       int    `json:"context_length,omitempty"`
-		MaxCompletionTokens int    `json:"max_completion_tokens,omitempty"`
-	}
+// PublicModel is one entry of the published model list.
+type PublicModel struct {
+	ID                  string `json:"id"`
+	Object              string `json:"object"`
+	Created             int64  `json:"created"`
+	OwnedBy             string `json:"owned_by"`
+	ContextLength       int    `json:"context_length,omitempty"`
+	MaxCompletionTokens int    `json:"max_completion_tokens,omitempty"`
+}
+
+// ListKeyModels returns the published aliases a key can use, sorted by name.
+// A nil key lists every enabled alias.
+func (h *ChatHandler) ListKeyModels(apiKey *models.APIKey) ([]PublicModel, error) {
 	aliases, err := h.Repo.GetModelAliases()
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to load published model aliases")
-		return
+		return nil, errors.New("failed to load published model aliases")
 	}
-	apiKey := middleware.GetAuthenticatedApiKey(r)
-	allowedAccountAliases := map[string]bool(nil)
-	listType := ""
+	var allowed map[string]bool
 	if apiKey != nil {
-		var tErr error
-		if listType, tErr = h.effectiveAccountType(apiKey); tErr != nil {
-			handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to load account model permissions")
-			return
+		accountType, err := h.effectiveAccountType(apiKey)
+		if err != nil {
+			return nil, errors.New("failed to load account model permissions")
 		}
-	}
-	if apiKey != nil && listType != "administrator" {
-		list, listErr := h.Repo.GetAccountTypeModels(listType)
-		if listErr != nil {
-			handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to load account model permissions")
-			return
-		}
-		allowedAccountAliases = make(map[string]bool, len(list))
-		for _, alias := range list {
-			allowedAccountAliases[alias] = true
+		if accountType != "administrator" {
+			list, err := h.Repo.GetAccountTypeModels(accountType)
+			if err != nil {
+				return nil, errors.New("failed to load account model permissions")
+			}
+			allowed = make(map[string]bool, len(list))
+			for _, alias := range list {
+				allowed[alias] = true
+			}
 		}
 	}
 	ordered := make([]string, 0, len(aliases))
@@ -505,22 +502,30 @@ func (h *ChatHandler) handlePublishedAliasModels(w http.ResponseWriter, r *http.
 		ordered = append(ordered, string(alias))
 	}
 	sort.Strings(ordered)
-	data := make([]modelObj, 0, len(ordered))
+	data := make([]PublicModel, 0, len(ordered))
 	for _, alias := range ordered {
-		if allowedAccountAliases != nil && !allowedAccountAliases[alias] {
+		if allowed != nil && !allowed[alias] {
 			continue
 		}
 		info, resolveErr := h.resolveEnabledModel(alias)
 		if resolveErr != nil || info == nil {
 			continue
 		}
-		if apiKey != nil {
-			if !h.isPublicAliasAllowed(apiKey, alias, info) {
-				continue
-			}
+		if apiKey != nil && !h.isPublicAliasAllowed(apiKey, alias, info) {
+			continue
 		}
 		ctxLen, maxOut := providers.GetTokenLimitsForModel(info.Provider, info.Model)
-		data = append(data, modelObj{ID: alias, Object: "model", Created: time.Now().Unix(), OwnedBy: "zyrouter", ContextLength: ctxLen, MaxCompletionTokens: maxOut})
+		data = append(data, PublicModel{ID: alias, Object: "model", Created: time.Now().Unix(), OwnedBy: "zyrouter", ContextLength: ctxLen, MaxCompletionTokens: maxOut})
+	}
+	return data, nil
+}
+
+// handlePublishedAliasModels exposes only the admin-published alias registry.
+func (h *ChatHandler) handlePublishedAliasModels(w http.ResponseWriter, r *http.Request) {
+	data, err := h.ListKeyModels(middleware.GetAuthenticatedApiKey(r))
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 	etagHash := sha256.New()
 	for _, item := range data {

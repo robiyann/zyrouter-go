@@ -9,12 +9,14 @@ import (
 	"zyrouter/backend/internal/constants"
 	"zyrouter/backend/internal/db"
 	"zyrouter/backend/internal/handlers/admin"
+	"zyrouter/backend/internal/handlers/bansos"
 	"zyrouter/backend/internal/handlers/chat"
 	"zyrouter/backend/internal/handlers/deployment"
 	"zyrouter/backend/internal/handlers/oauth"
 	"zyrouter/backend/internal/handlers/shared"
 	"zyrouter/backend/internal/handlerutil"
 	"zyrouter/backend/internal/middleware"
+	"zyrouter/backend/internal/models"
 	"zyrouter/backend/internal/providers"
 )
 
@@ -222,6 +224,15 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) {
 	r.Post("/api/auth/logout", logoutHandler.ServeHTTP)
 	r.Get("/api/auth/status", HandleAuthStatus(repo))
 
+	bansos.NewHandler(repo, func(key *models.APIKey) ([]bansos.Model, error) {
+		list, err := chatH.ListKeyModels(key)
+		out := make([]bansos.Model, len(list))
+		for i, m := range list {
+			out[i] = bansos.Model{ID: m.ID, Context: m.ContextLength}
+		}
+		return out, err
+	}).Mount(r)
+
 	// API-key / Dashboard session protected domain routes
 	r.Group(func(r chi.Router) {
 		r.Use(middleware.RequireAdminAccess(repo))
@@ -234,6 +245,11 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) {
 		r.Get("/api/admin/account-types/{id}/models", adminH.HandleGetAccountTypeModels)
 		r.Post("/api/admin/account-types/{id}/models", adminH.HandleSetAccountTypeModels)
 		r.Post("/api/admin/model-policy/preview", adminH.HandlePreviewModelPolicy)
+		r.Get("/api/admin/bansos", adminH.HandleListBansos)
+		r.Post("/api/admin/bansos", adminH.HandleCreateBansos)
+		r.Put("/api/admin/bansos/{id}", adminH.HandleUpdateBansos)
+		r.Delete("/api/admin/bansos/{id}", adminH.HandleDeleteBansos)
+		r.Post("/api/admin/bansos/{id}/rotate", adminH.HandleRotateBansosKey)
 		r.Get("/api/admin/security/summary", adminH.HandleSecuritySummary)
 		// Health reset endpoint for the admin dashboard.
 		r.Post("/admin/health/reset", func(w http.ResponseWriter, r *http.Request) {

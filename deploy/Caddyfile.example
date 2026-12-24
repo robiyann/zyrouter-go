@@ -50,6 +50,10 @@ api.example.com {
             }
         }
     }
+    # Public bansos pages. The router sends them already compressed.
+    handle /bansos/* {
+        reverse_proxy 127.0.0.1:20128
+    }
     handle {
         respond 404
     }

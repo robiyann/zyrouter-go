@@ -210,7 +210,7 @@ func (r *Repo) ImportDB(backup *DatabaseBackup) (*ImportSummary, error) {
 	defer tx.Rollback()
 
 	// 1. Clean existing tables and force API-key migration for imported data.
-	tables := []string{"providerConnections", "providerNodes", "proxyPools", "apiKeys", "combos", "modelAliases", "kv"}
+	tables := []string{"providerConnections", "providerNodes", "proxyPools", "bansos", "apiKeyCounters", "apiKeys", "combos", "modelAliases", "kv"}
 	for _, t := range tables {
 		if _, err := tx.Exec("DELETE FROM " + t); err != nil {
 			return nil, fmt.Errorf("wipe table %s: %w", t, err)

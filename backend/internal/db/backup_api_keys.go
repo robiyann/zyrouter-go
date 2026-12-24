@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // ImportSummary reports what a restore could not bring back.
@@ -20,6 +21,7 @@ type importedAPIKey struct {
 	name, machineID, restrictions           *string
 	encryptedKey                            *string
 	isActive                                int
+	tokenBudget, tokensUsed                 int64
 }
 
 // maskedAPIKey matches the display values written by uniqueMaskedAPIKey and
@@ -41,7 +43,10 @@ func (r *Repo) exportAPIKeys(out *DatabaseBackup) error {
 		out.AccountTypeModels[typ.ID] = aliases
 	}
 
-	rows, err := r.db.Query(`SELECT id, key, name, machineId, restrictions, COALESCE(isActive, 1), createdAt, accountTypeId, userId, keyHash, encryptedKey FROM apiKeys`)
+	// Bansos keys are public, so an old backup must never bring one back.
+	rows, err := r.db.Query(`SELECT id, key, name, machineId, restrictions, COALESCE(isActive, 1), createdAt, accountTypeId, userId, keyHash, encryptedKey,
+		tokenBudget, COALESCE((SELECT totalTokens FROM apiKeyCounters WHERE apiKeyId = apiKeys.id), 0)
+		FROM apiKeys WHERE id NOT IN (SELECT apiKeyId FROM bansos)`)
 	if err != nil {
 		return fmt.Errorf("export api keys: %w", err)
 	}
@@ -50,10 +55,11 @@ func (r *Repo) exportAPIKeys(out *DatabaseBackup) error {
 		var id, key, createdAt string
 		var name, machineID, restrictions, accountTypeID, userID, keyHash, encryptedKey sql.NullString
 		var isActive int
-		if err := rows.Scan(&id, &key, &name, &machineID, &restrictions, &isActive, &createdAt, &accountTypeID, &userID, &keyHash, &encryptedKey); err != nil {
+		var tokenBudget, tokensUsed int64
+		if err := rows.Scan(&id, &key, &name, &machineID, &restrictions, &isActive, &createdAt, &accountTypeID, &userID, &keyHash, &encryptedKey, &tokenBudget, &tokensUsed); err != nil {
 			return fmt.Errorf("export api key: %w", err)
 		}
-		entry := map[string]any{"id": id, "key": key, "isActive": isActive == 1, "createdAt": createdAt}
+		entry := map[string]any{"id": id, "key": key, "isActive": isActive == 1, "createdAt": createdAt, "tokenBudget": tokenBudget, "tokensUsed": tokensUsed}
 		for field, value := range map[string]sql.NullString{
 			"name": name, "machineId": machineID, "accountTypeId": accountTypeID,
 			"userId": userID, "keyHash": keyHash, "encryptedKey": encryptedKey,
@@ -103,6 +109,9 @@ func (r *Repo) prepareAPIKeyImport(entries []map[string]any) ([]importedAPIKey, 
 		}
 		if active, ok := entry["isActive"].(bool); ok && !active {
 			key.isActive = 0
+		}
+		if err := r.readImportedBudget(&key, entry); err != nil {
+			return nil, nil, err
 		}
 		switch value := entry["restrictions"].(type) {
 		case nil:
@@ -170,6 +179,25 @@ func (r *Repo) prepareAPIKeyImport(entries []map[string]any) ([]importedAPIKey, 
 	}
 	summary.APIKeysRestored = len(keys)
 	return keys, summary, nil
+}
+
+// readImportedBudget takes the budget from the backup. Backups made before
+// budgets existed keep the current one, and usage never goes down, so a restore
+// cannot hand out tokens that were already used.
+func (r *Repo) readImportedBudget(key *importedAPIKey, entry map[string]any) error {
+	var budget, used int64
+	err := r.db.QueryRow(`SELECT k.tokenBudget, COALESCE(c.totalTokens, 0) FROM apiKeys k LEFT JOIN apiKeyCounters c ON c.apiKeyId = k.id WHERE k.id = ?`, key.id).Scan(&budget, &used)
+	if err != nil && err != sql.ErrNoRows {
+		return fmt.Errorf("read current budget of api key %s: %w", key.id, err)
+	}
+	if value, ok := entry["tokenBudget"].(float64); ok {
+		budget = max(0, int64(value))
+	}
+	if value, ok := entry["tokensUsed"].(float64); ok {
+		used = max(used, int64(value))
+	}
+	key.tokenBudget, key.tokensUsed = budget, used
+	return nil
 }
 
 // adoptCurrentAPIKey keeps the credential and access of a key that still exists
@@ -256,10 +284,18 @@ func insertImportedAPIKeys(tx *sql.Tx, keys []importedAPIKey, now string) error 
 		if createdAt == "" {
 			createdAt = now
 		}
-		if _, err := tx.Exec(`INSERT INTO apiKeys (id, key, keyHash, encryptedKey, name, machineId, restrictions, isActive, createdAt, accountTypeId, userId)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, key.id, display, key.keyHash, key.encryptedKey, key.name, key.machineID,
-			key.restrictions, key.isActive, createdAt, nullable(key.accountTypeID), nullable(key.userID)); err != nil {
+		if _, err := tx.Exec(`INSERT INTO apiKeys (id, key, keyHash, encryptedKey, name, machineId, restrictions, isActive, createdAt, accountTypeId, userId, tokenBudget)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, key.id, display, key.keyHash, key.encryptedKey, key.name, key.machineID,
+			key.restrictions, key.isActive, createdAt, nullable(key.accountTypeID), nullable(key.userID), key.tokenBudget); err != nil {
 			return fmt.Errorf("restore apiKey %s: %w", key.id, err)
+		}
+		if key.tokenBudget > 0 || key.tokensUsed > 0 {
+			if err := ensureKeyCounter(tx, key.id, time.Now()); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE apiKeyCounters SET totalTokens = ? WHERE apiKeyId = ?`, key.tokensUsed, key.id); err != nil {
+				return fmt.Errorf("restore usage of api key %s: %w", key.id, err)
+			}
 		}
 	}
 	return nil

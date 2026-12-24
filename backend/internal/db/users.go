@@ -86,7 +86,15 @@ func (r *Repo) DeleteAccountType(id string) error {
 	if system == 1 {
 		return fmt.Errorf("system account type cannot be deleted")
 	}
-	_, err := r.db.Exec(`DELETE FROM accountTypes WHERE id = ?`, id)
+	var title string
+	err := r.db.QueryRow(`SELECT b.title FROM bansos b JOIN apiKeys k ON k.id = b.apiKeyId WHERE k.accountTypeId = ? LIMIT 1`, id).Scan(&title)
+	if err == nil {
+		return fmt.Errorf("account type is used by the bansos %q", title)
+	}
+	if err != sql.ErrNoRows {
+		return err
+	}
+	_, err = r.db.Exec(`DELETE FROM accountTypes WHERE id = ?`, id)
 	return err
 }
 

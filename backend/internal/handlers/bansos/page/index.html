@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#050b1f">
+<title>Bansos token AI</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/bansos/_/{{css}}">
+<script src="/bansos/_/{{js}}" defer></script>
+</head>
+<body class="loading">
+<main>
+  <section class="tank">
+    <canvas aria-hidden="true"></canvas>
+    <div class="ruler" aria-hidden="true"></div>
+    <div class="was" aria-hidden="true" hidden><em>1 jam lalu</em></div>
+    <div class="wrap">
+      <header class="head">
+        <div><h1 id="title">Bansos token AI</h1><p id="message"></p></div>
+        <div class="time" id="timebox" hidden><b id="time"></b><span id="timenote"></span></div>
+      </header>
+      <div class="stage">
+        <div class="level">
+          <div class="num" id="left"></div>
+          <p id="line">Sebentar, lagi ngukur isi tangki.</p>
+          <div class="stats" id="stats" hidden>
+            <span id="ratebox">Surut <b id="rate"></b> token per menit</span>
+            <span id="etabox">Kira-kira kering <b id="eta"></b></span>
+            <span><b id="requests"></b> request sejak dibuka</span>
+          </div>
+          <p class="stale" id="stale" role="status" hidden>Koneksi putus. Angka ini belum diperbarui.</p>
+        </div>
+        <div class="dock open">
+          <div><div class="v"><span>API key</span><code id="key"></code></div><button class="btn main" id="copykey">Salin key</button></div>
+          <div><div class="v"><span>Base URL</span><code id="base"></code></div><button class="btn" id="copybase">Salin</button></div>
+        </div>
+        <section class="panel open">
+          <div class="ph"><h2>Model yang bisa dipakai</h2><button class="btn" id="all">Salin semua</button></div>
+          <p class="sub">Klik model buat nyalin ID-nya.</p>
+          <input class="search" type="search" placeholder="Cari model" aria-label="Cari model">
+          <ul class="models" tabindex="0" aria-label="Daftar model"></ul>
+          <button class="more" hidden></button>
+        </section>
+      </div>
+    </div>
+  </section>
+  <div class="wrap body open">
+    <section>
+      <h2>Cara pasang</h2>
+      <div class="tabs" role="tablist" aria-label="Pilih tools"></div>
+      <div class="snip"><pre></pre><button class="btn" id="snipcopy">Salin contoh</button></div>
+    </section>
+    <section class="feed">
+      <h2>Baru aja dipakai</h2>
+      <p class="sub">Isi chat nggak disimpan di router ini. Budget dihitung termasuk token cache.</p>
+      <ul></ul>
+    </section>
+  </div>
+</main>
+<div id="say" class="sr" role="status" aria-live="polite"></div>
+<noscript><p class="wrap">Halaman ini butuh JavaScript buat nampilin sisa token dan API key.</p></noscript>
+</body>
+</html>
