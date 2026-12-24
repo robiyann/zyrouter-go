@@ -35,7 +35,7 @@
           <p class="stale" id="stale" role="status" hidden>Koneksi putus. Angka ini belum diperbarui.</p>
         </div>
         <div class="dock open rise">
-          <div class="keybar"><div class="v"><span>API key</span><code id="key"></code></div><button class="btn main" id="copykey">Salin key</button></div>
+          <div><div class="v"><span>API key</span><code id="key"></code></div><button class="btn main" id="copykey">Salin key</button></div>
           <div><div class="v"><span>Base URL</span><code id="base"></code></div><button class="btn" id="copybase">Salin</button></div>
           <button class="opener" id="opensheet" aria-haspopup="dialog"><span id="count"></span></button>
         </div>
@@ -50,12 +50,11 @@
   <div class="wrap body open">
     <section>
       <h2>Cara pasang</h2>
-      <div class="tabs" role="tablist" aria-label="Pilih tools"></div>
-      <div class="snip" id="snip" role="tabpanel">
-        <p id="note"></p>
-        <div class="code"><pre class="typed" aria-hidden="true"></pre></div>
+      <div class="tabs" aria-label="Pilih tools"></div>
+      <div class="snip" id="snip">
+        <div class="bar"><p id="note"></p><button class="btn" id="snipcopy">Salin</button></div>
+        <div class="code" tabindex="0" aria-label="Contoh kode"><pre class="typed" aria-hidden="true"></pre></div>
         <pre class="sr" id="full"></pre>
-        <button class="btn" id="snipcopy">Salin contoh</button>
       </div>
     </section>
     <section class="feed">

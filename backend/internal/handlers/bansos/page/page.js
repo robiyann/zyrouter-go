@@ -46,7 +46,7 @@ function samples({ baseUrl, key, models }) {
     provider: { bansos: { npm: '@ai-sdk/openai-compatible', name: 'Bansos', options: { baseURL: baseUrl + '/v1', apiKey: key }, models: { [model]: {} } } },
   };
   return [
-    { name: 'OpenCode', note: 'Simpan sebagai opencode.json di folder project.', code: JSON.stringify(opencode, null, 2) },
+    { name: 'OpenCode', note: 'opencode.json di folder project', code: JSON.stringify(opencode, null, 2) },
     { name: 'Claude Code', note: 'Jalankan di terminal.', code: `export ANTHROPIC_BASE_URL="${baseUrl}"\nexport ANTHROPIC_AUTH_TOKEN="${key}"\nexport ANTHROPIC_MODEL="${model}"\n\nclaude` },
     { name: 'Cursor', note: 'Buka Settings > Models > OpenAI API Key.', code: `API key    ${key}\nBase URL   ${baseUrl}/v1\nModel      ${model}` },
     { name: 'Python', note: 'Butuh paket openai.', code: `from openai import OpenAI\n\nclient = OpenAI(\n    base_url="${baseUrl}/v1",\n    api_key="${key}",\n)\nr = client.chat.completions.create(\n    model="${model}",\n    messages=[{"role": "user", "content": "Halo"}],\n)\nprint(r.choices[0].message.content)` },
@@ -86,24 +86,36 @@ function type() {
   };
   paint(0); typing = requestAnimationFrame(step);
 }
-function pick(i, focus) {
-  const buttons = [...$('.tabs').querySelectorAll('button')], b = buttons[i];
-  tab = i; sample = samples(info)[i];
-  buttons.forEach((x, j) => { x.setAttribute('aria-selected', j === i); x.tabIndex = j === i ? 0 : -1; });
-  text('#note', sample.note); text('#full', sample.code);
+// Di HP contohnya terbuka tepat di bawah tombolnya; di layar lebar jadi tab.
+function dress() {
+  const list = $('.tabs'), wide = !phone.matches;
+  if (wide) list.setAttribute('role', 'tablist'); else list.removeAttribute('role');
+  wide ? list.after($('.snip')) : list.querySelectorAll('.tool')[tab]?.after($('.snip'));
+  list.querySelectorAll('.tool').forEach((b, i) => {
+    for (const [name, on, value] of [['role', wide, 'tab'], ['aria-selected', wide, i === tab], ['aria-expanded', !wide, i === tab]]) on ? b.setAttribute(name, value) : b.removeAttribute(name);
+    b.classList.toggle('on', i === tab); b.tabIndex = wide && i !== tab ? -1 : 0;
+  });
   markTab();
-  $('.tabs').scrollTo({ left: b.offsetLeft - 60, behavior: still.matches ? 'auto' : 'smooth' });
+}
+function pick(i, focus) {
+  const buttons = [...document.querySelectorAll('.tool')], b = buttons[i], before = b.getBoundingClientRect().top;
+  tab = i; sample = samples(info)[i];
+  text('#note', sample.note); text('#full', sample.code);
+  $('.code').scrollLeft = 0;
+  dress();
+  if (phone.matches && seen) scrollBy(0, b.getBoundingClientRect().top - before);
   if (focus) b.focus({ preventScroll: true });
 }
 function markTab() {
-  const b = $('.tabs [aria-selected=true]'), mark = $('.tabs i');
+  const b = $('.tool.on'), mark = $('.tabs i');
   if (b) { mark.style.width = b.offsetWidth + 'px'; mark.style.translate = b.offsetLeft + 'px'; }
 }
 function showSample() {
   const all = samples(info);
+  $('.tabs').after($('.snip'));
   $('.tabs').replaceChildren(el('i'), ...all.map(({ name }, i) => {
-    const b = el('button', { textContent: name, onclick: () => { pick(i); type(); } });
-    b.setAttribute('role', 'tab'); b.setAttribute('aria-controls', 'snip'); return b;
+    const b = el('button', { className: 'tool', textContent: name, onclick: () => { pick(i); type(); } });
+    b.setAttribute('aria-controls', 'snip'); return b;
   }));
   // Semua contoh ditumpuk tak terlihat, jadi tinggi kotak sama di tiap tab.
   $('.code').replaceChildren(...all.map(({ code }) => { const g = el('pre', { className: 'ghost', textContent: code }); g.setAttribute('aria-hidden', true); return g; }), typed);
@@ -150,7 +162,7 @@ function showInfo() {
 const sheet = $('#sheet'), grip = $('#closesheet'), panel = $('.panel'), phone = matchMedia('(max-width: 640px)');
 function place() {
   if (phone.matches) sheet.append(panel); else { if (sheet.open) sheet.close(); $('.stage').append(panel); }
-  markTab();
+  dress();
 }
 phone.addEventListener('change', place); place();
 addEventListener('resize', markTab);
@@ -275,13 +287,12 @@ let pct = 0, lv = 0, lvSpeed = 0, life = 1, W = innerWidth, H = innerHeight;
 let high = [], speed = [], beads = [], rings = [], count = null, shown = 0;
 let phase = '', phaseAt = 0, clock = 0, last = 0, frame = 0, visible = true, drawn = '';
 
-const SEEN = 'bansos:' + path;
-function played() { try { return sessionStorage.getItem(SEEN); } catch { return null; } }
-if (!still.matches && !played() && scrollY < 40) { phase = 'hang'; document.body.classList.add('intro'); }
+// Refresh selalu mulai dari atas dengan pembukanya.
+history.scrollRestoration = 'manual';
+if (!still.matches) { phase = 'hang'; document.body.classList.add('intro'); }
 function finish(gentle) {
   if (!phase) return;
   phase = ''; beads = beads.filter((b) => !b.main);
-  try { sessionStorage.setItem(SEEN, 1); } catch { /* mode privat */ }
   document.body.classList.remove('intro');
   if (gentle) { document.body.classList.add('opened'); setTimeout(() => document.body.classList.remove('opened'), 2600); return; }
   if (!info) return;
@@ -427,8 +438,8 @@ $('#all').onclick = (e) => copy(e.currentTarget, info.models.map((m) => m.id).jo
 $('#snipcopy').onclick = (e) => copy(e.currentTarget, sample.code);
 $('.code').onclick = () => { cancelAnimationFrame(typing); paint(1e9); };
 $('.tabs').onkeydown = (e) => {
-  const move = { ArrowRight: 1, ArrowLeft: -1 }[e.key], n = $('.tabs').querySelectorAll('button').length;
-  if (move) { e.preventDefault(); pick((tab + move + n) % n, true); type(); }
+  const move = { ArrowRight: 1, ArrowLeft: -1 }[e.key], n = document.querySelectorAll('.tool').length;
+  if (move && !phone.matches) { e.preventDefault(); pick((tab + move + n) % n, true); type(); }
 };
 for (const kind of ['pointerdown', 'keydown', 'scroll', 'wheel']) addEventListener(kind, () => { lastTouch = Date.now(); if (info) finish(); }, { passive: true });
 document.addEventListener('visibilitychange', () => {

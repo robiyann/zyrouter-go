@@ -2,9 +2,9 @@
 
 ### 2026-12-25 · The bansos page comes alive
 
-- The public bansos page opens with a falling drop that fills the tank to the real remaining budget while the number counts up. Any tap, key, or scroll skips it, and it plays once per tab and link.
+- The public bansos page opens with a falling drop that fills the tank to the real remaining budget while the number counts up. Any tap, key, or scroll skips it, and it plays on every load.
 - The water reacts to the cursor, taps, copied keys, and new usage.
-- Phones get their own layout: a full-screen tank, a "Salin key" bar that stays at the bottom, and the model list in a sheet that can be dragged away.
+- Phones get their own layout: a full-screen tank, one card with the key, base URL, and models, and the model list in a sheet that can be dragged away. "Cara pasang" is a list of tools, and the sample opens under the chosen one.
 - "Cara pasang" types its samples and now starts with OpenCode. Copying always takes the full sample.
 - "Reduce motion" shows everything at once. The page is still one shared copy under 15 KB.
 - Fix the "1 jam lalu" label covering a number on the ruler.
