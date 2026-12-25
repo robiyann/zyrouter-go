@@ -128,7 +128,7 @@ func (h *ChatHandler) logUsage(info *UsageLogInfo, usage *translator.OpenAIUsage
 		"provider": info.Provider, "model": info.Model, "connectionId": info.ConnectionID,
 		"publicModel": publicModel, "requestId": clientRequestID, "latencyMs": latencyMs,
 		"clientIdentity": info.ClientIdentity, "clientUser": info.ClientUser, "clientIp": info.ClientIP, "clientSource": info.ClientSource, "apiKeyId": info.APIKeyID,
-		"proxy": proxyLabel, "strategy": stratLabel, "account": accountLabel,
+		"proxy": proxyLabel, "proxyPoolId": info.ProxyPoolID, "strategy": stratLabel, "account": accountLabel,
 	})
 	metaJSON := string(metaBytes)
 	providerLabel := h.displayProviderLabel(info.Provider)

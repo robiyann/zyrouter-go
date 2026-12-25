@@ -329,6 +329,7 @@ func EnsureSchema(db *sql.DB) error {
 	}
 
 	// Column migrations
+	migrateColumnIfNotExists(db, "proxyQuarantine", "quarantinedUntil", "TEXT")
 	migrateColumnIfNotExists(db, "apiKeys", "restrictions", "TEXT")
 	migrateColumnIfNotExists(db, "apiKeys", "clientId", "TEXT")
 	migrateColumnIfNotExists(db, "apiKeys", "policyId", "TEXT")

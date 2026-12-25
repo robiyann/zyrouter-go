@@ -67,6 +67,33 @@ func (r *Repo) RecordProxyFailure(proxyPoolID string, errorMsg string) {
 	}
 }
 
+// ProxyQuarantineDuration is how long a relay that failed several times in a
+// row is skipped by the rotation before it gets another chance.
+const ProxyQuarantineDuration = 30 * time.Minute
+
+// QuarantinedProxyPoolIDs returns the pool IDs that are inside their quarantine
+// window at now. Relays with no quarantine row are healthy and not returned.
+func (r *Repo) QuarantinedProxyPoolIDs(now time.Time) (map[string]bool, error) {
+	out := map[string]bool{}
+	if r == nil || r.db == nil {
+		return out, nil
+	}
+	rows, err := r.db.Query(`SELECT id FROM proxyQuarantine WHERE status = 'quarantined' AND quarantinedUntil > ?`,
+		now.UTC().Format(time.RFC3339))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
 func (r *Repo) runProxyEventQueueWorker() {
 	for ev := range proxyEventQueue {
 		r.processProxyEvent(ev)
@@ -88,7 +115,8 @@ func (r *Repo) processProxyEvent(ev proxyEvent) {
 				failCount = 0, 
 				totalSuccess = proxyQuarantine.totalSuccess + 1, 
 				lastSuccessAt = excluded.lastSuccessAt, 
-				status = 'healthy', 
+				status = 'healthy',
+				quarantinedUntil = NULL,
 				updatedAt = excluded.updatedAt
 		`, now, now, now, ev.proxyPoolID)
 		return
@@ -99,6 +127,7 @@ func (r *Repo) processProxyEvent(ev proxyEvent) {
 		if len(errMsg) > 500 {
 			errMsg = errMsg[:500]
 		}
+		quarantineUntil := ev.timestamp.Add(ProxyQuarantineDuration).Format(time.RFC3339)
 		_, _ = r.db.Exec(`
 			INSERT INTO proxyQuarantine (id, name, proxyUrl, proxyType, failCount, totalFailures, totalSuccess, lastError, lastFailedAt, status, createdAt, updatedAt)
 			SELECT id, json_extract(data, '$.name'), json_extract(data, '$.proxyUrl'), json_extract(data, '$.type'), 1, 1, 0, ?, ?, 'healthy', ?, ?
@@ -108,8 +137,9 @@ func (r *Repo) processProxyEvent(ev proxyEvent) {
 				totalFailures = proxyQuarantine.totalFailures + 1, 
 				lastError = excluded.lastError, 
 				lastFailedAt = excluded.lastFailedAt, 
-				status = CASE WHEN proxyQuarantine.failCount + 1 >= 3 THEN 'quarantined' ELSE proxyQuarantine.status END, 
+				status = CASE WHEN proxyQuarantine.failCount + 1 >= 3 THEN 'quarantined' ELSE proxyQuarantine.status END,
+				quarantinedUntil = CASE WHEN proxyQuarantine.failCount + 1 >= 3 THEN ? ELSE proxyQuarantine.quarantinedUntil END,
 				updatedAt = excluded.updatedAt
-		`, errMsg, now, now, now, ev.proxyPoolID)
+		`, errMsg, now, now, now, ev.proxyPoolID, quarantineUntil)
 	}
 }

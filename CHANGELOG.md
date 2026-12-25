@@ -5,6 +5,7 @@
 - When an upstream answers a gzip request body with `400`, the request is sent once more uncompressed. If that works, gzip is off for that host for 30 minutes. Before, only `415` was retried. This matters for hosts in `UPSTREAM_GZIP_HOSTS` such as `api.tokenrouter.com`, which answers unreadable gzip with an empty `400`.
 - `UPSTREAM_GZIP_HOSTS` now also works for requests that go through a relay. The router compared the relay's address with the list, so these requests were never compressed.
 - A refused gzip upload is written to the log.
+- Relay rotation skips relays in quarantine (3 failures in a row, for 30 minutes), and starts at a random relay after each restart. Usage metadata now records `proxyPoolId`.
 
 ### 2026-12-25 · The bansos page comes alive
 

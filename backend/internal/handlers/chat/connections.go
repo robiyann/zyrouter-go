@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
@@ -257,7 +258,13 @@ func (h *ChatHandler) applyProviderProxyStrategy(provider string, connData *Conn
 				activeIDs = append(activeIDs, p.ID)
 			}
 		}
-		connData.ProxyPoolID = h.pickRotatedProxyPool(provider, activeIDs, strategy.RotateStrategy)
+		quarantined := map[string]bool{}
+		if h.Repo != nil {
+			if q, qErr := h.Repo.QuarantinedProxyPoolIDs(time.Now()); qErr == nil {
+				quarantined = q
+			}
+		}
+		connData.ProxyPoolID = h.pickRotatedProxyPool(provider, preferHealthyPools(activeIDs, quarantined), strategy.RotateStrategy)
 		return
 	}
 	if strategy.ProxyPoolID != "" && strategy.ProxyPoolID != "__none__" {
@@ -590,6 +597,21 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) *http.Cli
 	return h.Client
 }
 
+// preferHealthyPools drops relays that are in quarantine. If every relay is
+// quarantined it returns the full list, so traffic never has nowhere to go.
+func preferHealthyPools(poolIDs []string, quarantined map[string]bool) []string {
+	healthy := make([]string, 0, len(poolIDs))
+	for _, id := range poolIDs {
+		if !quarantined[id] {
+			healthy = append(healthy, id)
+		}
+	}
+	if len(healthy) == 0 {
+		return poolIDs
+	}
+	return healthy
+}
+
 func (h *ChatHandler) pickRotatedProxyPool(provider string, poolIDs []string, strategy string) string {
 	if len(poolIDs) == 0 {
 		return ""
@@ -606,6 +628,11 @@ func (h *ChatHandler) pickRotatedProxyPool(provider string, poolIDs []string, st
 	defer h.stickyMu.Unlock()
 	if h.proxyRotState == nil {
 		h.proxyRotState = make(map[string]int)
+	}
+	// Start at a random relay after each restart, so the first relay of the
+	// list does not take all early traffic.
+	if _, seen := h.proxyRotState[provider]; !seen {
+		h.proxyRotState[provider] = rand.IntN(len(poolIDs))
 	}
 	currIdx := h.proxyRotState[provider]
 	picked := poolIDs[currIdx%len(poolIDs)]
