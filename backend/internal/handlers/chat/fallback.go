@@ -108,9 +108,9 @@ func (h *ChatHandler) tryAccounts(
 				}
 				var ue *upstreamError
 				if errors.As(lastNoAuthErr, &ue) && ue != nil && (ue.StatusCode == 403 || ue.StatusCode == 429 || ue.StatusCode >= 500) {
-					if connData != nil && connData.ProxyPoolID != "" {
-						h.Repo.RecordProxyFailure(connData.ProxyPoolID, fmt.Sprintf("HTTP %d", ue.StatusCode))
-					}
+					// tryForwardWithConnection already records relay health using
+					// relayCountsAsFailure; recording again here quarantined a healthy
+					// relay after three provider 429s.
 					log.Warn("fallback", "no-auth proxy failed, retrying next proxy", "provider", provider, "model", model, "status", ue.StatusCode, "attempt", attempt+1)
 					select {
 					case <-ctx.Done():
@@ -156,9 +156,9 @@ func (h *ChatHandler) tryAccounts(
 			}
 			var ue *upstreamError
 			if errors.As(lastNoAuthErr, &ue) && ue != nil && (ue.StatusCode == 403 || ue.StatusCode == 429 || ue.StatusCode >= 500) {
-				if connData != nil && connData.ProxyPoolID != "" {
-					h.Repo.RecordProxyFailure(connData.ProxyPoolID, fmt.Sprintf("HTTP %d", ue.StatusCode))
-				}
+				// tryForwardWithConnection already records relay health using
+				// relayCountsAsFailure; recording again here quarantined a healthy
+				// relay after three provider 429s.
 				log.Warn("fallback", "no-auth proxy failed, retrying next proxy", "provider", provider, "model", model, "status", ue.StatusCode, "attempt", attempt+1)
 				select {
 				case <-ctx.Done():

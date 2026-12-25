@@ -1,9 +1,58 @@
 package chat
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
+	"time"
+
+	"zyrouter/backend/internal/db"
+	"zyrouter/backend/internal/models"
 )
+
+func TestOpenCodeAutoRelayRotationSkipsQuarantinedRelays(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+
+	healthy, err := repo.InsertProxyPool(db.ProxyPoolData{
+		Name: "relay-healthy", ProxyURL: "https://healthy.vercel.app", Type: "vercel",
+	})
+	if err != nil {
+		t.Fatalf("insert healthy pool: %v", err)
+	}
+	bad, err := repo.InsertProxyPool(db.ProxyPoolData{
+		Name: "relay-bad", ProxyURL: "https://bad.vercel.app", Type: "vercel",
+	})
+	if err != nil {
+		t.Fatalf("insert quarantined pool: %v", err)
+	}
+	healthyID := healthy["id"].(string)
+	badID := bad["id"].(string)
+	now := time.Now().UTC()
+	if _, err := database.Exec(`INSERT INTO proxyQuarantine
+		(id, name, proxyUrl, proxyType, failCount, totalFailures, totalSuccess, status, createdAt, updatedAt, quarantinedUntil)
+		VALUES (?, 'relay-bad', 'https://bad.vercel.app', 'vercel', 3, 3, 0, 'quarantined', ?, ?, ?)`,
+		badID, now.Format(time.RFC3339), now.Format(time.RFC3339), now.Add(time.Hour).Format(time.RFC3339)); err != nil {
+		t.Fatalf("insert quarantine: %v", err)
+	}
+	settings, _ := json.Marshal(map[string]any{"providerStrategies": map[string]any{"opencode": map[string]any{}}})
+	if err := repo.SaveSettings(&models.Setting{ID: 1, Data: string(settings)}); err != nil {
+		t.Fatalf("save settings: %v", err)
+	}
+
+	h := NewChatHandler(repo)
+	for i := 0; i < 20; i++ {
+		connData := &ConnectionData{}
+		h.applyProviderProxyStrategy("opencode", connData)
+		if connData.ProxyPoolID == badID {
+			t.Fatalf("picked quarantined relay %s on iteration %d", badID, i)
+		}
+		if connData.ProxyPoolID != healthyID {
+			t.Fatalf("picked unexpected relay %q, want %q", connData.ProxyPoolID, healthyID)
+		}
+	}
+}
 
 func TestPreferHealthyPools_SkipsQuarantinedRelays(t *testing.T) {
 	got := preferHealthyPools([]string{"a", "b", "c"}, map[string]bool{"b": true})

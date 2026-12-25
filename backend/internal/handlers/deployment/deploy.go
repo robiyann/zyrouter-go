@@ -9,8 +9,10 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"zyrouter/backend/internal/db"
@@ -37,37 +39,95 @@ const (
 
 // Relay function source code deployed to Vercel.
 // Forwards requests to target URL specified in x-relay-target header.
+// Uses the Node.js runtime and node:https so Vercel's Edge fetch wrapper cannot
+// inject client IP headers (x-forwarded-for, x-vercel-ip-*, OIDC token) into
+// the upstream request. All client and Vercel headers are stripped.
 const vercelRelayCode = `
-export const config = { runtime: "edge" };
+export const config = { runtime: "nodejs" };
 
-export default async function handler(req) {
-  const target = req.headers.get("x-relay-target");
-  const relayPath = req.headers.get("x-relay-path") || "/";
+import http from "node:http";
+import https from "node:https";
+
+const HOP_BY_HOP = new Set([
+  "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+  "te", "trailer", "transfer-encoding", "upgrade", "host",
+  "x-relay-target", "x-relay-path",
+]);
+const CLIENT_HEADERS = new Set([
+  "forwarded", "via", "x-real-ip", "true-client-ip", "cf-connecting-ip",
+  "cf-ipcountry", "x-client-ip", "x-cluster-client-ip", "fastly-client-ip",
+  "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto",
+  "x-forwarded-port", "x-forwarded-server", "x-original-forwarded-for",
+  "x-invocation-id", "logs-url",
+]);
+function stripHeader(name) {
+  const key = String(name).toLowerCase();
+  return HOP_BY_HOP.has(key) || CLIENT_HEADERS.has(key) ||
+    key.startsWith("x-vercel") || key.startsWith("x-middleware");
+}
+
+export default function handler(req, res) {
+  const target = req.headers["x-relay-target"];
+  const relayPath = req.headers["x-relay-path"] || "/";
   if (!target) {
-    return new Response(JSON.stringify({ error: "Missing x-relay-target header" }), {
-      status: 400,
-      headers: { "content-type": "application/json" },
-    });
+    res.statusCode = 400;
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({ error: "Missing x-relay-target header" }));
+    return;
   }
 
-  const targetUrl = target.replace(/\/$/, "") + relayPath;
+  let url;
+  try {
+    url = new URL(String(target).replace(/\/$/, "") + relayPath);
+  } catch (error) {
+    res.statusCode = 400;
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({ error: "Invalid x-relay-target URL" }));
+    return;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    res.statusCode = 400;
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({ error: "Unsupported relay protocol" }));
+    return;
+  }
 
-  const headers = new Headers(req.headers);
-  headers.delete("x-relay-target");
-  headers.delete("x-relay-path");
-  headers.delete("host");
+  const headers = {};
+  for (const [name, value] of Object.entries(req.headers)) {
+    if (stripHeader(name)) continue;
+    headers[name] = Array.isArray(value) ? value.join(", ") : value;
+  }
+  headers.host = url.host;
 
-  const response = await fetch(targetUrl, {
+  const transport = url.protocol === "http:" ? http : https;
+  const upstream = transport.request({
+    protocol: url.protocol,
+    hostname: url.hostname,
+    port: url.port || undefined,
+    path: url.pathname + url.search,
     method: req.method,
     headers,
-    body: req.method !== "GET" && req.method !== "HEAD" ? req.body : undefined,
-    duplex: "half",
+  }, (upstreamRes) => {
+    const outHeaders = {};
+    for (const [name, value] of Object.entries(upstreamRes.headers)) {
+      if (stripHeader(name)) continue;
+      outHeaders[name] = value;
+    }
+    res.writeHead(upstreamRes.statusCode || 502, outHeaders);
+    if (typeof res.flushHeaders === "function") res.flushHeaders();
+    upstreamRes.pipe(res);
   });
 
-  return new Response(response.body, {
-    status: response.status,
-    headers: response.headers,
+  upstream.on("error", (error) => {
+    if (!res.headersSent) {
+      res.statusCode = 502;
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ error: String((error && error.message) || error) }));
+    } else {
+      res.end();
+    }
   });
+  req.pipe(upstream);
 }
 `
 
@@ -166,6 +226,136 @@ func relayProjectName(name string) string {
 	return "relay-" + strconv.FormatInt(time.Now().UnixMilli(), 36)
 }
 
+// normalizeVercelRegion accepts a Vercel function region code such as "sin1",
+// "syd1", or "iad1". Empty or malformed values mean "use the default region".
+func normalizeVercelRegion(region string) string {
+	r := strings.ToLower(strings.TrimSpace(region))
+	if len(r) != 4 || r[3] < '0' || r[3] > '9' {
+		return ""
+	}
+	for i := 0; i < 3; i++ {
+		if r[i] < 'a' || r[i] > 'z' {
+			return ""
+		}
+	}
+	return r
+}
+
+// Vercel compute regions (https://vercel.com/docs/regions). Spreading relay
+// deployments across regions gives each relay a different egress IP, which is
+// what makes per-IP provider limits like OpenCode's 429 rotate.
+var defaultVercelRegions = []string{
+	"syd1", "sin1", "hnd1", "kix1", "icn1", "hkg1", "bom1",
+	"fra1", "cdg1", "lhr1", "dub1", "arn1",
+	"gru1", "iad1", "cle1", "sfo1", "pdx1", "yul1", "cpt1",
+}
+
+var vercelRegionSeq atomic.Uint64
+
+// pickVercelRegion returns the requested region when valid. With an index >= 0
+// it walks defaultVercelRegions deterministically (used by bulk deploy to give
+// every project its own region); otherwise it round-robins across deployments.
+func pickVercelRegion(requested string, index int) string {
+	if r := normalizeVercelRegion(requested); r != "" {
+		return r
+	}
+	n := len(defaultVercelRegions)
+	if index >= 0 {
+		return defaultVercelRegions[index%n]
+	}
+	seq := vercelRegionSeq.Add(1) - 1
+	return defaultVercelRegions[int(seq)%n]
+}
+
+func jobVercelRegion(requested string, index int) string {
+	if r := normalizeVercelRegion(requested); r != "" {
+		return r
+	}
+	return pickVercelRegion("", index)
+}
+
+// ensureVercelProject creates the project with the chosen function region
+// before deploying. Vercel only honours serverlessFunctionRegion on the
+// project, not in the deployment payload; for existing projects it updates
+// the region first so the next deployment runs in the requested region.
+func (h *Handler) ensureVercelProject(ctx context.Context, token, projectName, region string) (string, error) {
+	create := map[string]any{"name": projectName, "framework": nil}
+	if region != "" {
+		create["serverlessFunctionRegion"] = region
+	}
+	body, _ := json.Marshal(create)
+	status, raw, err := platformRequest(ctx, h.Client, http.MethodPost, vercelAPI+"/v10/projects", token, body)
+	if err != nil {
+		return "", err
+	}
+	if status >= 200 && status < 300 {
+		var project struct {
+			ID string `json:"id"`
+		}
+		json.Unmarshal(raw, &project)
+		if project.ID != "" {
+			return project.ID, nil
+		}
+		return "", fmt.Errorf("vercel project create returned no id")
+	}
+
+	// Project may already exist; look it up by name.
+	gstatus, graw, gerr := platformRequest(ctx, h.Client, http.MethodGet, vercelAPI+"/v9/projects/"+url.PathEscape(projectName), token, nil)
+	if gerr != nil {
+		return "", gerr
+	}
+	if gstatus < 200 || gstatus >= 300 {
+		return "", fmt.Errorf("vercel project create failed: HTTP %d %s", status, strings.TrimSpace(string(raw)))
+	}
+	var project struct {
+		ID string `json:"id"`
+	}
+	json.Unmarshal(graw, &project)
+	if project.ID == "" {
+		return "", fmt.Errorf("vercel project lookup returned no id")
+	}
+	if region != "" {
+		patch, _ := json.Marshal(map[string]any{"serverlessFunctionRegion": region})
+		pstatus, praw, perr := platformRequest(ctx, h.Client, http.MethodPatch, vercelAPI+"/v9/projects/"+project.ID, token, patch)
+		if perr != nil {
+			return "", perr
+		}
+		if pstatus < 200 || pstatus >= 300 {
+			return "", fmt.Errorf("vercel project region update failed: HTTP %d %s", pstatus, strings.TrimSpace(string(praw)))
+		}
+	}
+	return project.ID, nil
+}
+
+// vercelProductionURL returns the stable production alias. The deployment URL
+// (ready.url) is protected by Vercel Authentication when SSO protection is on,
+// while https://<project>.vercel.app serves production immediately.
+func vercelProductionURL(ready map[string]any, projectName string) string {
+	name := handlerutil.GetString(ready, "name")
+	if name == "" {
+		name = strings.TrimSpace(projectName)
+	}
+	aliases, _ := ready["alias"].([]any)
+	for _, rawAlias := range aliases {
+		alias, _ := rawAlias.(string)
+		if name != "" && alias == name+".vercel.app" {
+			return "https://" + alias
+		}
+	}
+	for _, rawAlias := range aliases {
+		if alias, _ := rawAlias.(string); strings.HasSuffix(alias, ".vercel.app") {
+			return "https://" + alias
+		}
+	}
+	if name != "" {
+		return "https://" + name + ".vercel.app"
+	}
+	if u := handlerutil.GetString(ready, "url"); u != "" {
+		return "https://" + u
+	}
+	return ""
+}
+
 // platformRequest performs an authenticated JSON API request and returns the
 // status code and response body capped at maxBodyLen.
 func platformRequest(ctx context.Context, client *http.Client, method, url, token string, body []byte) (int, []byte, error) {
@@ -214,6 +404,8 @@ func pollDeployStatus(ctx context.Context, client *http.Client, url, token strin
 		data := map[string]any{}
 		if status == http.StatusOK {
 			json.Unmarshal(raw, &data) // best-effort parse
+		} else if status < 200 || status >= 300 {
+			return nil, fmt.Errorf("deployment status request failed: HTTP %d", status)
 		}
 		done, err := check(data)
 		if err != nil {
@@ -253,9 +445,22 @@ func (h *Handler) HandleVercelDeploy(w http.ResponseWriter, r *http.Request) {
 	}
 	projectName, _ := rawMap["projectName"].(string)
 	projectName = relayProjectName(projectName)
+	region, _ := rawMap["region"].(string)
+	if strings.TrimSpace(region) == "" {
+		region, _ = rawMap["vercelRegion"].(string)
+	}
+	region = pickVercelRegion(region, -1)
+
+	projectID, err := h.ensureVercelProject(r.Context(), vercelToken, projectName, region)
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadGateway, "upstream error: "+err.Error())
+		return
+	}
+
 	pkgJSON, _ := json.Marshal(map[string]any{"name": projectName, "version": "1.0.0"})
 	vercelJSON, _ := json.Marshal(map[string]any{
-		"rewrites": []any{map[string]any{"source": "/(.*)", "destination": "/api/relay"}},
+		"rewrites":  []any{map[string]any{"source": "/(.*)", "destination": "/api/relay"}},
+		"functions": map[string]any{"api/relay.js": map[string]any{"maxDuration": 300}},
 	})
 	deployBody, _ := json.Marshal(map[string]any{
 		"name": projectName,
@@ -297,7 +502,9 @@ func (h *Handler) HandleVercelDeploy(w http.ResponseWriter, r *http.Request) {
 	if deploymentID == "" {
 		deploymentID = deployment.UID
 	}
-	projectID := deployment.ProjectID
+	if projectID == "" {
+		projectID = deployment.ProjectID
+	}
 	if projectID == "" {
 		projectID = projectName
 	}
@@ -320,7 +527,7 @@ func (h *Handler) HandleVercelDeploy(w http.ResponseWriter, r *http.Request) {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	deployURL := "https://" + handlerutil.GetString(ready, "url")
+	deployURL := vercelProductionURL(ready, projectName)
 
 	pool, err := h.Repo.InsertProxyPool(db.ProxyPoolData{
 		Name: projectName, ProxyURL: deployURL, NoProxy: "", Type: "vercel", StrictProxy: false,
@@ -329,7 +536,7 @@ func (h *Handler) HandleVercelDeploy(w http.ResponseWriter, r *http.Request) {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	handlerutil.WriteJSON(w, http.StatusCreated, map[string]any{"proxyPool": pool, "deployUrl": deployURL})
+	handlerutil.WriteJSON(w, http.StatusCreated, map[string]any{"proxyPool": pool, "deployUrl": deployURL, "region": region})
 }
 
 // POST /proxy-pools/deno-deploy

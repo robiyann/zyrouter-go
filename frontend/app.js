@@ -13371,7 +13371,7 @@ function bindDeployButtons() {
         },
         vercel: {
           kicker: 'Vercel relay deploy',
-          title: 'Deploy Vercel Edge Relay',
+          title: 'Deploy Vercel Relay',
           submitLabel: 'Deploy to Vercel',
           fieldsHtml: `
             <label>Vercel Token<input name="apiToken" type="password" placeholder="Vercel personal access token" required /></label>
@@ -13384,6 +13384,30 @@ function bindDeployButtons() {
                 </select>
               </label>
             </div>
+            <label>Function Region
+              <select name="region">
+                <option value="">Auto (spread across regions)</option>
+                <option value="syd1">syd1 — Sydney</option>
+                <option value="sin1">sin1 — Singapore</option>
+                <option value="hnd1">hnd1 — Tokyo</option>
+                <option value="kix1">kix1 — Osaka</option>
+                <option value="icn1">icn1 — Seoul</option>
+                <option value="hkg1">hkg1 — Hong Kong</option>
+                <option value="bom1">bom1 — Mumbai</option>
+                <option value="fra1">fra1 — Frankfurt</option>
+                <option value="cdg1">cdg1 — Paris</option>
+                <option value="lhr1">lhr1 — London</option>
+                <option value="dub1">dub1 — Dublin</option>
+                <option value="arn1">arn1 — Stockholm</option>
+                <option value="gru1">gru1 — São Paulo</option>
+                <option value="iad1">iad1 — Washington, D.C.</option>
+                <option value="cle1">cle1 — Cleveland</option>
+                <option value="sfo1">sfo1 — San Francisco</option>
+                <option value="pdx1">pdx1 — Portland</option>
+                <option value="yul1">yul1 — Montréal</option>
+                <option value="cpt1">cpt1 — Cape Town</option>
+              </select>
+            </label>
             <div class="deploy-bulk-grid" id="vercel-bulk-fields" hidden>
               <div class="form-grid-2">
                 <label>Project Count<input name="count" type="number" min="1" max="50" value="5" /></label>
@@ -13494,6 +13518,7 @@ function bindDeployButtons() {
               bodyPayload = {
                 vercelToken: bodyPayload.vercelToken,
                 projectName: values.projectName || '',
+                region: values.region || '',
                 count: Math.min(Math.max(Number(values.count || 1), 1), 50),
                 delayMode: values.delayMode === 'random' ? 'random' : 'fixed',
                 delayMinSeconds: Math.max(Number(values.delayMinSeconds || 0), 0),

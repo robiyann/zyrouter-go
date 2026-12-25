@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mockup bansos: Tangki v4</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#fff;--text:#d3def5;--soft:#a3b4d6;--line:rgba(148,188,255,.14);--base:#050b1f}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--base);color:var(--text);font:15px/1.55 'Plus Jakarta Sans',system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+h1,h2,p,ul,pre{margin:0;padding:0}ul{list-style:none}
+code,pre{font-family:'JetBrains Mono',monospace}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:2px solid #8cc4ff;outline-offset:2px}
+.wrap{width:min(1200px,100%);margin:auto;padding:0 32px}
+
+/* Tangki */
+.tank{position:relative;height:max(720px,100svh);overflow:hidden}
+.tank canvas{position:absolute;inset:0;width:100%;height:100%}
+.tank .wrap{position:relative;height:100%;display:flex;flex-direction:column;padding-top:30px;padding-bottom:36px}
+.head{display:flex;justify-content:space-between;gap:24px;align-items:flex-start}
+.head h1{font-size:22px;font-weight:600;color:var(--ink);letter-spacing:-.015em}
+.head p{max-width:46ch;color:#bccbe8}
+.time{text-align:right;white-space:nowrap}
+.time b{display:block;font-size:22px;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.level{margin:auto 0;padding:20px 0}
+.num{font-size:clamp(84px,17.5vw,236px);font-weight:700;line-height:.88;letter-spacing:-.055em;color:var(--ink);font-variant-numeric:tabular-nums;margin-left:-.035em}
+.level p{margin-top:clamp(26px,3.6vw,50px);font-size:clamp(16px,1.6vw,20px);color:#e6efff}
+.stats{display:flex;flex-wrap:wrap;gap:8px 34px;margin-top:14px;color:#c9d8f5}
+.stats b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+
+/* Mistar di sisi tangki */
+.ruler{position:absolute;right:0;top:0;bottom:0;width:150px;pointer-events:none}
+.ruler i{position:absolute;right:0;height:1px;background:rgba(255,255,255,.34);width:12px}
+.ruler i.maj{width:26px;background:rgba(255,255,255,.7)}
+.ruler span{position:absolute;right:36px;transform:translateY(-50%);font-size:12px;color:#d5e2fb;font-variant-numeric:tabular-nums}
+.was{position:absolute;right:0;width:120px;border-top:1px dashed rgba(255,255,255,.6);transition:top .6s}
+.was em{position:absolute;right:62px;bottom:4px;font-style:normal;font-size:12px;color:#e6efff;white-space:nowrap}
+
+/* Dok API key */
+.dock{display:grid;grid-template-columns:1.5fr 1fr;border-radius:20px;background:rgba(4,9,24,.74);backdrop-filter:blur(20px);box-shadow:inset 0 1px 0 rgba(186,218,255,.24)}
+.dock>div{display:flex;align-items:center;gap:14px;padding:18px 20px 18px 24px;min-width:0}
+.dock>div+div{border-left:1px solid var(--line)}
+.dock .v{flex:1;min-width:0}
+.dock span{display:block;font-size:13px;color:var(--soft)}
+.dock code{display:block;color:var(--ink);font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.btn{border:0;border-radius:10px;padding:10px 16px;font-weight:600;font-size:14px;background:rgba(148,188,255,.15);color:#fff;white-space:nowrap}
+.btn:hover{background:rgba(148,188,255,.27)}
+.btn.main{background:#fff;color:#07101f}.btn.main:hover{background:#dfeaff}
+
+.stage{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 430px;grid-template-rows:minmax(0,1fr) auto;gap:20px 48px;grid-template-areas:"level panel" "dock dock";margin-top:22px}
+.level{grid-area:level;align-self:center;margin:0}.dock{grid-area:dock}
+.num{font-size:clamp(84px,14vw,196px)}
+.panel{grid-area:panel;display:flex;flex-direction:column;min-height:0;padding:20px 22px 10px;border-radius:20px;background:rgba(4,9,24,.74);backdrop-filter:blur(20px);box-shadow:inset 0 1px 0 rgba(186,218,255,.24)}
+.ph{display:flex;justify-content:space-between;align-items:center;gap:12px}.ph h2{font-size:18px}.ph .btn{padding:7px 12px;font-size:13px}
+.panel .sub{margin:2px 0 12px}.panel .search{flex:none}
+@media(max-width:1400px){.ruler,.was{display:none}}
+
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.more{display:none}
+
+/* Isi di bawah tangki */
+.body{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:56px;padding-top:64px;padding-bottom:140px;align-items:start}
+h2{font-size:22px;font-weight:600;color:var(--ink);letter-spacing:-.015em}
+.sub{color:var(--soft);margin:4px 0 18px}
+.search{width:100%;height:42px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:rgba(148,188,255,.05);color:#fff;font:inherit;margin-bottom:6px}
+.search::placeholder{color:#8fa1c5}
+.models{overflow-y:auto;flex:1;min-height:0;margin:0 -10px;scrollbar-width:thin;scrollbar-color:rgba(148,188,255,.35) transparent}
+.models li+li{border-top:1px solid var(--line)}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:14px;align-items:center;width:100%;min-height:48px;padding:5px 10px;border:0;background:none;text-align:left}
+.row:hover{background:rgba(148,188,255,.1)}
+.row:focus-visible{outline-offset:-2px}
+.row code{color:var(--ink);font-size:14px;overflow-wrap:anywhere}
+.row small{color:var(--soft);font-size:12.5px;white-space:nowrap}
+.row .btn{padding:6px 12px;font-size:13px;min-width:74px;text-align:center}
+.models .none{padding:16px 10px;color:var(--soft)}
+.tabs{display:flex;gap:4px;margin:14px 0 10px;flex-wrap:wrap}
+.tabs button{border:0;background:none;border-radius:8px;padding:7px 12px;font-size:14px;font-weight:500;color:var(--soft)}
+.tabs button[aria-selected=true]{background:rgba(148,188,255,.16);color:#fff}
+.snip{position:relative;background:#020612;border-radius:14px;padding:18px}
+.snip pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.65;color:#cfe0ff;padding-right:4px;min-height:150px}
+.snip .btn{margin-top:14px;padding:8px 14px;font-size:13px}
+.feed{margin:0}
+.feed li{display:grid;grid-template-columns:minmax(0,1fr) auto 74px;gap:14px;padding:9px 0;font-size:14px;border-bottom:1px solid var(--line)}
+.feed code{font-size:13px;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.feed span{color:var(--soft);font-variant-numeric:tabular-nums;text-align:right}
+.done .dock .btn.main{opacity:.45;pointer-events:none}
+
+/* Bar kontrol mockup, bukan bagian dari desain */
+.bar{position:fixed;z-index:50;left:50%;top:12px;transform:translateX(-50%);display:flex;align-items:center;gap:12px;padding:8px 14px;border-radius:14px;background:#fff;color:#14171f;box-shadow:0 10px 40px rgba(0,0,0,.5);font-size:13px;white-space:nowrap}
+.bar input{width:150px;accent-color:#14171f}
+@media(max-width:1000px){
+ .tank{height:auto;min-height:100svh}.stage{grid-template-columns:minmax(0,1fr);grid-template-rows:none;grid-template-areas:"level" "dock" "panel";gap:16px}.models{max-height:400px}.panel{padding:18px 16px 8px}.num{font-size:clamp(84px,24vw,170px)}
+ .bar{top:auto;bottom:8px;padding:5px 12px}.tank .wrap{padding-bottom:56px!important}
+ .wrap{padding:0 18px}.tank .wrap{padding-top:20px;padding-bottom:20px}
+ .head{flex-direction:column;gap:12px}.time{text-align:left;display:flex;gap:8px;align-items:baseline}
+ .stats{flex-direction:column;gap:4px}
+ .dock{grid-template-columns:1fr}.dock>div{padding:13px 14px 13px 16px}.dock>div+div{border-left:0;border-top:1px solid var(--line)}.dock code{font-size:13.5px}
+ .body{grid-template-columns:minmax(0,1fr);gap:48px;padding-top:44px}
+ .ruler{width:90px}.was{width:60px}.was em{right:0;bottom:4px}
+}
+@media(prefers-reduced-motion:reduce){.was{transition:none}}
+/* HP dan tablet */
+@media(max-width:1000px){
+ body{display:flex;flex-direction:column}
+ .bar{order:-1;position:static;transform:none;width:100%;border-radius:0;justify-content:center;box-shadow:none;padding:4px 12px}
+ .tank{min-height:0}.tank canvas{height:330px}
+ .tank .wrap{padding-top:16px!important;padding-bottom:0!important}
+ .head{flex-direction:row;gap:16px}.head h1{font-size:18px;line-height:1.35}
+ .head p{font-size:14px;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+ .time{display:block;text-align:right}.time b{font-size:18px;line-height:1.35}.time span{font-size:14px}
+ .stage{margin-top:18px;gap:14px}
+ .level{padding:0}.num{font-size:88px}.level p{margin-top:18px;font-size:15px}
+ .stats{flex-direction:row;flex-wrap:wrap;gap:0 14px;margin-top:2px;font-size:14px}.reqs{display:none}
+ .dock{grid-template-columns:minmax(0,1fr)}.dock>div{padding:8px 10px 8px 16px}
+ .dock>div+div{border-left:0;border-top:1px solid var(--line)}
+ .dock code{white-space:normal;overflow-wrap:anywhere;font-size:13.5px;line-height:1.4}
+ .btn,.ph .btn,.snip .btn,.tabs button{min-height:44px}
+ .ph h2{font-size:16px}.ph .btn{padding:7px 10px}.panel{padding:10px 16px 6px}.panel .sub{display:none}.ph{margin-bottom:6px}
+ .search{font-size:16px;height:44px}
+ .models{max-height:none;overflow:visible;flex:none}.models.cut li:nth-child(n+9){display:none}
+ .row{grid-template-columns:minmax(0,1fr) auto;gap:0 12px;min-height:56px}.row small{grid-row:2}
+ .row .btn{grid-row:1/3;grid-column:2;min-height:44px;display:grid;place-items:center}
+ .more:not([hidden]){display:block;width:100%;min-height:48px;border:0;border-top:1px solid var(--line);background:none;color:#fff;font-weight:600;font-size:14px}
+ .body{padding-bottom:48px}
+}
+@media(min-width:641px) and (max-width:1000px){
+ .stage{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto 1fr;grid-template-areas:"level panel" "dock panel";gap:14px 24px}
+ .dock,.level{align-self:start}
+}
+</style>
+</head>
+<body>
+<main>
+  <section class="tank">
+    <canvas aria-hidden="true"></canvas>
+    <div class="ruler" aria-hidden="true"></div>
+    <div class="was" aria-hidden="true"><em>1 jam lalu</em></div>
+    <div class="wrap">
+      <header class="head">
+        <div><h1>Bansos Akhir Tahun</h1><p>Token gratis buat siapa aja yang punya link ini. Salin key, pasang di tools lu, langsung jalan.</p></div>
+        <div class="time"><b id="time"></b><span>lagi selesai</span></div>
+      </header>
+      <div class="stage">
+      <div class="level">
+        <div class="num" id="left"></div>
+        <p id="line"></p>
+        <div class="stats" id="stats">
+          <span>Surut <b>42 juta</b> token per menit</span>
+          <span>Kira-kira kering <b id="eta"></b></span>
+          <span class="reqs"><b id="req">38.204</b> request sejak dibuka</span>
+        </div>
+      </div>
+      <div class="dock">
+        <div><div class="v"><span>API key</span><code>zy_contoh_bansos_7f3k9d2m4x8q1w6r</code></div><button class="btn main" data-copy="zy_contoh_bansos_7f3k9d2m4x8q1w6r">Salin key</button></div>
+        <div><div class="v"><span>Base URL</span><code>https://linkweb.com/v1</code></div><button class="btn" data-copy="https://linkweb.com/v1">Salin</button></div>
+      </div>
+      <section class="panel">
+        <div class="ph"><h2>Model yang bisa dipakai</h2><button class="btn" id="all">Salin semua</button></div>
+        <p class="sub">Klik model buat nyalin ID-nya.</p>
+        <input class="search" type="search" placeholder="Cari model" aria-label="Cari model">
+        <ul class="models" tabindex="0" aria-label="Daftar model"></ul>
+        <button class="more" hidden></button>
+      </section>
+      </div>
+    </div>
+  </section>
+
+  <div class="wrap body">
+      <section>
+        <h2>Cara pasang</h2>
+        <div class="tabs" role="tablist"></div>
+        <div class="snip"><pre></pre><button class="btn" id="snipcopy">Salin contoh</button></div>
+      </section>
+      <section class="feed">
+        <h2>Baru aja dipakai</h2>
+        <p class="sub">Isi chat nggak disimpan dan nggak ditampilin.</p>
+        <ul></ul>
+      </section>
+  </div>
+</main>
+
+<div id="say" class="sr" role="status" aria-live="polite"></div>
+<label class="bar">Coba geser sisa budget <input type="range" id="lvl" min="0" max="100" value="68"></label>
+
+<script>
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const M=[['GLM-5.3-Flash','200K konteks'],['DeepSeek-V4.1-Flash','128K konteks'],['North-Mini-Code-1.0','256K konteks'],['Qwen3-32B','128K konteks'],['UI-TARS-1.5-7B','32K konteks'],['Qwen3.5-9B-Heretic','64K konteks'],['glm-fast','200K konteks']];
+const KEY='zy_contoh_bansos_7f3k9d2m4x8q1w6r',URL_='https://linkweb.com';
+const S={
+ 'Claude Code':`export ANTHROPIC_BASE_URL="${URL_}"\nexport ANTHROPIC_AUTH_TOKEN="${KEY}"\nexport ANTHROPIC_MODEL="GLM-5.3-Flash"\n\nclaude`,
+ 'Cursor':`Settings > Models > OpenAI API Key\n\nAPI key    ${KEY}\nBase URL   ${URL_}/v1\nModel      GLM-5.3-Flash`,
+ 'Python':`from openai import OpenAI\n\nclient = OpenAI(\n    base_url="${URL_}/v1",\n    api_key="${KEY}",\n)\nr = client.chat.completions.create(\n    model="GLM-5.3-Flash",\n    messages=[{"role": "user", "content": "Halo"}],\n)`,
+ 'cURL':`curl ${URL_}/v1/chat/completions \\\n  -H "Authorization: Bearer ${KEY}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model": "GLM-5.3-Flash", "messages": [{"role": "user", "content": "Halo"}]}'`};
+let pct=68,lv=68,reqs=38204;const end=Date.now()+(17*3600+42*60+9)*1000;
+
+async function put(t){
+ try{await navigator.clipboard.writeText(t);return true}catch{}
+ const a=document.createElement('textarea');a.value=t;a.readOnly=true;a.style.cssText='position:fixed;top:0;opacity:0;font-size:16px';
+ document.body.append(a);a.select();a.setSelectionRange(0,t.length);
+ let ok=false;try{ok=document.execCommand('copy')}catch{}
+ document.body.removeChild(a);return ok}
+async function copy(b,t){b=b.querySelector('.btn')||b;const old=b.dataset.t||(b.dataset.t=b.textContent),ok=await put(t);
+ b.textContent=ok?'Tersalin':'Gagal';$('#say').textContent=ok?'Tersalin: '+t.slice(0,80):'Gagal menyalin';
+ clearTimeout(b._t);b._t=setTimeout(()=>b.textContent=old,1400)}
+document.onclick=e=>{const b=e.target.closest('[data-copy]');if(b)copy(b,b.dataset.copy)};
+let openAll=false;
+function models(q=''){const l=M.filter(m=>m[0].toLowerCase().includes(q.toLowerCase()));
+ $('.models').innerHTML=l.map(([a,c])=>`<li><button class="row" data-copy="${a}" aria-label="Salin ${a}"><code>${a}</code><small>${c}</small><span class="btn">Salin</span></button></li>`).join('')||'<li class="none">Model itu nggak ada di bansos ini.</li>';
+ const cut=!q&&!openAll&&l.length>8;$('.models').classList.toggle('cut',cut);$('.more').hidden=!cut;$('.more').textContent=`Lihat semua ${l.length} model`}
+$('.more').onclick=()=>{openAll=true;models();$$('.row')[8].focus()};
+$('.search').oninput=e=>models(e.target.value);models();
+$('.tabs').innerHTML=Object.keys(S).map(k=>`<button role="tab">${k}</button>`).join('');
+function snip(k){$('.snip pre').textContent=S[k];$$('.tabs button').forEach(b=>b.setAttribute('aria-selected',b.textContent===k))}
+$$('.tabs button').forEach(b=>b.onclick=()=>snip(b.textContent));snip('Claude Code');
+$('#all').onclick=e=>copy(e.target,M.map(m=>m[0]).join('\n'));
+$('#snipcopy').onclick=e=>copy(e.target,$('.snip pre').textContent);
+
+const top100=.16,bottom=.985;const yOf=p=>(top100+(bottom-top100)*(1-p/100))*100;
+$('.ruler').innerHTML=Array.from({length:21},(_,i)=>{const p=i*5,maj=p%25===0;return `<i class="${maj?'maj':''}" style="top:${yOf(p)}%"></i>${maj?`<span style="top:${yOf(p)}%">${(p/10).toLocaleString('id-ID')}B</span>`:''}`}).join('');
+function paint(){
+ $('#left').textContent=pct?(pct/10).toLocaleString('id-ID',{minimumFractionDigits:1})+'B':'0';
+ $('#line').textContent=pct?'token tersisa dari 10B':'Tangkinya kering. Makasih udah ikut, sampai ketemu di bansos berikutnya.';
+ $('#stats').hidden=!pct;const m=pct*100/42;$('#eta').textContent=m<60?`${Math.max(1,Math.round(m))} menit lagi`:`${(m/60).toLocaleString('id-ID',{maximumFractionDigits:1})} jam lagi`;
+ const w=$('.was');w.hidden=!pct||pct>74;w.style.top=yOf(Math.min(100,pct+25))+'%';
+ document.body.classList.toggle('done',!pct)}
+$('#lvl').oninput=e=>{pct=+e.target.value;paint()};
+function clock(){const s=Math.max(0,(end-Date.now())/1000|0),f=n=>String(n).padStart(2,'0');$('#time').textContent=`${f(s/3600|0)}:${f((s%3600)/60|0)}:${f(s%60)}`}
+
+const rows=[];const rand=a=>a[Math.random()*a.length|0];
+function use(first){if(!pct)return;const m=rand(M)[0],n=(4+Math.random()*180|0)+'rb';rows.unshift({m,n,t:Date.now()-(first||0)});rows.length=Math.min(rows.length,6);$('#req').textContent=(++reqs).toLocaleString('id-ID');}
+function feed(){$('.feed ul').innerHTML=rows.map(r=>{const s=(Date.now()-r.t)/1000|0;return `<li><code>${r.m}</code><span>${r.n} token</span><span>${s<2?'barusan':s+' dtk lalu'}</span></li>`}).join('')}
+[31,24,17,11,6,3].forEach(s=>use(s*1000));setInterval(()=>use(),1500);
+
+const c=$('canvas');
+function draw(t){const d=Math.min(devicePixelRatio,2),w=c.clientWidth,h=c.clientHeight;if(c.width!==Math.round(w*d)||c.height!==Math.round(h*d)){c.width=Math.round(w*d);c.height=Math.round(h*d)}
+ const x=c.getContext('2d');x.setTransform(d,0,0,d,0,0);x.clearRect(0,0,w,h);lv+=(pct-lv)*(still?1:.05);if(!pct&&lv<.3)lv=0;
+ const y=yOf(lv)/100*h;
+ if(lv>0){[[.5,15,.004,.00045,'#1346a0'],[.75,11,.0058,-.0006,'#1a58c4'],[1,8,.0076,.0008,'#1f66dc']].forEach(([al,amp,k,sp,col],i)=>{
+  const g=x.createLinearGradient(0,y-20,0,h);g.addColorStop(0,col);g.addColorStop(.45,'#0f3c92');g.addColorStop(1,'#050b1f');
+  x.globalAlpha=al;x.fillStyle=g;x.beginPath();x.moveTo(0,h);
+  for(let p=0;p<=w+8;p+=8)x.lineTo(p,y+(i-2)*9+Math.sin(p*k+t*sp)*amp+Math.sin(p*k*2.4+t*sp*1.8)*amp*.35);
+  x.lineTo(w+8,h);x.fill();
+  if(i===2){x.globalAlpha=.55;x.strokeStyle='#a9ceff';x.lineWidth=1.5;x.beginPath();for(let p=0;p<=w+8;p+=8){const yy=y+Math.sin(p*k+t*sp)*amp+Math.sin(p*k*2.4+t*sp*1.8)*amp*.35;p?x.lineTo(p,yy):x.moveTo(p,yy)}x.stroke()}});
+ x.save();x.globalCompositeOperation='lighter';for(let i=0;i<5;i++){const cx=w*(.12+i*.2)+Math.sin(t*.00018+i*2)*70,g=x.createLinearGradient(0,y,0,y+(h-y)*.8);g.addColorStop(0,'rgba(140,196,255,0)');g.addColorStop(.22,'rgba(140,196,255,.085)');g.addColorStop(1,'rgba(140,196,255,0)');x.globalAlpha=1;x.fillStyle=g;x.beginPath();x.moveTo(cx-24,y+14);x.lineTo(cx+36,y+14);x.lineTo(cx+150,h);x.lineTo(cx-10,h);x.fill()}x.restore()}
+ x.globalAlpha=1;requestAnimationFrame(draw)}
+paint();clock();feed();setInterval(()=>{clock();feed()},1000);requestAnimationFrame(draw);
+</script>
+</body>
+</html>

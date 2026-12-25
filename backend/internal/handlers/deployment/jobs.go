@@ -24,6 +24,8 @@ type vercelJob struct {
 	Completed       int       `json:"completed"`
 	Failed          int       `json:"failed"`
 	CurrentProject  string    `json:"currentProject,omitempty"`
+	Region          string    `json:"region,omitempty"`
+	CurrentRegion   string    `json:"currentRegion,omitempty"`
 	LastError       string    `json:"lastError,omitempty"`
 	CreatedAt       time.Time `json:"createdAt"`
 	FinishedAt      time.Time `json:"finishedAt,omitempty"`
@@ -74,6 +76,7 @@ func (h *Handler) HandleCreateVercelDeployJob(w http.ResponseWriter, r *http.Req
 		Token           string `json:"token"`
 		VercelToken     string `json:"vercelToken"`
 		ProjectName     string `json:"projectName"`
+		Region          string `json:"region"`
 		Count           int    `json:"count"`
 		DelayMode       string `json:"delayMode"`
 		DelayMinSeconds int    `json:"delayMinSeconds"`
@@ -117,7 +120,8 @@ func (h *Handler) HandleCreateVercelDeployJob(w http.ResponseWriter, r *http.Req
 		ID: input.ProjectName, Status: "queued", Total: input.Count,
 		CreatedAt: time.Now().UTC(), DelayMode: input.DelayMode,
 		DelayMinSeconds: input.DelayMinSeconds, DelayMaxSeconds: input.DelayMaxSeconds,
-		token: token, cancel: cancel, subscribers: make(map[chan vercelJob]struct{}),
+		Region: strings.TrimSpace(input.Region),
+		token:  token, cancel: cancel, subscribers: make(map[chan vercelJob]struct{}),
 	}
 	if job.ID == "" {
 		job.ID = fmt.Sprintf("vercel-%d", time.Now().UnixNano())
@@ -163,9 +167,10 @@ func (h *Handler) runVercelJob(ctx context.Context, job *vercelJob, requestedNam
 			name = humanProjectName(usedNames)
 			usedNames[name] = struct{}{}
 		}
-		h.jobs.update(job, func(j *vercelJob) { j.CurrentProject = name })
+		region := jobVercelRegion(job.Region, i)
+		h.jobs.update(job, func(j *vercelJob) { j.CurrentProject = name; j.CurrentRegion = region })
 
-		body, _ := json.Marshal(map[string]string{"vercelToken": job.token, "projectName": name})
+		body, _ := json.Marshal(map[string]string{"vercelToken": job.token, "projectName": name, "region": region})
 		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/proxy-pools/vercel-deploy", strings.NewReader(string(body)))
 		rec := httptest.NewRecorder()
 		h.HandleVercelDeploy(rec, req)

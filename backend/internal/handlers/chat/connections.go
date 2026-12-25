@@ -282,8 +282,12 @@ func (h *ChatHandler) applyProviderProxyStrategy(provider string, connData *Conn
 					}
 				}
 			}
+			quarantined := map[string]bool{}
+			if q, qErr := h.Repo.QuarantinedProxyPoolIDs(time.Now()); qErr == nil {
+				quarantined = q
+			}
 			if len(activeIDs) > 0 {
-				connData.ProxyPoolID = h.pickRotatedProxyPool(provider, activeIDs, "round-robin")
+				connData.ProxyPoolID = h.pickRotatedProxyPool(provider, preferHealthyPools(activeIDs, quarantined), "round-robin")
 			}
 		}
 	}
