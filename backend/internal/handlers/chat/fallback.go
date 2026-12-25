@@ -566,7 +566,7 @@ func (h *ChatHandler) tryForwardWithConnection(
 		h.logUsage(logInfo, usage, latencyMs, body, metrics)
 	} else {
 		clientCanceled := errors.Is(fwdErr, context.Canceled) || errors.Is(ctx.Err(), context.Canceled)
-		if !clientCanceled && proxyPoolID != "" && proxyPoolID != "__none__" {
+		if !clientCanceled && proxyPoolID != "" && proxyPoolID != "__none__" && relayCountsAsFailure(fwdErr) {
 			h.Repo.RecordProxyFailure(proxyPoolID, fwdErr.Error())
 		}
 		var ue *upstreamError
@@ -833,4 +833,17 @@ func extractRetryAfter(body []byte) string {
 		return parsed.Error.RetryAfter
 	}
 	return ""
+}
+
+// relayCountsAsFailure reports whether an upstream error says something about
+// the relay itself. A 4xx answered by the provider (such as 429 for a key's
+// limit) is the provider's answer, passed through the relay, so it does not
+// quarantine the relay. A 403 can mean the relay's address is blocked, so it
+// still counts.
+func relayCountsAsFailure(err error) bool {
+	var ue *upstreamError
+	if errors.As(err, &ue) && ue != nil {
+		return ue.StatusCode >= 500 || ue.StatusCode == http.StatusForbidden
+	}
+	return true
 }

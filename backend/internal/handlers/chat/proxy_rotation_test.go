@@ -1,6 +1,9 @@
 package chat
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 func TestPreferHealthyPools_SkipsQuarantinedRelays(t *testing.T) {
 	got := preferHealthyPools([]string{"a", "b", "c"}, map[string]bool{"b": true})
@@ -31,5 +34,20 @@ func TestPickRotatedProxyPool_NeverPicksQuarantinedRelay(t *testing.T) {
 		if seen[id] == 0 {
 			t.Errorf("healthy relay %s never picked: %v", id, seen)
 		}
+	}
+}
+
+func TestRelayCountsAsFailure(t *testing.T) {
+	if relayCountsAsFailure(&upstreamError{StatusCode: 429, Body: []byte("Too many requests")}) {
+		t.Error("a provider 429 must not quarantine the relay")
+	}
+	if !relayCountsAsFailure(&upstreamError{StatusCode: 502}) {
+		t.Error("a 5xx must count")
+	}
+	if !relayCountsAsFailure(&upstreamError{StatusCode: 403}) {
+		t.Error("a 403 may mean the relay is blocked, so it must count")
+	}
+	if !relayCountsAsFailure(errors.New("read upstream stream: timeout")) {
+		t.Error("a transport error must count")
 	}
 }
