@@ -199,3 +199,15 @@ assert.match(html, /class="zy-mobile-tabbar"/, 'mobile viewport must expose a fl
   assert.match(app, /expiresAt: obj\.expiresAt/, 'key edits must keep the expiry date');
 }
 console.log('frontend backend contract checks passed');
+{
+  const source = app.match(/function updateProvidersBadge\(payload\) \{[\s\S]*?\n\}/)[0];
+  const badge = { hidden: true, textContent: '' };
+  const update = new Function('document', 'KNOWN_PROVIDER_CATALOG', `${source}; return updateProvidersBadge;`)({ querySelector: () => badge }, []);
+  update({ connections: [] });
+  assert.equal(badge.hidden, true, 'a failed request must not show a count');
+  update({ providerStats: { mistral: { total: 5 }, 'openai-compatible-a': { total: 1 } }, nodes: [{ id: 'openai-compatible-A' }, { id: 'openai-compatible-b' }] });
+  assert.equal(badge.textContent, 3);
+  assert.equal(badge.hidden, false);
+  update(null);
+  assert.equal(badge.textContent, 3, 'a later failure keeps the last known count');
+}

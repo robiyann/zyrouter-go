@@ -10681,6 +10681,24 @@ function loadProviderNodes() {
   providerNodesLoaded ||= fetchProviderNodes().catch(() => { providerNodesLoaded = null; });
   return providerNodesLoaded;
 }
+// The Routing badge counts providers that have accounts, plus custom providers.
+// A failed request carries no stats and leaves the last known count in place.
+function updateProvidersBadge(payload) {
+  const badge = document.querySelector('#nav-badge-providers');
+  if (!badge || !payload?.providerStats) return;
+  const ids = new Set([...Object.keys(payload.providerStats), ...(payload.nodes || []).map((node) => String(node.id || ''))]
+    .map((id) => id.trim().toLowerCase()).filter(Boolean));
+  if (KNOWN_PROVIDER_CATALOG.some((provider) => provider.id === 'opencode' && provider.authType === 'free')) ids.add('opencode');
+  badge.textContent = ids.size;
+  badge.title = `${ids.size} provider${ids.size === 1 ? '' : 's'} set up`;
+  badge.hidden = false;
+}
+
+// Overview and Providers fill the badge from their own data; other pages need this.
+async function loadProvidersBadge() {
+  if (document.querySelector('#nav-badge-providers')?.hidden === false) return;
+  updateProvidersBadge(await request('/api/providers?summary=1&includeConnections=0').catch(() => null));
+}
 window.zyProviderName = (provId) => providerName(provId);
 
 async function renderView(name, options = {}) {
@@ -10688,6 +10706,7 @@ async function renderView(name, options = {}) {
     loadProviderNodes();
     return;
   }
+  if (name !== 'providers') loadProvidersBadge();
   await loadProviderNodes();
   if (name.startsWith('provider/')) {
     const provId = name.split('/')[1];
@@ -10713,6 +10732,7 @@ async function renderView(name, options = {}) {
             request(`/api/providers?summary=1&limit=${providerPageSize}&offset=${(providerCurrentPage - 1) * providerPageSize}`).catch(() => ({ connections: [] })),
             fetchProviderNodes().catch(() => ({ nodes: [] }))
           ]);
+          updateProvidersBadge(connsRes);
           return {
             connections: connsRes.connections || [],
             nodes: nodesRes.nodes || [],
@@ -15676,8 +15696,7 @@ async function loadOverview() {
       activeAccountsTxt.textContent = `${activeConnsCount} Active Account(s)`;
     }
 
-    const navBadge = document.querySelector('#nav-badge-providers');
-    if (navBadge) navBadge.textContent = totalUpstreamProviders.size;
+    updateProvidersBadge(providerPayload);
 
     // 4. Supplemental gateway metrics
     const heroStatProv = document.querySelector('#hero-stat-providers');
