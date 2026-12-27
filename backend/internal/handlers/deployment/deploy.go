@@ -47,11 +47,16 @@ export const config = { runtime: "nodejs" };
 
 import http from "node:http";
 import https from "node:https";
+import { gunzip } from "node:zlib";
+
+// Vercel rejects request bodies over 4.5 MB before this code runs, so the
+// router gzips larger ones and marks them with x-relay-encoding.
+const MAX_UNPACKED_BYTES = 32 * 1024 * 1024;
 
 const HOP_BY_HOP = new Set([
   "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
   "te", "trailer", "transfer-encoding", "upgrade", "host",
-  "x-relay-target", "x-relay-path",
+  "x-relay-target", "x-relay-path", "x-relay-encoding",
 ]);
 const CLIENT_HEADERS = new Set([
   "forwarded", "via", "x-real-ip", "true-client-ip", "cf-connecting-ip",
@@ -99,13 +104,37 @@ export default function handler(req, res) {
   }
   headers.host = url.host;
 
+  if (req.headers["x-relay-encoding"] !== "gzip") {
+    req.pipe(openUpstream(url, req.method, headers, res));
+    return;
+  }
+
+  res.setHeader("x-relay-gzip", "1");
+  const chunks = [];
+  req.on("data", (chunk) => chunks.push(chunk));
+  req.on("error", () => res.destroy());
+  req.on("end", () => {
+    gunzip(Buffer.concat(chunks), { maxOutputLength: MAX_UNPACKED_BYTES }, (error, body) => {
+      if (error) {
+        res.statusCode = 400;
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ error: "Invalid gzip body" }));
+        return;
+      }
+      headers["content-length"] = String(body.length);
+      openUpstream(url, req.method, headers, res).end(body);
+    });
+  });
+}
+
+function openUpstream(url, method, headers, res) {
   const transport = url.protocol === "http:" ? http : https;
   const upstream = transport.request({
     protocol: url.protocol,
     hostname: url.hostname,
     port: url.port || undefined,
     path: url.pathname + url.search,
-    method: req.method,
+    method,
     headers,
   }, (upstreamRes) => {
     const outHeaders = {};
@@ -127,7 +156,7 @@ export default function handler(req, res) {
       res.end();
     }
   });
-  req.pipe(upstream);
+  return upstream;
 }
 `
 

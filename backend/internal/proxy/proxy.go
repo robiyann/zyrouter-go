@@ -94,7 +94,16 @@ func DoRequest(ctx context.Context, client *http.Client, method, url string, hea
 		sendBody, hostKey, compressed = prepareOutboundGzip(url, headers, body)
 	}
 
+	relayPacked := false
 	sendOnce := func(payload []byte, useGzip bool) (*http.Response, error) {
+		relayPacked = !useGzip && needsRelayGzip(url, headers, payload)
+		if relayPacked {
+			packed, err := gzipForRelay(payload)
+			if err != nil {
+				return nil, fmt.Errorf("compress request for relay: %w", err)
+			}
+			payload = packed
+		}
 		req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(payload))
 		if err != nil {
 			return nil, fmt.Errorf("create request: %w", err)
@@ -105,6 +114,9 @@ func DoRequest(ctx context.Context, client *http.Client, method, url string, hea
 		}
 		if useGzip {
 			req.Header.Set("Content-Encoding", "gzip")
+		}
+		if relayPacked {
+			req.Header.Set("x-relay-encoding", "gzip")
 		}
 		resp, err := client.Do(req)
 		if err != nil {
@@ -133,6 +145,10 @@ func DoRequest(ctx context.Context, client *http.Client, method, url string, hea
 		if !refused && resp.StatusCode < http.StatusBadRequest {
 			disableUpstreamGzip(hostKey, gzipCircuitBreakerTTL)
 		}
+	}
+	if relayPacked && relayLacksGzip(resp) {
+		resp.Body.Close()
+		return nil, &UpstreamError{StatusCode: http.StatusRequestEntityTooLarge, Body: []byte(relayOutdatedBody)}
 	}
 	if resp.StatusCode != http.StatusOK {
 		errBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1*1024*1024))

@@ -96,11 +96,18 @@ func (h *ChatHandler) orderByLoad(conns []*models.ProviderConnection, limit int,
 }
 
 // writeForwardError reports a failed forward. A full account pool tells the
-// client to retry; other upstream details stay private.
+// client to retry and an oversized request says so; other upstream details stay
+// private.
 func writeForwardError(w http.ResponseWriter, err error, write func(http.ResponseWriter, int, string)) {
 	if errors.Is(err, errAccountsBusy) {
 		w.Header().Set("Retry-After", "5")
 		write(w, http.StatusTooManyRequests, errAccountsBusy.Error())
+		return
+	}
+	// Retrying the same body cannot succeed, so a 502 would mislead the client.
+	var ue *upstreamError
+	if errors.As(err, &ue) && ue != nil && ue.StatusCode == http.StatusRequestEntityTooLarge {
+		write(w, http.StatusRequestEntityTooLarge, "request is too large for the upstream; remove large images or start a new conversation")
 		return
 	}
 	handlerutil.WriteUpstreamError(w)

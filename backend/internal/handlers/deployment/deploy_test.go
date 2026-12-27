@@ -66,7 +66,7 @@ func TestVercelRelayCodeIsPureNodeProxy(t *testing.T) {
 		`key.startsWith("x-vercel")`,
 		`"x-forwarded-for"`,
 		`"forwarded"`,
-		`req.pipe(upstream)`,
+		`req.pipe(openUpstream(`,
 	} {
 		if !strings.Contains(vercelRelayCode, want) {
 			t.Fatalf("relay source missing %q", want)
