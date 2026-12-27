@@ -4515,7 +4515,7 @@ function bindProviderDetailActions(provId, accounts, meta, { modelRows, proxyPoo
       const confirmed = await showConfirmModal({
         title: 'Delete Provider Node',
         kicker: `DELETE NODE / ${meta.name.toUpperCase()}`,
-        message: `Are you sure you want to completely delete "${meta.name}" (${activePrefix}/)? All associated API key accounts and custom models for this node will be removed.`,
+        message: `Are you sure you want to delete "${meta.name}" (${meta.alias}/)? All of its accounts and stored API keys will be removed. Aliases that point to it will stop working. This cannot be undone.`,
         confirmText: 'Delete Node',
         danger: true
       });
@@ -8591,7 +8591,7 @@ function bindModelLabs(payload = {}) {
       await request(endpoint, { method: isUpdate ? 'PUT' : 'POST', body: JSON.stringify(payloadBody) });
       showToast(isUpdate ? `Custom model "${alias}" updated` : `Custom model "${alias}" published to /v1/models`, 'success');
       labsSelectedModel = alias;
-      await loadGenericView('labs');
+      await renderView('labs');
       document.querySelector('#labs-tab-studio')?.click();
     } catch (err) {
       if (studioStatus) studioStatus.textContent = err?.message || 'Failed to save custom model';
@@ -8638,7 +8638,7 @@ function bindModelLabs(payload = {}) {
       try {
         await request(`/api/model-aliases/${encodeURIComponent(targetAlias)}`, { method: 'DELETE' });
         showToast(`Custom model "${targetAlias}" deleted`, 'info');
-        await loadGenericView('labs');
+        await renderView('labs');
         document.querySelector('#labs-tab-studio')?.click();
       } catch (err) {
         showToast(err?.message || 'Failed to delete custom model', 'error');

@@ -211,3 +211,20 @@ console.log('frontend backend contract checks passed');
   update(null);
   assert.equal(badge.textContent, 3, 'a later failure keeps the last known count');
 }
+{
+  // Runs the Delete Node click: a name missing from its scope would throw before the request.
+  const source = app.match(/const deleteNodeBtn = [\s\S]*?\n  \}\n(?=\})/)[0];
+  const button = {};
+  const calls = [];
+  const names = ['document', 'provId', 'meta', 'showConfirmModal', 'fetch', 'apiBase', 'getHeaders', 'showToast', 'setView'];
+  new Function(...names, source)(
+    { querySelector: () => button }, 'openai-compatible-a', { name: 'Demo', alias: 'demo' },
+    async ({ message }) => { calls.push(message); return true; },
+    async (url, { method }) => { calls.push(`${method} ${url}`); return { ok: true }; },
+    '', () => ({}), () => {}, (view) => calls.push(view),
+  );
+  await button.onclick();
+  assert.match(calls[0], /"Demo" \(demo\/\)/);
+  assert.deepEqual(calls.slice(1), ['DELETE /api/provider-nodes/openai-compatible-a', 'providers']);
+  assert.doesNotMatch(app, /loadGenericView/, 'loadGenericView does not exist; use renderView');
+}
