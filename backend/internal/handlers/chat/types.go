@@ -21,14 +21,15 @@ type comboStickyState struct {
 
 // ChatHandler handles /v1/chat/completions (OpenAI) and /v1/messages (Claude) endpoints.
 type ChatHandler struct {
-	Repo          *db.Repo
-	Client        *http.Client
-	TokenSaver    *shared.TokenSaverConfig
-	stickyMu      sync.Mutex
-	stickyState   map[string]*comboStickyState
-	proxyRotState map[string]int
-	slots         accountSlots
-	Limits        *modellimits.Service
+	rejectedParams sync.Map // provider, model and field -> time.Time
+	Repo           *db.Repo
+	Client         *http.Client
+	TokenSaver     *shared.TokenSaverConfig
+	stickyMu       sync.Mutex
+	stickyState    map[string]*comboStickyState
+	proxyRotState  map[string]int
+	slots          accountSlots
+	Limits         *modellimits.Service
 }
 
 // Type aliases for shared types

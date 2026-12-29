@@ -512,15 +512,26 @@ func (h *ChatHandler) tryForwardWithConnection(
 		}
 		return h.forwardRequest(ctx, w, providerCfg, apiKey, nextBody, isStream, translateResponse, metrics)
 	}
+	pipedBody, _ = dropParams(pipedBody, h.knownRejectedParams(provider, model))
 	fwdErr = forward(pipedBody)
+	var rejected []string
 	for parameterRetry := 0; parameterRetry < 3; parameterRetry++ {
-		retryBody, ok := retryUnsupportedParameters(fwdErr, pipedBody)
-		if !ok {
-			break
+		names, explicit := namedRejectedParams(fwdErr)
+		retryBody, dropped := dropParams(pipedBody, names)
+		if len(dropped) == 0 {
+			var ok bool
+			if retryBody, ok = retryUnsupportedParameters(fwdErr, pipedBody); !ok {
+				break
+			}
+		} else if explicit {
+			rejected = append(rejected, dropped...)
 		}
-		log.Info("router", "retrying after provider rejected unsupported parameters", "provider", provider, "model", model, "attempt", parameterRetry+1)
+		log.Info("router", "retrying after provider rejected unsupported parameters", "provider", provider, "model", model, "attempt", parameterRetry+1, "dropped", strings.Join(dropped, ","))
 		pipedBody = retryBody
 		fwdErr = forward(pipedBody)
+	}
+	if fwdErr == nil {
+		h.rememberRejectedParams(provider, model, rejected)
 	}
 
 	var ue *upstreamError

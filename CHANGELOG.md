@@ -1,5 +1,9 @@
 # Zyrouter Unified Changelog
 
+### 2026-12-30 · Unsupported parameters are dropped
+
+- When a provider answers 400 and names an optional field it does not support, such as `thinking` or `reasoning_effort`, the request is sent again without it. The router remembers this per provider and model for one hour. Fields that change the meaning of a request, such as `tools`, are never dropped.
+
 ### 2026-12-30 · Error rules cover every status
 
 - Error rules now run for any HTTP status. Before, they were skipped unless the status was 401, 403, 429, 502, 503, or 504, so a rule for 402 never did anything.
