@@ -87,6 +87,7 @@ func setupRoutesWithHandlers(r interface {
 	r.Post("/api/providers/{id}/models/bulk-delete", adminH.HandleBulkDeleteProviderInventoryModels)
 	r.Post("/api/providers/{id}/models/context", adminH.HandleSetModelContext)
 	r.Post("/api/providers/{id}/test-model", adminH.HandleTestProviderModel)
+	r.Post("/api/providers/{id}/test-gzip", adminH.HandleTestProviderGzip)
 	r.Get("/api/providers/{id}/error-rules", adminH.HandleGetProviderErrorRules)
 	r.Put("/api/providers/{id}/error-rules", adminH.HandleUpdateProviderErrorRules)
 	r.Post("/api/providers/{id}/health-check", adminH.HandleHealthCheckProviderConnections)

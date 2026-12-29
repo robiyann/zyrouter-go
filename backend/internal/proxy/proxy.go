@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -91,14 +92,14 @@ func DoRequest(ctx context.Context, client *http.Client, method, url string, hea
 	}
 	sendBody, hostKey, compressed := body, "", false
 	if method == http.MethodPost || method == http.MethodPut {
-		sendBody, hostKey, compressed = prepareOutboundGzip(url, headers, body)
+		sendBody, hostKey, compressed = prepareOutboundGzip(ctx, url, headers, body)
 	}
 
 	relayPacked := false
 	sendOnce := func(payload []byte, useGzip bool) (*http.Response, error) {
 		relayPacked = !useGzip && needsRelayGzip(url, headers, payload)
 		if relayPacked {
-			packed, err := gzipForRelay(payload)
+			packed, err := gzipBody(payload, gzip.DefaultCompression)
 			if err != nil {
 				return nil, fmt.Errorf("compress request for relay: %w", err)
 			}
@@ -123,6 +124,13 @@ func DoRequest(ctx context.Context, client *http.Client, method, url string, hea
 			return nil, fmt.Errorf("upstream request: %w", err)
 		}
 		return resp, nil
+	}
+
+	if probe, ok := ctx.Value(gzipProbeKey{}).(*GzipProbe); ok && method == http.MethodPost && isJSONContentType(headers) {
+		if resp := probe.run(url, headers, body, sendOnce); resp != nil {
+			return resp, nil
+		}
+		sendBody, compressed = body, false
 	}
 
 	resp, err := sendOnce(sendBody, compressed)

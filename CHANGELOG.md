@@ -1,5 +1,10 @@
 # Zyrouter Unified Changelog
 
+### 2026-12-29 · Gzip switch for custom providers
+
+- A custom provider's page has a switch that compresses its requests with gzip, and a Test button that shows whether the provider accepts them. The switch takes precedence over `UPSTREAM_GZIP_HOSTS`.
+- If a provider refuses a gzip request, the request is still sent again uncompressed, and gzip is off for that host for 30 minutes.
+
 ### 2026-12-25 · Safer gzip uploads
 
 - When an upstream answers a gzip request body with `400`, the request is sent once more uncompressed. If that works, gzip is off for that host for 30 minutes. Before, only `415` was retried. This matters for hosts in `UPSTREAM_GZIP_HOSTS` such as `api.tokenrouter.com`, which answers unreadable gzip with an empty `400`.

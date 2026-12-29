@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	neturl "net/url"
 	"os"
@@ -73,26 +74,14 @@ func compactJSONBody(raw []byte) []byte {
 	return buf.Bytes()
 }
 
-func isUpstreamGzipAllowed(u *neturl.URL) (string, bool) {
-	if u == nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" || u.Host == "" {
-		return "", false
-	}
-	allowEnv := strings.TrimSpace(os.Getenv("UPSTREAM_GZIP_HOSTS"))
-	if allowEnv == "" {
+func isUpstreamGzipAllowed(ctx context.Context, u *neturl.URL) (string, bool) {
+	if u == nil || u.Host == "" {
 		return "", false
 	}
 	host := strings.ToLower(u.Host)
-	hostname := strings.ToLower(u.Hostname())
-	allowed := false
-	for _, entry := range strings.Split(allowEnv, ",") {
-		item := strings.ToLower(strings.TrimSpace(entry))
-		if item == "" {
-			continue
-		}
-		if item == "*" || item == host || item == hostname {
-			allowed = true
-			break
-		}
+	allowed, set := ctx.Value(gzipAllowedKey{}).(bool)
+	if !set {
+		allowed = isGzipHostListed(u)
 	}
 	if !allowed {
 		return "", false
@@ -106,22 +95,39 @@ func isUpstreamGzipAllowed(u *neturl.URL) (string, bool) {
 	return host, true
 }
 
-// prepareOutboundGzip selectively compresses large HTTPS JSON uploads to allowlisted hosts.
-func prepareOutboundGzip(targetURL string, headers map[string]string, raw []byte) ([]byte, string, bool) {
+// isGzipHostListed checks UPSTREAM_GZIP_HOSTS, which covers HTTPS hosts only.
+func isGzipHostListed(u *neturl.URL) bool {
+	if u.Scheme != "https" || u.User != nil || u.Fragment != "" {
+		return false
+	}
+	allowEnv := strings.TrimSpace(os.Getenv("UPSTREAM_GZIP_HOSTS"))
+	if allowEnv == "" {
+		return false
+	}
+	host := strings.ToLower(u.Host)
+	hostname := strings.ToLower(u.Hostname())
+	for _, entry := range strings.Split(allowEnv, ",") {
+		item := strings.ToLower(strings.TrimSpace(entry))
+		if item == "" {
+			continue
+		}
+		if item == "*" || item == host || item == hostname {
+			return true
+		}
+	}
+	return false
+}
+
+// prepareOutboundGzip compresses large JSON uploads to providers that accept gzip.
+func prepareOutboundGzip(ctx context.Context, targetURL string, headers map[string]string, raw []byte) ([]byte, string, bool) {
 	if len(raw) < minGzipUploadBytes || len(raw) > maxGzipUploadBytes || !isJSONContentType(headers) {
 		return raw, "", false
 	}
-	// Through a relay the URL is the relay's own; the real upstream decides.
-	for k, v := range headers {
-		if strings.EqualFold(k, "x-relay-target") && v != "" {
-			targetURL = v
-		}
-	}
-	u, err := neturl.Parse(targetURL)
+	u, err := neturl.Parse(upstreamURL(targetURL, headers))
 	if err != nil {
 		return raw, "", false
 	}
-	hostKey, ok := isUpstreamGzipAllowed(u)
+	hostKey, ok := isUpstreamGzipAllowed(ctx, u)
 	if !ok {
 		return raw, "", false
 	}
@@ -132,20 +138,8 @@ func prepareOutboundGzip(targetURL string, headers map[string]string, raw []byte
 		return raw, "", false
 	}
 
-	var buf bytes.Buffer
-	zw, err := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
-	if err != nil {
-		return raw, "", false
-	}
-	if _, err := zw.Write(raw); err != nil {
-		_ = zw.Close()
-		return raw, "", false
-	}
-	if err := zw.Close(); err != nil {
-		return raw, "", false
-	}
-	packed := buf.Bytes()
-	if len(packed)*10 >= len(raw)*9 {
+	packed, err := gzipBody(raw, gzip.BestSpeed)
+	if err != nil || len(packed)*10 >= len(raw)*9 {
 		return raw, "", false
 	}
 	return packed, hostKey, true

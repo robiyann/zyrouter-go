@@ -37,6 +37,10 @@ func cloneSettingsData(src *SettingsData) *SettingsData {
 				fb := *v.FallbackStrategy
 				v.FallbackStrategy = &fb
 			}
+			if v.GzipRequests != nil {
+				gz := *v.GzipRequests
+				v.GzipRequests = &gz
+			}
 			cp.ProviderStrategies[k] = v
 		}
 	}
@@ -69,6 +73,8 @@ type ProviderStrategy struct {
 	StickyRoundRobinLimit   int    `json:"stickyRoundRobinLimit,omitempty"` // default 1 or N requests
 	ProxyPoolID             string `json:"proxyPoolId,omitempty"`
 	RotateStrategy          string `json:"rotateStrategy,omitempty"` // "none", "round-robin", "random"
+	// GzipRequests turns gzip request bodies on or off; nil follows UPSTREAM_GZIP_HOSTS.
+	GzipRequests *bool `json:"gzipRequests,omitempty"`
 }
 
 // SettingsData represents token saver and general settings stored in the settings table.
@@ -206,6 +212,9 @@ func (r *Repo) GetSettings() (*SettingsData, error) {
 				}
 				if limit, ok := vm["maxConcurrentPerAccount"].(float64); ok && limit > 0 {
 					strat.MaxConcurrentPerAccount = int(limit)
+				}
+				if gz, ok := vm["gzipRequests"].(bool); ok {
+					strat.GzipRequests = &gz
 				}
 				s.ProviderStrategies[k] = strat
 			}

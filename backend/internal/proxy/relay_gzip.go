@@ -1,8 +1,6 @@
 package proxy
 
 import (
-	"bytes"
-	"compress/gzip"
 	"net/http"
 	neturl "net/url"
 	"strings"
@@ -30,18 +28,6 @@ func needsRelayGzip(relayURL string, headers map[string]string, body []byte) boo
 		}
 	}
 	return false
-}
-
-func gzipForRelay(body []byte) ([]byte, error) {
-	var buf bytes.Buffer
-	zw := gzip.NewWriter(&buf)
-	if _, err := zw.Write(body); err != nil {
-		return nil, err
-	}
-	if err := zw.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
 }
 
 // relayLacksGzip spots relays deployed before gzip support. They pass the

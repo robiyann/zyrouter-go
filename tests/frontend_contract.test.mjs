@@ -212,6 +212,30 @@ console.log('frontend backend contract checks passed');
   assert.equal(badge.textContent, 3, 'a later failure keeps the last known count');
 }
 {
+  // Runs the gzip switch and test clicks with fakes.
+  const source = app.match(/const gzipSwitch = [\s\S]*?(?=\n  \/\/ Provider-wide proxy policy)/)[0];
+  const sw = { checked: 'false', getAttribute() { return this.checked; }, setAttribute(_, v) { this.checked = v; } };
+  const els = { '#prov-gzip-switch': sw, '#btn-test-gzip': {}, '#gzip-test-result': {} };
+  const calls = [];
+  const names = ['document', 'provId', 'meta', 'modelRows', 'state', 'request', 'postJSON', 'showToast'];
+  new Function(...names, source)(
+    { querySelector: (id) => els[id] }, 'p1', { name: 'Demo' },
+    [{ model: 'a', aliases: [] }, { model: 'b', aliases: [], published: true }], { tests: new Map() },
+    async (path, options) => {
+      if (options) calls.push(JSON.parse(options.body));
+      return { brandName: 'X', providerStrategies: { p1: { proxyPoolId: 'pool' }, p2: { rotateStrategy: 'random' } } };
+    },
+    async (path, body) => { calls.push([path, body]); return { result: 'supported', message: 'Accepts gzip.' }; },
+    () => {},
+  );
+  await sw.onclick();
+  assert.deepEqual(calls[0], { brandName: 'X', providerStrategies: { p1: { proxyPoolId: 'pool', gzipRequests: true }, p2: { rotateStrategy: 'random' } } }, 'other settings are kept');
+  assert.equal(sw.checked, 'true');
+  await els['#btn-test-gzip'].onclick();
+  assert.deepEqual(calls[1], ['/api/providers/p1/test-gzip', { model: 'b' }]);
+  assert.equal(els['#gzip-test-result'].textContent, 'Accepts gzip. Tested with b.');
+}
+{
   // Runs the Delete Node click: a name missing from its scope would throw before the request.
   const source = app.match(/const deleteNodeBtn = [\s\S]*?\n  \}\n(?=\})/)[0];
   const button = {};

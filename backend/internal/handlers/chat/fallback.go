@@ -17,6 +17,7 @@ import (
 	"zyrouter/backend/internal/auth"
 	"zyrouter/backend/internal/middleware"
 	"zyrouter/backend/internal/providers"
+	internalproxy "zyrouter/backend/internal/proxy"
 	"zyrouter/backend/internal/proxy/executor"
 	"zyrouter/backend/internal/tokensaver"
 	"zyrouter/backend/internal/tracing"
@@ -393,6 +394,9 @@ func (h *ChatHandler) tryForwardWithConnection(
 	}
 	defer h.slots.release(connectionID)
 	ctx = translator.WithUsageCapture(ctx)
+	if strat, ok := h.getProviderStrategy(provider); ok && strat.GzipRequests != nil {
+		ctx = internalproxy.WithGzipAllowed(ctx, *strat.GzipRequests)
+	}
 
 	providerCfg, err := h.getProviderConfig(provider, connData)
 	if err != nil {

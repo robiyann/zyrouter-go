@@ -3278,6 +3278,15 @@ async function renderProviderDetail(provId, options = {}) {
                       <small>0 means unlimited. When every account is full, requests wait up to 10 seconds.</small>
                     </div>
                   </div>
+                  ${matchedNode ? `
+                  <div class="routing-field">
+                    <span>Compress requests (gzip)</span>
+                    <div class="ui-row">
+                      <button type="button" class="dense-switch" role="switch" id="prov-gzip-switch" aria-checked="${providerStrategy.gzipRequests === true}" aria-label="Compress requests with gzip"></button>
+                      <button type="button" class="secondary-button" id="btn-test-gzip">Test</button>
+                      <small id="gzip-test-result" role="status">Applies to requests over 10 KB. The test sends one or two short live requests.</small>
+                    </div>
+                  </div>` : ''}
                 </div>
               </section>
 
@@ -4393,6 +4402,54 @@ function bindProviderDetailActions(provId, accounts, meta, { modelRows, proxyPoo
   if (provStickyInput) {
     provStickyInput.onchange = async () => {
       await saveProvRoutingStrategy();
+    };
+  }
+
+  // Per-provider gzip switch and live test
+  const gzipSwitch = document.querySelector('#prov-gzip-switch');
+  const gzipTest = document.querySelector('#btn-test-gzip');
+  if (gzipSwitch) {
+    gzipSwitch.onclick = async () => {
+      const enabled = gzipSwitch.getAttribute('aria-checked') !== 'true';
+      gzipSwitch.disabled = true;
+      try {
+        const curSettings = await request('/api/settings');
+        const strategies = curSettings.providerStrategies || {};
+        await request('/api/settings', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...curSettings, providerStrategies: { ...strategies, [provId]: { ...strategies[provId], gzipRequests: enabled } } })
+        });
+        gzipSwitch.setAttribute('aria-checked', String(enabled));
+        showToast(`Gzip turned ${enabled ? 'on' : 'off'} for ${meta.name}`, 'success');
+      } catch (err) {
+        showToast(`Could not save the gzip setting: ${err.message}`, 'error');
+      } finally {
+        gzipSwitch.disabled = false;
+      }
+    };
+  }
+  if (gzipTest) {
+    gzipTest.onclick = async () => {
+      const output = document.querySelector('#gzip-test-result');
+      const tested = modelRows.find((r) => [`model:${r.model}`, ...r.aliases.map((a) => `alias:${a.alias}`)].some((key) => state.tests.get(key)?.tone === 'ok'));
+      const model = (tested || modelRows.find((r) => r.published) || modelRows[0])?.model;
+      if (!model) {
+        output.textContent = 'Add or fetch a model first. The test needs one to send a request.';
+        return;
+      }
+      gzipTest.disabled = true;
+      output.className = '';
+      output.textContent = `Testing with ${model}...`;
+      try {
+        const data = await postJSON(`/api/providers/${encodeURIComponent(provId)}/test-gzip`, { model });
+        output.className = { supported: 'ui-text-success', unsupported: 'ui-text-danger' }[data.result] || '';
+        output.textContent = `${data.message} Tested with ${model}.`;
+      } catch (err) {
+        output.textContent = `Test failed: ${err.message}`;
+      } finally {
+        gzipTest.disabled = false;
+      }
     };
   }
 
