@@ -114,6 +114,12 @@
   transform: translateY(-1px);
 }
 .danger-button:active:not(:disabled) { transform: scale(0.97); }
+.recent-errors { display: grid; gap: 8px; max-height: 260px; overflow-y: auto; font-size: 12px; }
+.recent-errors small { display: block; color: var(--muted); }
+.recent-errors small.ui-text-danger { color: var(--danger-text); }
+.recent-error { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+.recent-error span { color: var(--text-bright); overflow-wrap: anywhere; }
+
 .zy-rule-row .danger-button {
   min-height: 26px;
   min-width: 26px;

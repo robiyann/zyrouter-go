@@ -449,7 +449,7 @@ func (h *ChatHandler) handleComboFallback(ctx context.Context, w http.ResponseWr
 					}
 					var ue *upstreamError
 					if errors.As(fwdErr, &ue) && ue != nil {
-						retryable := providers.RetryableStatusCodes[ue.StatusCode]
+						retryable := h.isAccountError(modelInfo.Provider, ue)
 						if retryable {
 							h.comboLockRetryable(&excludeIDs, connID, modelInfo.Provider, modelInfo.Model, ue)
 						}
@@ -637,7 +637,7 @@ func (h *ChatHandler) handleMessagesComboFallback(ctx context.Context, w http.Re
 					}
 					var ue *upstreamError
 					if errors.As(fwdErr, &ue) && ue != nil {
-						retryable := providers.RetryableStatusCodes[ue.StatusCode]
+						retryable := h.isAccountError(modelInfo.Provider, ue)
 						if retryable {
 							h.comboLockRetryable(&excludeIDs, connID, modelInfo.Provider, modelInfo.Model, ue)
 						}

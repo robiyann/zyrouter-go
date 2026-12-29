@@ -2974,6 +2974,25 @@ function openRowMenu(trigger, items) {
 
 const accountCountText = ({ active, total }) => `${active.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} enabled`;
 
+// Real errors from this provider, so a rule can be made from the exact text.
+function recentErrorsMarkup(errors) {
+  const actions = { none: 'Diteruskan ke client', cooldown: 'Cooldown', backoff: 'Exp Backoff', disable: 'Disable Key', delete: 'Auto-Delete Key', ignore: 'Ignore & Skip' };
+  return `
+    <section class="recent-errors" aria-label="Error 7 hari terakhir">
+      <strong>Error 7 hari terakhir</strong>
+      ${errors.length === 0 ? '<small>Belum ada error yang tercatat.</small>' : errors.map((e, idx) => `
+        <div class="recent-error">
+          <code>${Number(e.status)}</code>
+          <div>
+            <span>${escapeHtml(e.text || '(tanpa pesan)')}</span>
+            <small>${Number(e.count)}x di ${Number(e.accounts)} akun &middot; Sekarang: ${escapeHtml(actions[e.action] || e.action)}</small>
+            ${e.recovered ? `<small class="${e.action === 'delete' ? 'ui-text-danger' : ''}">${Number(e.recovered)} dari ${Number(e.accounts)} akun berhasil lagi setelah error ini, jadi key-nya belum mati.</small>` : ''}
+          </div>
+          <button type="button" class="secondary-button" data-rule-from-error="${idx}">Buat rule</button>
+        </div>`).join('')}
+    </section>`;
+}
+
 async function renderProviderDetail(provId, options = {}) {
   let restoreScroll = null;
   if (options.keepContent) {
@@ -3906,6 +3925,7 @@ function bindProviderDetailActions(provId, accounts, meta, { modelRows, proxyPoo
         if (!res.ok) throw new Error(data.error || 'Gagal memuat error rules');
 
         let rules = Array.isArray(data.rules) ? data.rules.map((r) => ({ ...r })) : [];
+        const recentErrors = Array.isArray(data.recentErrors) ? data.recentErrors : [];
         const modal = document.createElement('div');
         modal.className = 'modal-backdrop';
         modal.id = 'error-rules-modal';
@@ -3928,7 +3948,7 @@ function bindProviderDetailActions(provId, accounts, meta, { modelRows, proxyPoo
                 </p>
                 <div id="error-rules-rows" style="display:grid; gap:8px; max-height:360px; overflow-y:auto;">
                   ${rules.length === 0 ? `<div class="generic-empty"><p>Belum ada rule khusus untuk ${escapeHtml(meta.name)} (memakai aturan global default).</p></div>` : rules.map((r, idx) => `
-                    <div class="zy-rule-row" data-rule-idx="${idx}" style="display:grid; grid-template-columns: auto 84px 1fr 140px 88px auto; gap:8px; align-items:center;">
+                    <div class="zy-rule-row" data-rule-idx="${idx}" style="display:grid; grid-template-columns: auto 84px 1fr 168px 88px auto; gap:8px; align-items:center;">
                       <input type="checkbox" class="zy-check rule-enabled" ${r.enabled ? 'checked' : ''} title="Aktifkan rule" />
                       <input type="number" class="rule-status" value="${r.status || ''}" placeholder="Status" min="0" max="599" title="HTTP Status (0/kosong = semua)" />
                       <input type="text" class="rule-text" value="${escapeHtml(r.text || '')}" placeholder="Text pattern (opsional, mis. one request at a time)" />
@@ -3944,6 +3964,7 @@ function bindProviderDetailActions(provId, accounts, meta, { modelRows, proxyPoo
                     </div>
                   `).join('')}
                 </div>
+                ${recentErrorsMarkup(recentErrors)}
               </div>
               <div class="zy-modal-footer">
                 <div class="ui-row">
@@ -3990,6 +4011,14 @@ function bindProviderDetailActions(provId, accounts, meta, { modelRows, proxyPoo
             rules.push({ status: 429, text: '', action: 'cooldown', cooldownSec: 60, enabled: true });
             renderModalBody();
           };
+          modal.querySelectorAll('[data-rule-from-error]').forEach((btn) => {
+            btn.onclick = () => {
+              syncInputs();
+              const found = recentErrors[Number(btn.dataset.ruleFromError)];
+              rules.push({ status: found.status, text: found.pattern, action: 'cooldown', cooldownSec: 60, enabled: true });
+              renderModalBody();
+            };
+          });
           modal.querySelector('#btn-reset-error-rules').onclick = async () => {
             const putRes = await fetch(`${apiBase}/api/providers/${encodeURIComponent(provId)}/error-rules`, {
               method: 'PUT',

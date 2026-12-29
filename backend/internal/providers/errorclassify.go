@@ -93,6 +93,8 @@ type ErrorClassification struct {
 	CooldownMs      int
 	NewBackoffLevel int // only meaningful when the matched rule has Backoff=true
 	MatchedRuleID   string
+	MatchedRule     bool // a per-provider rule matched, not a global one
+	MatchedText     bool // that rule also matched the error text
 }
 
 // DefaultProviderErrorRules returns built-in recommended error rules for a provider.
@@ -214,6 +216,7 @@ func ClassifyErrorWithRules(statusCode int, errorText string, backoffLevel int, 
 			continue
 		}
 		if res, ok := matchRule(r); ok {
+			res.MatchedRule, res.MatchedText = true, true
 			return res
 		}
 	}
@@ -223,6 +226,7 @@ func ClassifyErrorWithRules(statusCode int, errorText string, backoffLevel int, 
 			continue
 		}
 		if res, ok := matchRule(r); ok {
+			res.MatchedRule = true
 			return res
 		}
 	}

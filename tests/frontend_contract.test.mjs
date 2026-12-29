@@ -212,6 +212,16 @@ console.log('frontend backend contract checks passed');
   assert.equal(badge.textContent, 3, 'a later failure keeps the last known count');
 }
 {
+  const source = app.match(/function recentErrorsMarkup[\s\S]*?\n\}\n/)[0];
+  const markup = new Function('escapeHtml', `${source}; return recentErrorsMarkup;`)((v) => String(v).replace(/</g, '&lt;'));
+  const html = markup([{ status: 402, text: '<b>credits', pattern: 'credits', count: 5, accounts: 3, recovered: 2, action: 'delete' }]);
+  assert.match(html, /5x di 3 akun/);
+  assert.match(html, /Auto-Delete Key/);
+  assert.match(html, /ui-text-danger">2 dari 3 akun berhasil lagi/, 'warns that delete would remove working keys');
+  assert.doesNotMatch(html, /<b>/, 'provider text is escaped');
+  assert.match(markup([]), /Belum ada error/);
+}
+{
   // Runs the gzip switch and test clicks with fakes.
   const source = app.match(/const gzipSwitch = [\s\S]*?(?=\n  \/\/ Provider-wide proxy policy)/)[0];
   const sw = { checked: 'false', getAttribute() { return this.checked; }, setAttribute(_, v) { this.checked = v; } };

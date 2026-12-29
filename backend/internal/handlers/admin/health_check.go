@@ -17,6 +17,7 @@ import (
 	"zyrouter/backend/internal/db"
 	"zyrouter/backend/internal/handlers/chat"
 	"zyrouter/backend/internal/handlerutil"
+	"zyrouter/backend/internal/log"
 	"zyrouter/backend/internal/models"
 	"zyrouter/backend/internal/providers"
 )
@@ -74,12 +75,30 @@ func (h *AdminHandler) HandleGetProviderErrorRules(w http.ResponseWriter, r *htt
 		defaults = []providers.ProviderErrorRule{}
 	}
 
+	type recentError struct {
+		db.ProviderErrorGroup
+		Action string `json:"action"` // what the router does now; "none" passes it to the client
+	}
+	recent := []recentError{}
+	groups, err := h.repo.RecentProviderErrors(canonical)
+	if err != nil {
+		log.Warn("admin", "recent provider errors unavailable", "provider", canonical, "error", err)
+	}
+	for _, g := range groups {
+		action := "none"
+		if cls := providers.ClassifyErrorWithRules(g.Status, g.Text, 0, rules); cls.MatchedRule || providers.RetryableStatusCodes[g.Status] {
+			action = cls.Action
+		}
+		recent = append(recent, recentError{g, action})
+	}
+
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
-		"provider": canonical,
-		"isCustom": isCustom,
-		"rules":    rules,
-		"defaults": defaults,
-		"actions":  []string{providers.ActionCooldown, providers.ActionBackoff, providers.ActionDisable, providers.ActionDelete, providers.ActionIgnore},
+		"recentErrors": recent,
+		"provider":     canonical,
+		"isCustom":     isCustom,
+		"rules":        rules,
+		"defaults":     defaults,
+		"actions":      []string{providers.ActionCooldown, providers.ActionBackoff, providers.ActionDisable, providers.ActionDelete, providers.ActionIgnore},
 	})
 }
 

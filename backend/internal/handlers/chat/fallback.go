@@ -228,7 +228,7 @@ func (h *ChatHandler) tryAccounts(
 		}
 		var ue *upstreamError
 		transportFailure := isRetryableConnectionError(lastErr)
-		if (errors.As(lastErr, &ue) && ue != nil && providers.RetryableStatusCodes[ue.StatusCode]) || transportFailure {
+		if (errors.As(lastErr, &ue) && ue != nil && h.isAccountError(provider, ue)) || transportFailure {
 			// Extract error text from upstream body for classification
 			statusCode := http.StatusBadGateway
 			errorText := ""
@@ -246,7 +246,9 @@ func (h *ChatHandler) tryAccounts(
 			// Circuit breaker: detect consecutive 429 errors across accounts for the same request,
 			// unless a specific short concurrency/rate-limit rule matched (e.g. FreePi 1-request-at-a-time).
 			isShortKnownRule := classification.MatchedRuleID != "" && classification.Action == providers.ActionCooldown && classification.CooldownMs <= 5000
-			if statusCode == http.StatusTooManyRequests && !isShortKnownRule {
+			// A text rule names this exact error, so it is not an unexplained prompt rejection.
+			isNamedByRule := classification.MatchedText && classification.Action != providers.ActionBackoff
+			if statusCode == http.StatusTooManyRequests && !isShortKnownRule && !isNamedByRule {
 				consecutive429Count++
 				if consecutive429Count == 1 {
 					first429ConnID = connObj.ID
@@ -301,6 +303,13 @@ func (h *ChatHandler) tryAccounts(
 		return lastErr
 	}
 	return fmt.Errorf("no available connections for provider: %s", provider)
+}
+
+// isAccountError reports whether an error is handled on the account and moves on
+// to the next one. A provider's own error rule can cover any status.
+func (h *ChatHandler) isAccountError(provider string, ue *upstreamError) bool {
+	return providers.RetryableStatusCodes[ue.StatusCode] ||
+		providers.ClassifyErrorWithRules(ue.StatusCode, extractErrorText(ue.Body), 0, h.effectiveProviderErrorRules(provider)).MatchedRule
 }
 
 func (h *ChatHandler) effectiveProviderErrorRules(provider string) []providers.ProviderErrorRule {

@@ -1,5 +1,12 @@
 # Zyrouter Unified Changelog
 
+### 2026-12-30 · Error rules cover every status
+
+- Error rules now run for any HTTP status. Before, they were skipped unless the status was 401, 403, 429, 502, 503, or 504, so a rule for 402 never did anything.
+- A 402 now puts the account on a short cooldown and tries the next account, instead of failing the request.
+- A text rule for a 429 also runs when several accounts in a row return it.
+- The error rules dialog lists the provider's real errors of the last 7 days, what the router does with each, and how many accounts worked again afterwards. "Buat rule" turns one into a rule.
+
 ### 2026-12-29 · Gzip switch for custom providers
 
 - A custom provider's page has a switch that compresses its requests with gzip, and a Test button that shows whether the provider accepts them. The switch takes precedence over `UPSTREAM_GZIP_HOSTS`.
