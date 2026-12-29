@@ -1,5 +1,9 @@
 # Zyrouter Unified Changelog
 
+### 2026-12-30 · Deleted accounts keep their name in the usage history
+
+- The usage history shows the name an account had, such as `cyber-82`, after the account is deleted. Before, it showed the internal ID.
+
 ### 2026-12-30 · Unsupported parameters are dropped
 
 - When a provider answers 400 and names an optional field it does not support, such as `thinking` or `reasoning_effort`, the request is sent again without it. The router remembers this per provider and model for one hour. Fields that change the meaning of a request, such as `tools`, are never dropped.

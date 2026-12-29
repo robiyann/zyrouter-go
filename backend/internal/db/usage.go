@@ -87,7 +87,7 @@ func (r *Repo) GetAdminUsageHistoryCursor(limit int, rawCursor, providerFilter, 
 	rows, err := r.db.Query(`
 		SELECT id, timestamp, provider, model, publicModel,
 		       promptTokens, completionTokens, status, latencyMs,
-		       clientIdentity, clientUser, clientIp, clientSource, apiKeyId, connectionId, proxy, strategy, errorMessage
+		       clientIdentity, clientUser, clientIp, clientSource, apiKeyId, connectionId, account, proxy, strategy, errorMessage
 		FROM (
 			SELECT * FROM (
 				SELECT (id * 2) AS id, timestamp, COALESCE(provider, '') AS provider, COALESCE(model, '') AS model,
@@ -100,6 +100,7 @@ func (r *Repo) GetAdminUsageHistoryCursor(limit int, rawCursor, providerFilter, 
 				       COALESCE(json_extract(meta, '$.clientSource'), '') AS clientSource,
 				       COALESCE(json_extract(meta, '$.apiKeyId'), '') AS apiKeyId,
 				       COALESCE(json_extract(meta, '$.connectionId'), '') AS connectionId,
+				       COALESCE(json_extract(meta, '$.account'), '') AS account,
 				       COALESCE(json_extract(meta, '$.proxy'), '') AS proxy,
 				       COALESCE(json_extract(meta, '$.strategy'), '') AS strategy,
 				       '' AS errorMessage
@@ -121,6 +122,7 @@ func (r *Repo) GetAdminUsageHistoryCursor(limit int, rawCursor, providerFilter, 
 				       COALESCE(json_extract(data, '$.client.source'), '') AS clientSource,
 				       COALESCE(json_extract(data, '$.client.apiKeyId'), '') AS apiKeyId,
 				       COALESCE(connectionId, '') AS connectionId,
+				       COALESCE(json_extract(data, '$.account'), '') AS account,
 				       COALESCE(json_extract(data, '$.proxy'), '') AS proxy,
 				       COALESCE(json_extract(data, '$.strategy'), '') AS strategy,
 				       COALESCE(json_extract(data, '$.errorMessage'), json_extract(data, '$.error'), '') AS errorMessage
@@ -135,13 +137,13 @@ func (r *Repo) GetAdminUsageHistoryCursor(limit int, rawCursor, providerFilter, 
 	}
 	defer rows.Close()
 	type adminUsageRow struct {
-		dbID, prompt, completion, latency                                                                                                        int
-		timestamp, provider, model, publicModel, status, identity, clientUser, ip, source, apiKeyID, connectionID, proxy, strategy, errorMessage string
+		dbID, prompt, completion, latency                                                                                                                 int
+		timestamp, provider, model, publicModel, status, identity, clientUser, ip, source, apiKeyID, connectionID, account, proxy, strategy, errorMessage string
 	}
 	result := make([]adminUsageRow, 0, limit+1)
 	for rows.Next() {
 		var item adminUsageRow
-		if err := rows.Scan(&item.dbID, &item.timestamp, &item.provider, &item.model, &item.publicModel, &item.prompt, &item.completion, &item.status, &item.latency, &item.identity, &item.clientUser, &item.ip, &item.source, &item.apiKeyID, &item.connectionID, &item.proxy, &item.strategy, &item.errorMessage); err != nil {
+		if err := rows.Scan(&item.dbID, &item.timestamp, &item.provider, &item.model, &item.publicModel, &item.prompt, &item.completion, &item.status, &item.latency, &item.identity, &item.clientUser, &item.ip, &item.source, &item.apiKeyID, &item.connectionID, &item.account, &item.proxy, &item.strategy, &item.errorMessage); err != nil {
 			return nil, err
 		}
 		result = append(result, item)
@@ -202,6 +204,8 @@ func (r *Repo) GetAdminUsageHistoryCursor(limit int, rawCursor, providerFilter, 
 		account := item.connectionID
 		if name := accountNames[account]; name != "" {
 			account = name
+		} else if item.account != "" {
+			account = item.account // deleted since; the row keeps the name it had
 		}
 		displayProvider := labels.Provider(r, item.provider)
 		displayModel := labels.Model(r, item.provider, item.model)
