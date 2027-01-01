@@ -195,7 +195,7 @@ function showStats() {
   $('.figs').hidden = !s.firstMs && !s.speed && !s.people;
   text('#in', tokens(s.input)); text('#out', tokens(s.output)); text('#cache', tokens(s.cache));
   $('#okbox').hidden = s.success == null; text('#ok', num(s.success ?? 0) + '%');
-  text('#oknote', `Sukses, ${num(s.successOf ?? 0)} request terakhir`);
+  text('#oknote', `Sukses ${num(s.successOf ?? 0)} terakhir`);
   $('.hours').replaceChildren(...[0, 6, 12, 18, 23].map((i) => el('span', { textContent: i === 23 ? 'sekarang' : hourName(i) })));
   showModels(); drawChart(); readHour(at);
 }
