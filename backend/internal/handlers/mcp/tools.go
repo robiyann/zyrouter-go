@@ -384,9 +384,16 @@ func shorten(s string, limit int) string {
 
 var secretKey = regexp.MustCompile(`(?i)(api_?key|access_?token|refresh_?token|id_?token|session_?token|bot_?token|password|secret|cookie|authorization|private_?key|^token$|^key$|^jwt$)`)
 
+// urlLogin finds the user and password of addresses such as proxies.
+var urlLogin = regexp.MustCompile(`://[^/@\s"]+@`)
+
 // tidy hides secrets and drops keys nobody asked for from the items of lists.
 func tidy(v any, keep map[string]bool, reveal, item bool) any {
 	switch v := v.(type) {
+	case string:
+		if !reveal {
+			return urlLogin.ReplaceAllString(v, "://"+hidden+"@")
+		}
 	case []any:
 		for i := range v {
 			v[i] = tidy(v[i], keep, reveal, true)

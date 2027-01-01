@@ -11,6 +11,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +33,8 @@ const (
 	newestVersion = "2025-06-18"
 )
 
+var keyFormat = regexp.MustCompile(`^zymcp_[0-9a-f]{64}$`)
+
 var versions = map[string]bool{"2025-03-26": true, newestVersion: true}
 
 // Router is the part of the chat handler that knows which models are paused.
@@ -43,13 +47,15 @@ type Handler struct {
 	router Router
 	root   chi.Router // admin requests of the agent run through the normal routes
 
+	guard guard
+
 	mu     sync.Mutex
 	minute int64
 	calls  map[string]int
 }
 
 func NewHandler(repo *db.Repo, router Router, root chi.Router) *Handler {
-	return &Handler{repo: repo, router: router, root: root, calls: map[string]int{}}
+	return &Handler{repo: repo, router: router, root: root, guard: guard{failures: map[string]*failure{}}, calls: map[string]int{}}
 }
 
 func (h *Handler) Mount(r chi.Router) {
@@ -82,9 +88,15 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request) {
 		handlerutil.WriteJSONError(w, http.StatusForbidden, "browser requests are not allowed")
 		return
 	}
+	ip := middleware.RequestClientIP(r)
+	if wait := h.guard.blocked(ip, time.Now()); wait > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		handlerutil.WriteJSONError(w, http.StatusTooManyRequests, "too many wrong MCP keys from this address")
+		return
+	}
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	var key *db.McpKey
-	if ok && strings.HasPrefix(token, "zymcp_") {
+	if ok && keyFormat.MatchString(token) {
 		var err error
 		if key, err = h.repo.FindMcpKey(token); err != nil {
 			log.Error("mcp", "key lookup failed", "error", err)
@@ -93,7 +105,11 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if key == nil {
-		h.audit(r, "mcp_denied", http.StatusUnauthorized, "unknown MCP key")
+		if worthLogging, blocks := h.guard.fail(ip, time.Now()); blocks {
+			h.audit(r, "mcp_blocked", http.StatusTooManyRequests, fmt.Sprintf("%d wrong MCP keys, blocked for %d minutes", failureLimit, int(failureWindow.Minutes())))
+		} else if worthLogging {
+			h.audit(r, "mcp_denied", http.StatusUnauthorized, "unknown MCP key")
+		}
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		handlerutil.WriteJSONError(w, http.StatusUnauthorized, "a valid MCP key is required")
 		return

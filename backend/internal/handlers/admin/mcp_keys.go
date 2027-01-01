@@ -43,6 +43,7 @@ func (h *AdminHandler) HandleCreateMcpKey(w http.ResponseWriter, r *http.Request
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	recordMcpEvent(r, "mcp_key_created", key.Name)
 	handlerutil.WriteJSON(w, http.StatusCreated, map[string]any{"key": key, "secret": secret})
 }

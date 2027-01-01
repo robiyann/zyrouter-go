@@ -32,7 +32,7 @@ const (
 	payloadTTL = 2 * time.Second
 	modelsTTL  = 15 * time.Second
 	csp        = "default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; " +
-		"font-src https://fonts.gstatic.com; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		"font-src https://fonts.gstatic.com; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 )
 
 var validID = regexp.MustCompile(`^[2-9a-z]{10}$`)
@@ -113,9 +113,11 @@ func NewHandler(repo *db.Repo, counts *stats.Stats, list ListModels) *Handler {
 	h := &Handler{repo: repo, stats: counts, models: list, assets: map[string]*body{}, entries: map[string]*entry{}}
 	html := string(mustRead("index.html"))
 	for placeholder, file := range map[string]struct{ name, contentType string }{
-		"{{css}}":  {"page.css", "text/css; charset=utf-8"},
-		"{{js}}":   {"page.js", "text/javascript; charset=utf-8"},
-		"{{gsap}}": {"gsap.min.js", "text/javascript; charset=utf-8"},
+		"{{css}}":   {"page.css", "text/css; charset=utf-8"},
+		"{{js}}":    {"page.js", "text/javascript; charset=utf-8"},
+		"{{icon}}":  {"icon.png", "image/png"},
+		"{{touch}}": {"touch.png", "image/png"},
+		"{{gsap}}":  {"gsap.min.js", "text/javascript; charset=utf-8"},
 	} {
 		asset := newBody(file.contentType, mustRead(file.name))
 		name := asset.etag + "-" + file.name

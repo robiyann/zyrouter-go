@@ -234,7 +234,7 @@ Production topology:
 ---
 
 ### 3.11. MCP (`/mcp`)
-`POST /mcp` takes one JSON-RPC message (MCP Streamable HTTP, versions `2025-03-26` and `2025-06-18`) and answers with plain JSON. There are no sessions and no event stream: `GET` and `DELETE` return `405`. Send `Authorization: Bearer zymcp_...`. Requests with an `Origin` header are refused, and a key may make 120 calls per minute.
+`POST /mcp` takes one JSON-RPC message (MCP Streamable HTTP, versions `2025-03-26` and `2025-06-18`) and answers with plain JSON. There are no sessions and no event stream: `GET` and `DELETE` return `405`. Send `Authorization: Bearer zymcp_...`. Requests with an `Origin` header are refused, and a key may make 120 calls per minute. Keys have 256 random bits and only their SHA-256 hash is stored. Ten wrong keys block an address for 15 minutes with `429`.
 
 | Tool | Purpose |
 |---|---|
@@ -246,7 +246,7 @@ Production topology:
 
 Running numbers such as requests per hour do not change `rev`. It changes with the number of enabled accounts, all accounts resting, a pause, a new error status, a bansos status, and every 10% of a bansos budget.
 
-Keys: `GET /api/admin/mcp-keys`, `POST /api/admin/mcp-keys` with `{"name"}` (returns `secret` once), `DELETE /api/admin/mcp-keys/{id}`. Security history records `mcp_admin`, `mcp_denied`, `mcp_key_created`, and `mcp_key_revoked`.
+Keys: `GET /api/admin/mcp-keys`, `POST /api/admin/mcp-keys` with `{"name"}` (returns `secret` once), `DELETE /api/admin/mcp-keys/{id}`. Security history records `mcp_admin`, `mcp_denied`, `mcp_blocked`, `mcp_key_created`, and `mcp_key_revoked`.
 
 Hermes, in `~/.hermes/config.yaml`:
 ```yaml

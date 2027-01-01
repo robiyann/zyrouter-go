@@ -5,10 +5,12 @@
 - An agent can read and manage the router at `/mcp` (MCP over Streamable HTTP). It has full administrator rights: everything the dashboard can do. Create and revoke keys in Settings. Without a key, MCP is off.
 - The agent always connects to the router. `router_status` answers in one line when nothing important changed, lists are short, and no connection stays open.
 - Passwords, keys, and tokens are hidden unless the agent asks for them. Every change and every read of secrets is in Security Logs.
+- After 10 wrong keys an address, or a whole IPv6 /64, is blocked for 15 minutes. Only the first and the last attempt are logged, so guessing cannot flood Security Logs. Logins inside proxy addresses are hidden too.
 - This replaces the planned built-in Smart AI.
 
 ### 2027-01-01 · New public bansos page
 
+- The page has its own icon, a water drop, in the browser tab and on a phone home screen.
 - The remaining tokens stand in the middle of the first screen. The drop now falls in the exact centre at every size and breaks into a crown, droplets, and ripples. Before, the droplets were removed in the same frame they appeared.
 - Visitors see the success rate, requests per hour for 24 hours, time to the first token, speed, the approximate number of people, and for each model its condition, speed, and share. "Salin API key" is on the first screen.
 - Figures come from `GET /bansos/{id}/stats`, which is shared for 30 seconds. One visitor request counts once, also when the router had to try several accounts. IP addresses, accounts, providers, and costs are never sent.

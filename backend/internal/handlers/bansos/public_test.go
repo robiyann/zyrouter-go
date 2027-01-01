@@ -67,12 +67,13 @@ func TestPublicPageIsOneFileForEveryBansos(t *testing.T) {
 
 	size := 0
 	assets := regexp.MustCompile(`/bansos/_/[\w.-]+`).FindAllString(first, -1)
-	if len(assets) != 3 {
-		t.Fatalf("expected one stylesheet and two scripts, got %v", assets)
+	if len(assets) != 5 {
+		t.Fatalf("expected two icons, one stylesheet, and two scripts, got %v", assets)
 	}
 	for _, path := range append(assets, "/bansos/"+other.ID) {
 		res, body := env.get(t, path, "Accept-Encoding", "gzip")
-		if res.StatusCode != 200 || res.Header.Get("Content-Encoding") != "gzip" {
+		// A PNG is compressed already, so gzip may not help.
+		if zipped := res.Header.Get("Content-Encoding") == "gzip"; res.StatusCode != 200 || !zipped && !strings.HasSuffix(path, ".png") {
 			t.Fatalf("%s: %d %q", path, res.StatusCode, res.Header.Get("Content-Encoding"))
 		}
 		if strings.Contains(path, "/_/") && !strings.Contains(res.Header.Get("Cache-Control"), "immutable") {

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -13,7 +14,7 @@ import (
 	"zyrouter/backend/internal/db"
 )
 
-const mcpSecret = "zymcp_0123456789abcdef0123456789abcdef"
+const mcpSecret = "zymcp_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 type mcpFixture struct {
 	t      *testing.T
@@ -108,6 +109,26 @@ func TestMcpAcceptsOnlyItsOwnKeys(t *testing.T) {
 	}
 }
 
+func TestMcpBlocksGuessingAndStoresOnlyAHash(t *testing.T) {
+	f := newMcpFixture(t)
+	ping := `{"jsonrpc":"2.0","id":1,"method":"ping"}`
+	for i := range 10 {
+		if rec := f.post(ping, "Authorization", fmt.Sprintf("Bearer zymcp_%064x", i)); rec.Code != 401 {
+			t.Fatalf("guess %d: %d", i, rec.Code)
+		}
+	}
+	if rec := f.post(ping, "Authorization", "Bearer "+mcpSecret); rec.Code != 429 || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("after 10 guesses: %d", rec.Code)
+	}
+	var stored string
+	if err := f.repo.RawDB().QueryRow(`SELECT id || name || keyHash || hint FROM mcpKeys`).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(stored, mcpSecret[:20]) {
+		t.Fatal("the key itself is in the database")
+	}
+}
+
 func TestMcpHandshake(t *testing.T) {
 	f := newMcpFixture(t)
 	auth := []string{"Authorization", "Bearer " + mcpSecret}
@@ -174,6 +195,11 @@ func TestMcpHidesSecretsUnlessAsked(t *testing.T) {
 	path["fields"] = []string{"name"}
 	if out := f.must("admin_read", path); strings.Contains(out, "createdAt") || !strings.Contains(out, "acc-1") {
 		t.Fatalf("read with fields: %s", out)
+	}
+	f.must("admin_write", map[string]any{"method": "POST", "path": "/api/proxy-pools", "body": map[string]any{
+		"name": "p", "proxyUrl": "http://puser:ppass@192.0.2.5:8080"}})
+	if out := f.must("admin_read", map[string]any{"path": "/api/proxy-pools"}); strings.Contains(out, "ppass") || !strings.Contains(out, "192.0.2.5") {
+		t.Fatalf("proxy login: %s", out)
 	}
 	if out, failed := f.tool("admin_write", map[string]any{"method": "PUT", "path": "/api/settings", "body": map[string]any{"x": "[hidden]"}}); !failed {
 		t.Fatalf("a hidden value was written back: %s", out)
