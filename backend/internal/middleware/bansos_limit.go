@@ -28,6 +28,10 @@ type BansosLimiter struct {
 	began    time.Time
 	bans     map[string]time.Time
 	refused  map[string]*refusals
+
+	hold      time.Duration
+	held      map[string]int // waiting requests per address
+	heldTotal int
 }
 
 type visitorKey struct{ bansos, ip string }
@@ -40,7 +44,8 @@ type visitor struct {
 }
 
 func NewBansosLimiter() *BansosLimiter {
-	return &BansosLimiter{clock: time.Now, visitors: make(map[visitorKey]*visitor), began: time.Now(), refused: map[string]*refusals{}}
+	return &BansosLimiter{clock: time.Now, visitors: make(map[visitorKey]*visitor), began: time.Now(), refused: map[string]*refusals{},
+		hold: bansosHold, held: map[string]int{}}
 }
 
 // Limit refuses a request before its body is read. Other keys pass untouched.
@@ -48,6 +53,8 @@ func (l *BansosLimiter) Limit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := GetAuthenticatedApiKey(r)
 		if key != nil && key.BansosID != "" && l.banned(VisitorIP(r)) {
+			keepOutOfLog(r)
+			l.stall(r, VisitorIP(r))
 			writeBanned(w, r)
 			return
 		}
@@ -56,8 +63,13 @@ func (l *BansosLimiter) Limit(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		release, wait, message := l.enter(key, VisitorIP(r))
+		release, wait, blocked, message := l.enter(key, VisitorIP(r))
 		if release == nil {
+			if blocked {
+				keepOutOfLog(r)
+				l.stall(r, VisitorIP(r))
+				wait = max(time.Second, wait-l.hold)
+			}
 			seconds := max(1, int((wait+time.Second-1)/time.Second))
 			w.Header().Set("Retry-After", strconv.Itoa(seconds))
 			write := handlerutil.WriteJSONError
@@ -73,7 +85,7 @@ func (l *BansosLimiter) Limit(next http.Handler) http.Handler {
 }
 
 // enter counts a request, or says why not and how long to wait.
-func (l *BansosLimiter) enter(key *models.APIKey, ip string) (release func(), wait time.Duration, message string) {
+func (l *BansosLimiter) enter(key *models.APIKey, ip string) (release func(), wait time.Duration, blocked bool, message string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.clock()
@@ -86,7 +98,7 @@ func (l *BansosLimiter) enter(key *models.APIKey, ip string) (release func(), wa
 	}
 	if now.Before(v.blocked) {
 		l.countRefused(ip, now)
-		return nil, v.blocked.Sub(now), "Your IP address sent too many requests over the limit and is blocked for a while."
+		return nil, v.blocked.Sub(now), true, "Your IP address sent too many requests over the limit and is blocked for a while."
 	}
 	v.started, v.rejected = lastMinute(v.started, now), lastMinute(v.rejected, now)
 	switch {
@@ -106,13 +118,13 @@ func (l *BansosLimiter) enter(key *models.APIKey, ip string) (release func(), wa
 			l.mu.Lock()
 			v.active--
 			l.mu.Unlock()
-		}, 0, ""
+		}, 0, false, ""
 	}
 	l.countRefused(ip, now)
 	if v.rejected = append(v.rejected, now); len(v.rejected) >= bansosRejectLimit {
 		v.blocked, v.rejected = now.Add(bansosBlockTime), nil
 	}
-	return nil, wait, message
+	return nil, wait, false, message
 }
 
 func lastMinute(times []time.Time, now time.Time) []time.Time {

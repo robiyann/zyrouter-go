@@ -26,6 +26,7 @@ func newLimitRig(perMinute, concurrent int) *limitRig {
 	rig := &limitRig{BansosLimiter: NewBansosLimiter(), now: time.Unix(1_800_000_000, 0),
 		key:  &models.APIKey{BansosID: "b1", BansosIPPerMinute: perMinute, BansosIPConcurrent: concurrent},
 		next: func(http.ResponseWriter, *http.Request) {}}
+	rig.hold = 0
 	rig.clock = func() time.Time { return rig.now }
 	return rig
 }

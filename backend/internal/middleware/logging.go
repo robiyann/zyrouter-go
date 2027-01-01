@@ -58,7 +58,11 @@ func RequestLogger(next http.Handler) http.Handler {
 			w.Header().Set("X-Request-ID", reqID)
 		}
 		ww := &statusWriter{ResponseWriter: w, status: http.StatusOK}
-		next.ServeHTTP(ww, req)
+		ctx, quiet := withQuiet(req.Context())
+		next.ServeHTTP(ww, req.WithContext(ctx))
+		if *quiet {
+			return
+		}
 
 		msg := req.Method + " " + path
 		durStr := time.Since(start).String()
