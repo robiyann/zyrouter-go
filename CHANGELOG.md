@@ -10,6 +10,7 @@
 
 ### 2027-01-01 · New public bansos page
 
+- The success rate covers the last 100 requests, not 24 hours, so it recovers soon after a problem is over.
 - A bansos created from `panel.<domain>` now suggests `api.<domain>` as its address. Before, visitors were given the dashboard address as the base URL.
 - The nginx example serves AI requests on the API host only. The panel host answers them with `403` and the right address.
 - Labs and the model lists of the dashboard at `panel.<domain>` use `api.<domain>` like every other client. They get a token that lasts 30 minutes, opens the model routes only, and ends when you sign out.

@@ -43,7 +43,8 @@ func (s *BansosStat) Add(o BansosStat) {
 
 // AddBansosStats adds counts to their slots and to the totals. Slots that no
 // page shows anymore are removed, so the table stays small.
-func (r *Repo) AddBansosStats(stats map[BansosStatKey]BansosStat, now time.Time) error {
+// recent holds the latest results of each bansos that changed.
+func (r *Repo) AddBansosStats(stats map[BansosStatKey]BansosStat, recent map[string]string, now time.Time) error {
 	tx, err := r.db.Begin()
 	if err != nil {
 		return err
@@ -62,10 +63,36 @@ func (r *Repo) AddBansosStats(stats map[BansosStatKey]BansosStat, now time.Time)
 			}
 		}
 	}
+	for id, results := range recent {
+		if _, err := tx.Exec(`INSERT INTO kv (scope, key, value) VALUES ('bansosRecent', ?, ?) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value`, id, results); err != nil {
+			return fmt.Errorf("save recent bansos results: %w", err)
+		}
+	}
+	if _, err := tx.Exec(`DELETE FROM kv WHERE scope = 'bansosRecent' AND key NOT IN (SELECT id FROM bansos)`); err != nil {
+		return fmt.Errorf("remove old bansos results: %w", err)
+	}
 	if _, err := tx.Exec(`DELETE FROM bansosStats WHERE slot > ? AND slot < ?`, bansosTotals, now.Add(-bansosKeep).Unix()/int64(BansosSlot.Seconds())); err != nil {
 		return fmt.Errorf("remove old bansos stats: %w", err)
 	}
 	return tx.Commit()
+}
+
+// BansosRecent returns the saved latest results of every bansos.
+func (r *Repo) BansosRecent() (map[string]string, error) {
+	rows, err := r.db.Query(`SELECT key, value FROM kv WHERE scope = 'bansosRecent'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var id, results string
+		if err := rows.Scan(&id, &results); err != nil {
+			return nil, err
+		}
+		out[id] = results
+	}
+	return out, rows.Err()
 }
 
 // GetBansosStats returns the slots since a moment and the totals of a bansos.

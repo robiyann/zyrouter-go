@@ -51,7 +51,7 @@ func TestStatsCountEachVisitorRequestOnce(t *testing.T) {
 	if res.StatusCode != 200 || got["requests"] != 25.0 || len(hours) != 24 || hours[23].(float64)+hours[22].(float64) != 25 {
 		t.Fatalf("requests: %s", raw)
 	}
-	if got["success"] != 96.0 || got["input"] != 720.0 || got["output"] != 240.0 {
+	if got["success"] != 96.0 || got["successOf"] != 25.0 || got["input"] != 720.0 || got["output"] != 240.0 {
 		t.Errorf("figures: %s", raw)
 	}
 	model := got["models"].([]any)[0].(map[string]any)
@@ -61,7 +61,7 @@ func TestStatsCountEachVisitorRequestOnce(t *testing.T) {
 	if _, shown := got["people"]; shown {
 		t.Error("the address of a local proxy is not a visitor")
 	}
-	allowed := "hours hourAt requests success firstMs speed people models input output cache "
+	allowed := "hours hourAt requests success successOf firstMs speed people models input output cache "
 	for name := range got {
 		if !strings.Contains(allowed, name+" ") {
 			t.Errorf("unexpected public field %q", name)
@@ -82,7 +82,7 @@ func TestStatsCountEachVisitorRequestOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := db.BansosStatKey{BansosID: env.bansos.ID, Model: "free-model", Slot: 1e6}
-	if err := env.repo.AddBansosStats(map[db.BansosStatKey]db.BansosStat{key: {Requests: 1}}, time.Now()); err != nil {
+	if err := env.repo.AddBansosStats(map[db.BansosStatKey]db.BansosStat{key: {Requests: 1}}, nil, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	var left int

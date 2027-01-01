@@ -2,7 +2,6 @@ package bansos
 
 import (
 	"encoding/json"
-	"math"
 	"net/http"
 	"time"
 
@@ -28,17 +27,18 @@ type modelStats struct {
 }
 
 type statsPayload struct {
-	Hours    []int64      `json:"hours"` // finished requests per hour; the last hour is still running
-	HourAt   string       `json:"hourAt"`
-	Requests int64        `json:"requests"`
-	Success  *float64     `json:"success,omitempty"`
-	FirstMs  int64        `json:"firstMs,omitempty"`
-	Speed    int64        `json:"speed,omitempty"`
-	People   int          `json:"people,omitempty"`
-	Models   []modelStats `json:"models"`
-	Input    int64        `json:"input"`
-	Output   int64        `json:"output"`
-	Cache    int64        `json:"cache"`
+	Hours     []int64      `json:"hours"` // finished requests per hour; the last hour is still running
+	HourAt    string       `json:"hourAt"`
+	Requests  int64        `json:"requests"`
+	Success   *int         `json:"success,omitempty"` // percent of the last SuccessOf requests
+	SuccessOf int          `json:"successOf,omitempty"`
+	FirstMs   int64        `json:"firstMs,omitempty"`
+	Speed     int64        `json:"speed,omitempty"`
+	People    int          `json:"people,omitempty"`
+	Models    []modelStats `json:"models"`
+	Input     int64        `json:"input"`
+	Output    int64        `json:"output"`
+	Cache     int64        `json:"cache"`
 }
 
 func (h *Handler) statsPayload(w http.ResponseWriter, r *http.Request) {
@@ -73,7 +73,13 @@ func (h *Handler) statsPayload(w http.ResponseWriter, r *http.Request) {
 				writeError(w, err)
 				return
 			}
-			if raw, err = json.Marshal(summarize(slots, total, people, list, now)); err != nil {
+			out := summarize(slots, total, people, list, now)
+			if ok, requests := h.stats.Recent(id); requests >= minRequests {
+				// Rounded down, so one failure never shows as 100%.
+				success := ok * 100 / requests
+				out.Success, out.SuccessOf = &success, requests
+			}
+			if raw, err = json.Marshal(out); err != nil {
 				writeError(w, err)
 				return
 			}
@@ -110,11 +116,6 @@ func summarize(slots map[db.BansosStatKey]db.BansosStat, total db.BansosStat, pe
 		}
 	}
 	out.Requests = all.Requests
-	if all.Requests >= minRequests {
-		// Rounded down, so one failure never shows as 100%.
-		success := math.Floor(float64(all.OK)/float64(all.Requests)*1000) / 10
-		out.Success = &success
-	}
 	if all.Streams >= minRequests {
 		out.FirstMs, out.Speed = all.FirstMs/all.Streams, speed(all)
 	}

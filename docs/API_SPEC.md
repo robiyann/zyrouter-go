@@ -94,7 +94,7 @@ Cline access tokens are normalized with the upstream-required `workos:` prefix a
 - `POST /api/admin/bansos/{id}/rotate` — Ganti key.
 - `DELETE /api/admin/bansos/{id}` — Hapus halaman dan key-nya.
 - Publik tanpa login: `GET /bansos/{id}` (halaman yang sama untuk semua bansos), `/bansos/{id}/data` (isi lengkap, key hanya ada saat aktif), `/bansos/{id}/live` (angka saja, dipanggil tiap 15 detik).
-- `GET /bansos/{id}/stats` — Statistik 24 jam untuk halaman publik, disimpan 30 detik: `hours` (24 angka, yang terakhir masih berjalan), `requests`, `success`, `firstMs`, `speed`, `people`, `models` (`state`: `good`, `shaky`, `bad`, atau kosong), serta total `input`, `output`, `cache`. Bansos yang tutup menjawab `{}`.
+- `GET /bansos/{id}/stats` — Statistik 24 jam untuk halaman publik, disimpan 30 detik: `hours` (24 angka, yang terakhir masih berjalan), `requests`, `success` (persen dari `successOf` request terakhir, paling banyak 100), `firstMs`, `speed`, `people`, `models` (`state`: `good`, `shaky`, `bad`, atau kosong), serta total `input`, `output`, `cache`. Bansos yang tutup menjawab `{}`.
 
 ### 3.3.1. Verified Telegram User Governance (`/api/admin/users`)
 - `GET /api/admin/users?page=1&pageSize=25&q=&status=&accountTypeId=` — Bounded server-side user page with database-side search and filters. The response includes `users`, `page`, `pageSize`, `total`, and `totalPages`.

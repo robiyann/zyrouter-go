@@ -5,6 +5,8 @@ import (
 	"hash/maphash"
 	"net"
 	"net/http"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,6 +20,8 @@ const (
 	day        = 24 * time.Hour
 	// A burst shorter than this says nothing about the speed of a model.
 	minGenMs = 200
+	// RecentRequests is how many requests the success rate covers.
+	RecentRequests = 100
 )
 
 // Stats collects what visitors of bansos keys got. Counts are saved once a
@@ -30,14 +34,27 @@ type Stats struct {
 	pending  map[db.BansosStatKey]db.BansosStat
 	waiting  bool // a save is planned
 	visitors map[string]map[uint64]time.Time
+	recent   map[string]string // latest results per bansos, oldest first: 1 worked, 0 failed
 }
 
 func NewStats(repo *db.Repo) *Stats {
-	s := &Stats{repo: repo, seed: maphash.MakeSeed(), pending: map[db.BansosStatKey]db.BansosStat{}, visitors: map[string]map[uint64]time.Time{}}
+	s := &Stats{repo: repo, seed: maphash.MakeSeed(), pending: map[db.BansosStatKey]db.BansosStat{}, visitors: map[string]map[uint64]time.Time{}, recent: map[string]string{}}
 	if err := repo.SeedBansosTotals(); err != nil {
 		log.Warn("bansos", "could not read earlier totals", "error", err)
 	}
+	if recent, err := repo.BansosRecent(); err != nil {
+		log.Warn("bansos", "could not read earlier results", "error", err)
+	} else {
+		s.recent = recent
+	}
 	return s
+}
+
+// Recent returns how many of the latest requests worked, and how many there are.
+func (s *Stats) Recent(id string) (ok, requests int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return strings.Count(s.recent[id], "1"), len(s.recent[id])
 }
 
 // Visit is one request of a visitor. A nil Visit ignores everything, so callers
@@ -131,6 +148,10 @@ func (s *Stats) add(id, model, ip string, stat db.BansosStat, now time.Time) {
 	sum := s.pending[key]
 	sum.Add(stat)
 	s.pending[key] = sum
+	if stat.Requests > 0 {
+		results := s.recent[id] + strconv.FormatInt(stat.OK, 10)
+		s.recent[id] = results[max(0, len(results)-RecentRequests):]
+	}
 	if seen := s.visitors[id]; seen != nil {
 		seen[maphash.String(s.seed, ip)] = now
 	}
@@ -148,7 +169,13 @@ func (s *Stats) Flush() {
 	if len(s.pending) == 0 {
 		return
 	}
-	if err := s.repo.AddBansosStats(s.pending, time.Now()); err != nil {
+	recent := map[string]string{}
+	for key := range s.pending {
+		if results := s.recent[key.BansosID]; results != "" {
+			recent[key.BansosID] = results
+		}
+	}
+	if err := s.repo.AddBansosStats(s.pending, recent, time.Now()); err != nil {
 		log.Warn("bansos", "save stats failed, trying again later", "error", err)
 		return
 	}
