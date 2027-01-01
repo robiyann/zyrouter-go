@@ -12,6 +12,8 @@
 
 - The Bansos page of the dashboard has a table of visitors (requests answered, failed at the provider, and stopped by a limit) with search, filters, and sorting, and can ban an IP address for a time or until you lift it. A banned address gets `403` on every bansos and never reaches a provider. Other API keys from that address keep working.
 - A banned or temporarily blocked visitor waits 10 seconds for each refusal, so retrying in a burst gets them nowhere. These requests are not in the log, the history, or the success rate.
+- A bansos can ban misbehaving IP addresses on its own. Turn on auto ban in its settings and choose which share of the last 100 requests must keep to the limits per IP address, and how long a ban lasts. Provider errors do not count against a visitor.
+- The visitors table says why requests were over the limit: too fast, too many at once, or sent while blocked or banned.
 - The success rate covers the last 100 requests, not 24 hours, so it recovers soon after a problem is over.
 - A bansos created from `panel.<domain>` now suggests `api.<domain>` as its address. Before, visitors were given the dashboard address as the base URL.
 - The nginx example serves AI requests on the API host only. The panel host answers them with `403` and the right address.

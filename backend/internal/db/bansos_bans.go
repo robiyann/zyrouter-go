@@ -14,6 +14,9 @@ type BansosBan struct {
 	ExpiresAt string `json:"expiresAt,omitempty"` // empty: until someone lifts it
 }
 
+// MaxBanHours is the longest ban with an end.
+const MaxBanHours = 24 * 365
+
 var ErrBansosBanNotFound = errors.New("this address is not banned")
 
 // Until returns when the ban ends. The zero time means never.

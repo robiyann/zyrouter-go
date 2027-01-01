@@ -95,7 +95,7 @@ var (
 		"POST /admin/health/reset":                     `?provider=&model= clears cooldowns; no body`,
 		"PUT /api/providers/{id}/error-rules":          `{"rules":[{"id":"...","status":429,"text":"...","action":"cooldown","cooldownSec":60,"enabled":true}]} replaces all rules; read them first. action: cooldown, disable, or delete`,
 		"PUT /api/settings":                            `only the keys to change; providerStrategies and other maps are replaced as a whole, so read them first`,
-		"POST /api/admin/bansos":                       `{"title","message","publicBaseUrl","accountTypeId","tokenBudget","expiresAt","requestsPerMinute","tokensPerDay","ipPerMinute","ipConcurrent"}`,
+		"POST /api/admin/bansos":                       `{"title","message","publicBaseUrl","accountTypeId","tokenBudget","expiresAt","requestsPerMinute","tokensPerDay","ipPerMinute","autoBan","autoBanPercent","autoBanHours","ipConcurrent"}`,
 		"PUT /api/admin/bansos/{id}":                   `all settings of the bansos, including isPaused; read them first`,
 		"GET /api/admin/bansos-visitors":               `busiest bansos addresses of the last 24 hours and all bans. refused counts requests over the limits`,
 		"POST /api/admin/bansos-bans":                  `{"ip":"203.0.113.7","hours":24,"reason":"..."} hours 0 bans until lifted`,

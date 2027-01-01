@@ -2,6 +2,7 @@ package admin
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"sort"
 	"strings"
@@ -11,19 +12,41 @@ import (
 	"zyrouter/backend/internal/bansos"
 	"zyrouter/backend/internal/db"
 	"zyrouter/backend/internal/handlerutil"
+	"zyrouter/backend/internal/log"
 	"zyrouter/backend/internal/middleware"
 )
 
 const (
 	bansosVisitorsShown = 500
-	maxBanHours         = 24 * 365
 )
 
 // SetBansosLimiter connects the limiter that enforces bans and loads them.
 func (h *AdminHandler) SetBansosLimiter(l *middleware.BansosLimiter) error {
 	h.bansosLimiter = l
+	l.OnAutoBan(h.saveAutoBan)
 	_, err := h.applyBans(time.Now())
 	return err
+}
+
+// saveAutoBan keeps a ban of the limiter across restarts.
+func (h *AdminHandler) saveAutoBan(b middleware.AutoBan) {
+	h.bansMu.Lock()
+	defer h.bansMu.Unlock()
+	now := time.Now()
+	ban := db.BansosBan{IP: b.IP, CreatedAt: now.UTC().Format(time.RFC3339),
+		Reason: fmt.Sprintf("Auto ban: only %d of the last 100 requests kept to the limits", b.Kept)}
+	if !b.Until.IsZero() {
+		ban.ExpiresAt = b.Until.UTC().Format(time.RFC3339)
+	}
+	err := h.repo.SetBansosBan(ban)
+	if err == nil {
+		_, err = h.applyBans(now)
+	}
+	if err != nil {
+		log.Error("bansos", "could not save an automatic ban", "error", err)
+		return
+	}
+	authlog.Record(db.AuthLogEntry{Event: "bansos_ip_auto_banned", IP: b.IP, Status: http.StatusForbidden, Detail: b.BansosID + ": " + ban.Reason})
 }
 
 func (h *AdminHandler) applyBans(now time.Time) ([]db.BansosBan, error) {
@@ -42,14 +65,16 @@ func (h *AdminHandler) applyBans(now time.Time) ([]db.BansosBan, error) {
 }
 
 type bansosVisitor struct {
-	IP       string    `json:"ip"`
-	Requests int64     `json:"requests"` // answered
-	Failed   int64     `json:"failed"`   // no account could answer
-	Attempts int64     `json:"attempts"` // upstream calls made for the failed ones
-	Tokens   int64     `json:"tokens"`
-	Refused  int       `json:"refused"`
-	LastAt   time.Time `json:"lastAt"`
-	Self     bool      `json:"self,omitempty"` // the address of whoever asks
+	IP       string `json:"ip"`
+	Requests int64  `json:"requests"` // answered
+	Failed   int64  `json:"failed"`   // no account could answer
+	Attempts int64  `json:"attempts"` // upstream calls made for the failed ones
+	Tokens   int64  `json:"tokens"`
+	Refused  int    `json:"refused"`
+	// Why requests were refused: fast, parallel, blocked, or banned.
+	RefusedWhy map[middleware.Reason]int `json:"refusedWhy,omitempty"`
+	LastAt     time.Time                 `json:"lastAt"`
+	Self       bool                      `json:"self,omitempty"` // the address of whoever asks
 }
 
 // HandleBansosVisitors lists the busiest addresses of the last 24 hours and all
@@ -105,7 +130,7 @@ func (h *AdminHandler) HandleBansosVisitors(w http.ResponseWriter, r *http.Reque
 		out["refusedSince"] = since.UTC()
 		for ip, n := range refused {
 			if v := get(ip, n.LastAt); v != nil {
-				v.Refused = n.Count
+				v.Refused, v.RefusedWhy = n.Count, n.Why
 			}
 		}
 	}
@@ -137,7 +162,7 @@ func (h *AdminHandler) HandleBanBansosIP(w http.ResponseWriter, r *http.Request)
 	case ip == "":
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "write a public IP address, such as 203.0.113.7")
 		return
-	case in.Hours < 0 || in.Hours > maxBanHours:
+	case in.Hours < 0 || in.Hours > db.MaxBanHours:
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "hours must be between 0 and 8760")
 		return
 	case len(in.Reason) > 200:

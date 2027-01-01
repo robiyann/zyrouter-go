@@ -358,7 +358,7 @@ CREATE TABLE IF NOT EXISTS requestDetails (
 
 ### 3.7. `apiKeyCounters` & `bansos`
 - `apiKeyCounters` menyimpan total dan pemakaian hari ini per API key, sehingga cek budget cukup membaca satu baris. Baris dibuat saat key mendapat budget.
-- `bansos` menyimpan judul, pesan, alamat publik, status jeda, serta limit per IP (`ipPerMinute`, `ipConcurrent`; hitungannya di memori). Budget, waktu, dan limit ada di baris `apiKeys` yang ditunjuk `apiKeyId`.
+- `bansos` menyimpan judul, pesan, alamat publik, status jeda, serta limit per IP (`ipPerMinute`, `ipConcurrent`; hitungannya di memori) dan aturan auto ban (`autoBan`, `autoBanPercent`, `autoBanHours`). Budget, waktu, dan limit ada di baris `apiKeys` yang ditunjuk `apiKeyId`.
 - `bansosBans` menyimpan IP yang diblokir dari bansos. `expiresAt` kosong berarti sampai dicabut; yang sudah lewat dihapus saat daftar dibaca.
 - `mcpKeys` menyimpan hash key MCP. Key aslinya hanya tampil sekali saat dibuat.
 - `bansosStats` menyimpan hitungan per bansos, model, dan 10 menit, ditulis sekali per menit. Baris `slot = 0` adalah total sejak dibuka; slot lain dihapus setelah 48 jam.

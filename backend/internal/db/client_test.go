@@ -42,6 +42,7 @@ func TestUpgradeKeepsRows(t *testing.T) {
 		`INSERT INTO apiKeys (id, key, name, createdAt) VALUES ('k', 'zy_old', 'n', 'x')`,
 		`INSERT INTO bansos (id, apiKeyId, title, publicBaseUrl, createdAt, updatedAt) VALUES ('b', 'k', 'Old', 'https://x.y', 'x', 'x')`,
 		`ALTER TABLE bansos DROP COLUMN ipPerMinute`, `ALTER TABLE bansos DROP COLUMN ipConcurrent`,
+		`ALTER TABLE bansos DROP COLUMN autoBan`, `ALTER TABLE bansos DROP COLUMN autoBanPercent`, `ALTER TABLE bansos DROP COLUMN autoBanHours`,
 		`CREATE INDEX idx_uh_ts ON usageHistory(timestamp)`,
 		`CREATE INDEX idx_pc_order ON providerConnections(provider, updatedAt)`,
 	} {
@@ -65,7 +66,7 @@ func TestUpgradeKeepsRows(t *testing.T) {
 				t.Errorf("%s = %s, want %s", query, got, want)
 			}
 		}
-		check(`SELECT title || ipPerMinute || ipConcurrent FROM bansos`, "Old00")
+		check(`SELECT title || ipPerMinute || ipConcurrent || autoBan || autoBanPercent || autoBanHours FROM bansos`, "Old0005024")
 		check(`SELECT (SELECT COUNT(*) FROM usageHistory) || (SELECT COUNT(*) FROM usageDaily)`, "11")
 		check(`SELECT group_concat(name) FROM (SELECT name FROM sqlite_master WHERE name IN ('idx_uh_ts', 'idx_uh_timestamp', 'idx_pc_order', 'idx_pc_route') ORDER BY name)`, strings.Join([]string{"idx_pc_route", "idx_uh_timestamp"}, ","))
 		database.Close()

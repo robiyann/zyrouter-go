@@ -37,7 +37,7 @@ func (r *Repo) RawDB() *sql.DB {
 // API Key Methods (With Granular Restrictions)
 
 // keyLimitColumns reads a key's budget and the bansos page that owns it.
-const keyLimitColumns = `COALESCE((SELECT b.ipPerMinute FROM bansos b WHERE b.apiKeyId = apiKeys.id), 0), COALESCE((SELECT b.ipConcurrent FROM bansos b WHERE b.apiKeyId = apiKeys.id), 0), tokenBudget, COALESCE((SELECT b.id FROM bansos b WHERE b.apiKeyId = apiKeys.id), ''), COALESCE((SELECT b.isPaused FROM bansos b WHERE b.apiKeyId = apiKeys.id), 0)`
+const keyLimitColumns = `COALESCE((SELECT b.ipPerMinute FROM bansos b WHERE b.apiKeyId = apiKeys.id), 0), COALESCE((SELECT b.ipConcurrent FROM bansos b WHERE b.apiKeyId = apiKeys.id), 0), COALESCE((SELECT b.autoBan * b.autoBanPercent FROM bansos b WHERE b.apiKeyId = apiKeys.id), 0), COALESCE((SELECT b.autoBanHours FROM bansos b WHERE b.apiKeyId = apiKeys.id), 0), tokenBudget, COALESCE((SELECT b.id FROM bansos b WHERE b.apiKeyId = apiKeys.id), ''), COALESCE((SELECT b.isPaused FROM bansos b WHERE b.apiKeyId = apiKeys.id), 0)`
 
 // ValidateApiKey checks if the given API key exists and is active.
 func (r *Repo) ValidateApiKey(key string) (bool, error) {
@@ -59,7 +59,7 @@ func (r *Repo) GetApiKeyByKey(key string) (*models.APIKey, error) {
 	err := r.db.QueryRow(
 		"SELECT id, key, keyHash, name, machineId, isActive, restrictions, createdAt, accountTypeId, "+keyLimitColumns+" FROM apiKeys WHERE (keyHash IS NOT NULL AND keyHash = ?) OR (keyHash IS NULL AND key = ?) LIMIT 1",
 		HashUserSecret(key), key,
-	).Scan(&apiKey.ID, &apiKey.Key, &keyHash, &apiKey.Name, &apiKey.MachineID, &apiKey.IsActive, &apiKey.Restrictions, &apiKey.CreatedAt, &typeID, &apiKey.BansosIPPerMinute, &apiKey.BansosIPConcurrent, &apiKey.TokenBudget, &apiKey.BansosID, &apiKey.Paused)
+	).Scan(&apiKey.ID, &apiKey.Key, &keyHash, &apiKey.Name, &apiKey.MachineID, &apiKey.IsActive, &apiKey.Restrictions, &apiKey.CreatedAt, &typeID, &apiKey.BansosIPPerMinute, &apiKey.BansosIPConcurrent, &apiKey.BansosAutoBanPercent, &apiKey.BansosAutoBanHours, &apiKey.TokenBudget, &apiKey.BansosID, &apiKey.Paused)
 
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -83,7 +83,7 @@ func (r *Repo) GetApiKeyByID(id string) (*models.APIKey, error) {
 	err := r.db.QueryRow(
 		"SELECT id, key, keyHash, encryptedKey, name, machineId, isActive, restrictions, createdAt, accountTypeId, "+keyLimitColumns+" FROM apiKeys WHERE id = ? LIMIT 1",
 		id,
-	).Scan(&apiKey.ID, &apiKey.Key, &keyHash, &encryptedKey, &apiKey.Name, &apiKey.MachineID, &apiKey.IsActive, &apiKey.Restrictions, &apiKey.CreatedAt, &typeID, &apiKey.BansosIPPerMinute, &apiKey.BansosIPConcurrent, &apiKey.TokenBudget, &apiKey.BansosID, &apiKey.Paused)
+	).Scan(&apiKey.ID, &apiKey.Key, &keyHash, &encryptedKey, &apiKey.Name, &apiKey.MachineID, &apiKey.IsActive, &apiKey.Restrictions, &apiKey.CreatedAt, &typeID, &apiKey.BansosIPPerMinute, &apiKey.BansosIPConcurrent, &apiKey.BansosAutoBanPercent, &apiKey.BansosAutoBanHours, &apiKey.TokenBudget, &apiKey.BansosID, &apiKey.Paused)
 
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -155,7 +155,7 @@ func (r *Repo) GetApiKeysPageFiltered(page, pageSize int, scope, accountType, cr
 		var k models.APIKey
 		var typeID, keyHash sql.NullString
 		var encKey string
-		if err := rows.Scan(&k.ID, &k.Key, &keyHash, &encKey, &k.Name, &k.MachineID, &k.IsActive, &k.Restrictions, &k.CreatedAt, &typeID, &k.BansosIPPerMinute, &k.BansosIPConcurrent, &k.TokenBudget, &k.BansosID, &k.Paused, &k.TokensUsed); err != nil {
+		if err := rows.Scan(&k.ID, &k.Key, &keyHash, &encKey, &k.Name, &k.MachineID, &k.IsActive, &k.Restrictions, &k.CreatedAt, &typeID, &k.BansosIPPerMinute, &k.BansosIPConcurrent, &k.BansosAutoBanPercent, &k.BansosAutoBanHours, &k.TokenBudget, &k.BansosID, &k.Paused, &k.TokensUsed); err != nil {
 			return nil, 0, err
 		}
 		if keyHash.Valid {

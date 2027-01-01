@@ -30,6 +30,9 @@ function visitorAgo(iso, now = Date.now()) {
   return minutes < 60 ? `${minutes}m ago` : `${Math.floor(minutes / 60)}h ago`;
 }
 
+const REFUSAL_REASONS = [['fast', 'too fast'], ['parallel', 'too many at once'], ['blocked', 'while blocked for 10 minutes'], ['banned', 'while banned']];
+const refusalText = (why = {}) => REFUSAL_REASONS.filter(([key]) => why[key]).map(([key, label]) => `${why[key]} ${label}`).join(', ');
+
 const looksLikeIP = (text) => /^(\d{1,3}\.){3}\d{1,3}$/.test(text) || (/^[0-9a-f:]+$/i.test(text) && text.split(':').length > 2);
 
 // Joins visitors and bans, then applies the search, the filter, and the order.
@@ -51,15 +54,16 @@ function pickVisitors({ visitors = [], bans = [] }, { q, filter, sort, down }) {
 function renderVisitorRow(v) {
   const count = (n) => Number(n || 0).toLocaleString('en-US');
   const left = v.ban && (v.ban.expiresAt ? formatTimeLeft(v.ban.expiresAt) : 'no end');
-  const note = v.ban
-    ? `<span class="visitors-tag" title="${escapeHtml(v.ban.reason || 'Banned')}">Banned, ${escapeHtml(left)}</span>`
-    : v.self ? '<span class="visitors-you">You</span>' : '';
+  const why = refusalText(v.refusedWhy);
+  const about = v.ban ? v.ban.reason : why && `Over limit: ${why}`;
+  const note = (v.ban ? `<span class="visitors-tag">Banned, ${escapeHtml(left)}</span>` : v.self ? '<span class="visitors-you">You</span>' : '')
+    + (about ? `<small title="${escapeHtml(about)}">${escapeHtml(about)}</small>` : '');
   return `
     <div class="visitors-row" role="row" data-ip="${escapeHtml(v.ip)}">
       <div class="visitors-ip" role="cell"><code title="${escapeHtml(v.ip)}">${escapeHtml(v.ip)}</code>${note}</div>
       <span role="cell" data-label="ok">${count(v.requests)}</span>
       <span role="cell" data-label="fail" class="${v.failed ? 'bad' : ''}"${v.failed ? ` title="The router tried ${count(v.attempts)} accounts for these requests"` : ''}>${count(v.failed)}</span>
-      <span role="cell" data-label="limit" class="${v.refused ? 'warn' : ''}">${count(v.refused)}</span>
+      <span role="cell" data-label="limit" class="${v.refused ? 'warn' : ''}"${why ? ` title="${escapeHtml(why)}"` : ''}>${count(v.refused)}</span>
       <span role="cell" data-label="tok">${formatTokenAmount(v.tokens)}</span>
       <span role="cell" data-label="">${v.lastAt ? visitorAgo(v.lastAt) : 'not seen'}</span>
       <div role="cell" class="visitors-act">${v.ban

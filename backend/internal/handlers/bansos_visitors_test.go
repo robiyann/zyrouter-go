@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,8 @@ import (
 
 	"zyrouter/backend/internal/auth"
 	"zyrouter/backend/internal/db"
+	"zyrouter/backend/internal/handlers/admin"
+	"zyrouter/backend/internal/middleware"
 )
 
 func TestBanAnAddressFromTheDashboard(t *testing.T) {
@@ -110,5 +113,65 @@ func TestBanAnAddressFromTheDashboard(t *testing.T) {
 		if rec := admin("POST", "/api/admin/bansos-bans", body); rec.Code != 400 {
 			t.Errorf("%s: %d", body, rec.Code)
 		}
+	}
+}
+
+func TestAutoBanIsSavedAndCanBeLifted(t *testing.T) {
+	f := newMcpFixture(t)
+	if err := f.repo.SetModelAlias("m", "openai/gpt-4o"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.repo.SetAccountTypeModels("bansos_creator", []string{"m"}); err != nil {
+		t.Fatal(err)
+	}
+	const secret = "zy_auto-ban-key-0123456789"
+	in := db.BansosInput{Title: "t", PublicBaseURL: "https://api.example.com", AccountTypeID: "bansos_creator", TokenBudget: 1e6, AutoBan: true, AutoBanPercent: 50}
+	if _, err := f.repo.CreateBansos(in, secret, time.Now()); err == nil {
+		t.Fatal("auto ban without a limit per address makes no sense")
+	}
+	in.IPPerMinute = 1
+	b, err := f.repo.CreateBansos(in, secret, time.Now())
+	if err != nil || !b.AutoBan || b.AutoBanPercent != 50 || b.AutoBanHours != 0 {
+		t.Fatalf("%+v %v", b, err)
+	}
+	key, err := f.repo.GetApiKeyByKey(secret)
+	if err != nil || key == nil || key.BansosAutoBanPercent != 50 {
+		t.Fatalf("the key does not carry the rule: %+v %v", key, err)
+	}
+	limiter := middleware.NewBansosLimiter()
+	h := admin.NewAdminHandler(f.repo)
+	if err := h.SetBansosLimiter(limiter); err != nil {
+		t.Fatal(err)
+	}
+	served := limiter.Limit(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	// Thirty refusals block the visitor, so cancel to skip the wait.
+	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), middleware.ApiKeyContextKey, key))
+	cancel()
+	send := func() int {
+		r := httptest.NewRequest("POST", "/v1/messages", nil).WithContext(ctx)
+		r.RemoteAddr = "198.51.100.9:1"
+		rec := httptest.NewRecorder()
+		served.ServeHTTP(rec, r)
+		return rec.Code
+	}
+	for range 101 {
+		send()
+	}
+	if code := send(); code != 403 {
+		t.Fatalf("not banned: %d", code)
+	}
+	var bans []db.BansosBan
+	for end := time.Now().Add(5 * time.Second); len(bans) == 0 && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if bans, err = f.repo.ListBansosBans(time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(bans) != 1 || bans[0].IP != "198.51.100.9" || bans[0].ExpiresAt != "" || !strings.HasPrefix(bans[0].Reason, "Auto ban: only 0 of") {
+		t.Fatalf("saved: %+v", bans)
+	}
+	rec := httptest.NewRecorder()
+	h.HandleUnbanBansosIP(rec, httptest.NewRequest("DELETE", "/api/admin/bansos-bans?ip=198.51.100.9", nil))
+	if code := send(); rec.Code != 200 || code == 403 {
+		t.Fatalf("unban %d, visitor %d", rec.Code, code)
 	}
 }

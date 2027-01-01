@@ -29,6 +29,8 @@ type BansosLimiter struct {
 	bans     map[string]time.Time
 	refused  map[string]*refusals
 
+	onAutoBan func(AutoBan)
+
 	hold      time.Duration
 	held      map[string]int // waiting requests per address
 	heldTotal int
@@ -41,6 +43,8 @@ type visitor struct {
 	rejected []time.Time // refused requests of the last minute
 	active   int
 	blocked  time.Time
+	recent   record
+	seen     time.Time
 }
 
 func NewBansosLimiter() *BansosLimiter {
@@ -96,11 +100,14 @@ func (l *BansosLimiter) enter(key *models.APIKey, ip string) (release func(), wa
 		v = &visitor{}
 		l.visitors[id] = v
 	}
+	v.seen = now
 	if now.Before(v.blocked) {
-		l.countRefused(ip, now)
+		l.countRefused(ip, WhileBlocked, now)
+		l.judge(key, ip, v, false, now)
 		return nil, v.blocked.Sub(now), true, "Your IP address sent too many requests over the limit and is blocked for a while."
 	}
 	v.started, v.rejected = lastMinute(v.started, now), lastMinute(v.rejected, now)
+	why := TooFast
 	switch {
 	case key.BansosIPPerMinute > 0 && len(v.started) >= key.BansosIPPerMinute:
 		// The newest requests over the limit decide when a place is free, also
@@ -109,21 +116,23 @@ func (l *BansosLimiter) enter(key *models.APIKey, ip string) (release func(), wa
 		wait = oldest.Add(time.Minute).Sub(now)
 		message = fmt.Sprintf("Your IP address reached the limit of %d requests per minute.", key.BansosIPPerMinute)
 	case key.BansosIPConcurrent > 0 && v.active >= key.BansosIPConcurrent:
-		wait = 5 * time.Second
+		why, wait = TooManyAtOnce, 5*time.Second
 		message = fmt.Sprintf("Your IP address already has %d requests running, which is the limit.", v.active)
 	default:
 		v.started = append(v.started, now)
 		v.active++
+		l.judge(key, ip, v, true, now)
 		return func() {
 			l.mu.Lock()
 			v.active--
 			l.mu.Unlock()
 		}, 0, false, ""
 	}
-	l.countRefused(ip, now)
+	l.countRefused(ip, why, now)
 	if v.rejected = append(v.rejected, now); len(v.rejected) >= bansosRejectLimit {
 		v.blocked, v.rejected = now.Add(bansosBlockTime), nil
 	}
+	l.judge(key, ip, v, false, now)
 	return nil, wait, false, message
 }
 
@@ -143,6 +152,9 @@ func (l *BansosLimiter) sweep(now time.Time) {
 	l.swept = now
 	l.dropOldRefusals(now)
 	for id, v := range l.visitors {
+		if v.recent.total > 0 && now.Sub(v.seen) < 24*time.Hour && len(l.visitors) <= maxRefusedIPs {
+			continue // auto ban still needs its record
+		}
 		if v.active == 0 && !now.Before(v.blocked) && len(lastMinute(v.started, now)) == 0 && len(lastMinute(v.rejected, now)) == 0 {
 			delete(l.visitors, id)
 		}

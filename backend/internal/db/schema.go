@@ -90,6 +90,9 @@ func EnsureSchema(db *sql.DB) error {
 			isPaused      INTEGER NOT NULL DEFAULT 0,
 			ipPerMinute   INTEGER NOT NULL DEFAULT 0,
 			ipConcurrent  INTEGER NOT NULL DEFAULT 0,
+			autoBan        INTEGER NOT NULL DEFAULT 0,
+			autoBanPercent INTEGER NOT NULL DEFAULT 50,
+			autoBanHours   INTEGER NOT NULL DEFAULT 24,
 			createdAt     TEXT NOT NULL,
 			updatedAt     TEXT NOT NULL,
 			FOREIGN KEY(apiKeyId) REFERENCES apiKeys(id) ON DELETE CASCADE
@@ -380,6 +383,9 @@ func EnsureSchema(db *sql.DB) error {
 	migrateColumnIfNotExists(db, "userVerificationChallenges", "confirmationAttempts", "INTEGER NOT NULL DEFAULT 0")
 	migrateColumnIfNotExists(db, "bansos", "ipPerMinute", "INTEGER NOT NULL DEFAULT 0")
 	migrateColumnIfNotExists(db, "bansos", "ipConcurrent", "INTEGER NOT NULL DEFAULT 0")
+	migrateColumnIfNotExists(db, "bansos", "autoBan", "INTEGER NOT NULL DEFAULT 0")
+	migrateColumnIfNotExists(db, "bansos", "autoBanPercent", "INTEGER NOT NULL DEFAULT 50")
+	migrateColumnIfNotExists(db, "bansos", "autoBanHours", "INTEGER NOT NULL DEFAULT 24")
 	migrateColumnIfNotExists(db, "combos", "strategy", "TEXT DEFAULT 'fallback'")
 	migrateColumnIfNotExists(db, "modelAliases", "systemPrompt", "TEXT NOT NULL DEFAULT ''")
 	migrateColumnIfNotExists(db, "modelAliases", "systemPromptMode", "TEXT NOT NULL DEFAULT 'append'")

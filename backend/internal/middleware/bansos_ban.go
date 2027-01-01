@@ -13,11 +13,22 @@ const maxRefusedIPs = 20_000
 // Refusal is how often an address was refused lately, and when it last was.
 type Refusal struct {
 	Count  int
+	Why    map[Reason]int
 	LastAt time.Time
 }
 
+// Reason is why a request was refused.
+type Reason string
+
+const (
+	TooFast       Reason = "fast"     // over the requests per minute
+	TooManyAtOnce Reason = "parallel" // over the requests at the same time
+	WhileBlocked  Reason = "blocked"  // during the block after too many refusals
+	WhileBanned   Reason = "banned"
+)
+
 type refusals struct {
-	hours  map[int64]int // Unix hour -> refused requests
+	hours  map[int64]map[Reason]int // by Unix hour
 	lastAt time.Time
 }
 
@@ -36,21 +47,25 @@ func (l *BansosLimiter) banned(ip string) bool {
 	if !ok || (!until.IsZero() && !now.Before(until)) {
 		return false
 	}
-	l.countRefused(ip, now)
+	l.countRefused(ip, WhileBanned, now)
 	return true
 }
 
 // countRefused needs the lock.
-func (l *BansosLimiter) countRefused(ip string, now time.Time) {
+func (l *BansosLimiter) countRefused(ip string, why Reason, now time.Time) {
 	r := l.refused[ip]
 	if r == nil {
 		if len(l.refused) >= maxRefusedIPs {
 			return
 		}
-		r = &refusals{hours: map[int64]int{}}
+		r = &refusals{hours: map[int64]map[Reason]int{}}
 		l.refused[ip] = r
 	}
-	r.hours[now.Unix()/3600]++
+	hour := now.Unix() / 3600
+	if r.hours[hour] == nil {
+		r.hours[hour] = map[Reason]int{}
+	}
+	r.hours[hour][why]++
 	r.lastAt = now
 }
 
@@ -77,9 +92,12 @@ func (l *BansosLimiter) Refused() (map[string]Refusal, time.Time) {
 	l.dropOldRefusals(now)
 	out := make(map[string]Refusal, len(l.refused))
 	for ip, r := range l.refused {
-		sum := Refusal{LastAt: r.lastAt}
-		for _, n := range r.hours {
-			sum.Count += n
+		sum := Refusal{LastAt: r.lastAt, Why: map[Reason]int{}}
+		for _, hour := range r.hours {
+			for why, n := range hour {
+				sum.Count += n
+				sum.Why[why] += n
+			}
 		}
 		out[ip] = sum
 	}

@@ -104,9 +104,12 @@ type APIKey struct {
 	// BansosID is set when a public bansos page owns this key.
 	BansosID string `json:"bansosId,omitempty"`
 	// Limits for each visitor IP of a bansos key. 0 means unlimited.
-	BansosIPPerMinute  int  `json:"-"`
-	BansosIPConcurrent int  `json:"-"`
-	Paused             bool `json:"-"`
+	BansosIPPerMinute  int `json:"-"`
+	BansosIPConcurrent int `json:"-"`
+	// A visitor at or under this share of allowed requests is banned. 0 means never.
+	BansosAutoBanPercent int  `json:"-"`
+	BansosAutoBanHours   int  `json:"-"`
+	Paused               bool `json:"-"`
 }
 
 // AccountType is an access tier controlling model allowlists and token-saver limits.

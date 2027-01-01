@@ -142,7 +142,7 @@ function renderBansos(payload) {
 }
 
 const bansosInput = (item) => Object.fromEntries(
-  ['title', 'message', 'publicBaseUrl', 'accountTypeId', 'tokenBudget', 'expiresAt', 'requestsPerMinute', 'tokensPerDay', 'ipPerMinute', 'ipConcurrent', 'isPaused'].map((key) => [key, item[key]])
+  ['title', 'message', 'publicBaseUrl', 'accountTypeId', 'tokenBudget', 'expiresAt', 'requestsPerMinute', 'tokensPerDay', 'ipPerMinute', 'ipConcurrent', 'isPaused', 'autoBan', 'autoBanPercent', 'autoBanHours'].map((key) => [key, item[key]])
 );
 
 const sendJSON = (path, method, body) => request(path, {
@@ -206,6 +206,10 @@ function bindBansos(payload) {
   });
 }
 
+// The API accepts any number of hours, so keep a value this list lacks.
+const autoBanTimes = (hours) => (BAN_TIMES.some(([, h]) => h === hours) ? BAN_TIMES : [[`${hours} hours`, hours], ...BAN_TIMES])
+  .map(([label, h]) => `<option value="${h}" ${h === hours ? 'selected' : ''}>${label}</option>`).join('');
+
 function bansosForm(item, accountTypes, defaultBase) {
   const selected = item?.accountTypeId || 'bansos_creator';
   return `
@@ -243,6 +247,20 @@ function bansosForm(item, accountTypes, defaultBase) {
             <input name="ipConcurrent" type="number" min="0" value="${item ? item.ipConcurrent || 0 : 3}" />
             <small>For each visitor. 0 means unlimited.</small>
           </label>
+        </div>
+        <div class="bansos-auto">
+          <label><input name="autoBan" type="checkbox" ${item?.autoBan ? 'checked' : ''} /> Ban misbehaving IP addresses automatically</label>
+          <div data-auto-ban>
+            <p>Checks how many of the last 100 requests of an address kept to your limits per IP address. It starts after more than 100 requests. Provider errors do not count.</p>
+            <div class="prov-modal-grid-2">
+              <label>Ban at or below (%)
+                <input name="autoBanPercent" type="number" min="1" max="99" value="${item?.autoBanPercent || 50}" />
+              </label>
+              <label>Ban for
+                <select name="autoBanHours">${autoBanTimes(item?.autoBanHours ?? 24)}</select>
+              </label>
+            </div>
+          </div>
         </div>
         <label>Models come from this account type
           <select name="accountTypeId">
@@ -296,6 +314,9 @@ async function openBansosModal(item, items = []) {
     }
     if (field('accountTypeId').value === id) note.textContent = text;
   };
+  const showAutoBan = () => { form.querySelector('[data-auto-ban]').hidden = !field('autoBan').checked; };
+  field('autoBan').onchange = showAutoBan;
+  showAutoBan();
   field('accountTypeId').onchange = showModels;
   showModels();
   field('title').focus();
@@ -316,6 +337,9 @@ async function openBansosModal(item, items = []) {
         ipPerMinute: readCountField(field('ipPerMinute'), 'Requests per minute, per IP address'),
         ipConcurrent: readCountField(field('ipConcurrent'), 'Requests at the same time, per IP address'),
         expiresAt: readExpiryField(form),
+        autoBan: field('autoBan').checked,
+        autoBanPercent: readCountField(field('autoBanPercent'), 'Auto ban percentage'),
+        autoBanHours: Number(field('autoBanHours').value),
         isPaused: Boolean(item?.isPaused)
       };
       saving = true;
