@@ -195,6 +195,20 @@ assert.match(html, /class="zy-mobile-tabbar"/, 'mobile viewport must expose a fl
   assert.equal(left('2026-01-01T02:05:00Z', Date.parse('2026-01-01T00:00:00Z')), '2h 5m left');
   assert.equal(left('2026-01-01T00:00:00Z', Date.parse('2026-01-02T00:00:00Z')), 'Ended');
   assert.ok(html.indexOf('ui/bansos.js') < html.indexOf('app.js?v'), 'bansos helpers must load before app.js');
+  const visitorsSource = await readFile(new URL('../frontend/ui/bansos-visitors.js', import.meta.url), 'utf8');
+  const { pick, isIP } = new Function(`${visitorsSource}; return { pick: pickVisitors, isIP: looksLikeIP };`)();
+  const data = {
+    visitors: [{ ip: '1.1.1.1', requests: 5, tokens: 10, refused: 0, lastAt: '2027-01-01T10:00:00Z' }, { ip: '2.2.2.2', requests: 1, tokens: 90, refused: 4, lastAt: '2027-01-01T11:00:00Z' }],
+    bans: [{ ip: '2.2.2.2', reason: 'Spam' }, { ip: '3.3.3.3' }]
+  };
+  const ips = (view) => pick(data, { q: '', filter: 'all', sort: 'requests', down: true, ...view }).rows.map((v) => v.ip).join();
+  assert.equal(ips({}), '1.1.1.1,2.2.2.2,3.3.3.3', 'a banned address without visits must be listed');
+  assert.equal(ips({ sort: 'tokens' }), '2.2.2.2,1.1.1.1,3.3.3.3');
+  assert.equal(ips({ sort: 'lastAt', down: false }), '3.3.3.3,1.1.1.1,2.2.2.2');
+  assert.equal(ips({ filter: 'banned' }), '2.2.2.2,3.3.3.3');
+  assert.equal(ips({ filter: 'refused' }), '2.2.2.2');
+  assert.equal(ips({ q: 'spam' }), '2.2.2.2');
+  assert.ok(isIP('203.0.113.7') && isIP('2001:db8::1') && !isIP('203.0') && !isIP('abc'));
   assert.match(html, /data-view="bansos"/, 'mobile navigation must reach the bansos view');
   assert.match(app, /expiresAt: obj\.expiresAt/, 'key edits must keep the expiry date');
 }

@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	bansosVisitorsShown = 50
+	bansosVisitorsShown = 500
 	maxBanHours         = 24 * 365
 )
 
