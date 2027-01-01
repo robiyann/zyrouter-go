@@ -20,6 +20,7 @@ type providerAttempt struct {
 	route           string // the pool entry: the provider, or one pinned account
 	accounts        int    // active accounts; 0 until it is needed
 	limited         []limitedAccount
+	ruled           int // 429s in a row that an error rule without a text handled
 }
 
 type limitedAccount struct {
@@ -70,6 +71,12 @@ func (a *providerAttempt) fail(id string, connData *ConnectionData, err error, s
 	if status != http.StatusTooManyRequests || cls.MatchedRule {
 		a.limited = nil
 	}
+	if status == http.StatusTooManyRequests && cls.MatchedRule && !cls.MatchedText &&
+		cls.Action != providers.ActionDelete && cls.Action != providers.ActionDisable {
+		a.ruled++
+	} else {
+		a.ruled = 0
+	}
 	switch {
 	case !shared:
 		// Nothing to rest: the provider has no accounts of its own.
@@ -108,6 +115,12 @@ func (a *providerAttempt) fail(id string, connData *ConnectionData, err error, s
 
 	if outage || !shared || cls.Action == providers.ActionIgnore {
 		h.pool.routeFailed(a.route, a.model, id, a.accountCount(), status, started)
+	}
+	if a.ruled >= 2 && more && h.pool.workedLately(a.route, a.model) {
+		// Others get answers right now, so the provider refuses this request and
+		// not the accounts. More tries only make more accounts look bad.
+		log.Warn("fallback", "two accounts refused a request while others work, stopping it", "provider", a.provider, "model", a.model)
+		return false
 	}
 	return h.pool.paused(a.route, a.model) == nil
 }

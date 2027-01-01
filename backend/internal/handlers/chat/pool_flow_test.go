@@ -191,7 +191,7 @@ func TestPoolTwo429sMakeBothAccountsDoubtful(t *testing.T) {
 	}
 }
 
-func TestPoolOwnerRuleAlwaysWins(t *testing.T) {
+func TestPoolOwnerRuleMovesOn(t *testing.T) {
 	for name, rule := range map[string]providers.ProviderErrorRule{
 		"with text":       {ID: "r", Status: 429, Text: "nope", Action: providers.ActionCooldown, CooldownSec: 60, Enabled: true},
 		"without text":    {ID: "r", Status: 429, Action: providers.ActionCooldown, CooldownSec: 60, Enabled: true},
@@ -506,5 +506,21 @@ func TestPoolCustomProviderUsesPlainProxy(t *testing.T) {
 	}
 	if _, free := rig.repo.ProviderReadyAt("bn", "m"); !free {
 		t.Error("a dead proxy must not put accounts on a cooldown")
+	}
+}
+
+// While others get answers, two accounts that refuse one request say something
+// about the request, also when the owner's rule handles 429.
+func TestPoolStopsARefusedRequestWhileOthersWork(t *testing.T) {
+	for text, want := range map[string]string{"": "a1 a2", "nope": "a1 a2 a3 a4"} {
+		rig := newPoolRig(t, 5)
+		rig.configure(t, "fallback", providers.ProviderErrorRule{ID: "r", Status: 429, Text: text, Action: providers.ActionCooldown, CooldownSec: 60, Enabled: true})
+		rig.send()
+		rig.took()
+		rig.answer(fails(429, "a1", "a2", "a3"))
+		rig.send()
+		if got := rig.took(); got != want {
+			t.Errorf("rule text %q: tried %q, want %q", text, got, want)
+		}
 	}
 }

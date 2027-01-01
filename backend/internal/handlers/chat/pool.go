@@ -216,6 +216,14 @@ func (p *accountPool) rested(provider, model, id string, status int) {
 	a.restedAt, a.doubtful = p.now(), false
 }
 
+// workedLately reports whether the route answered anything in the last minute.
+func (p *accountPool) workedLately(provider, model string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	r := p.routes[routeKey{provider, model}]
+	return r != nil && !r.lastOK.IsZero() && p.now().Sub(r.lastOK) < time.Minute
+}
+
 func (p *accountPool) noteStatus(provider, model string, status int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

@@ -30,7 +30,7 @@ function visitorAgo(iso, now = Date.now()) {
   return minutes < 60 ? `${minutes}m ago` : `${Math.floor(minutes / 60)}h ago`;
 }
 
-const REFUSAL_REASONS = [['fast', 'too fast'], ['parallel', 'too many at once'], ['blocked', 'while blocked for 10 minutes'], ['banned', 'while banned']];
+const REFUSAL_REASONS = [['fast', 'too fast'], ['parallel', 'too many at once'], ['blocked', 'while blocked for 10 minutes'], ['resting', 'while paused after repeated errors'], ['banned', 'while banned']];
 const refusalText = (why = {}) => REFUSAL_REASONS.filter(([key]) => why[key]).map(([key, label]) => `${why[key]} ${label}`).join(', ');
 
 const looksLikeIP = (text) => /^(\d{1,3}\.){3}\d{1,3}$/.test(text) || (/^[0-9a-f:]+$/i.test(text) && text.split(':').length > 2);

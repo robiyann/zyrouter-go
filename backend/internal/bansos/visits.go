@@ -30,6 +30,9 @@ type Stats struct {
 	repo *db.Repo
 	seed maphash.Seed
 
+	// OnResult learns how each request ended. Set it before requests arrive.
+	OnResult func(bansosID, ip, model string, ok bool)
+
 	mu       sync.Mutex
 	pending  map[db.BansosStatKey]db.BansosStat
 	waiting  bool // a save is planned
@@ -136,6 +139,9 @@ func (s *Stats) Track(next http.Handler) http.Handler {
 		// A visitor who hung up is neither a success nor a failure.
 		if v.stat.OK == 1 || r.Context().Err() == nil {
 			v.stat.Requests = 1
+		}
+		if s.OnResult != nil && v.stat.Requests == 1 {
+			s.OnResult(key.BansosID, middleware.VisitorIP(r), v.model, v.stat.OK == 1)
 		}
 		s.add(key.BansosID, v.model, PublicIP(middleware.VisitorIP(r)), v.stat, time.Now())
 	})

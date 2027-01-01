@@ -24,6 +24,7 @@ const (
 	TooFast       Reason = "fast"     // over the requests per minute
 	TooManyAtOnce Reason = "parallel" // over the requests at the same time
 	WhileBlocked  Reason = "blocked"  // during the block after too many refusals
+	WhileResting  Reason = "resting"  // during the pause after requests that kept failing
 	WhileBanned   Reason = "banned"
 )
 

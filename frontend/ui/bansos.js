@@ -251,7 +251,7 @@ function bansosForm(item, accountTypes, defaultBase) {
         <div class="bansos-auto">
           <label><input name="autoBan" type="checkbox" ${item?.autoBan ? 'checked' : ''} /> Ban misbehaving IP addresses automatically</label>
           <div data-auto-ban>
-            <p>Checks how many of the last 100 requests of an address kept to your limits per IP address. It starts after more than 100 requests. Provider errors do not count.</p>
+            <p>Checks how many of the last 100 requests of an address kept to your limits per IP address. It starts after more than 100 requests. Provider errors do not count, but retrying during a pause does.</p>
             <div class="prov-modal-grid-2">
               <label>Ban at or below (%)
                 <input name="autoBanPercent" type="number" min="1" max="99" value="${item?.autoBanPercent || 50}" />

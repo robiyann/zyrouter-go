@@ -30,6 +30,7 @@ type BansosLimiter struct {
 	refused  map[string]*refusals
 
 	onAutoBan func(AutoBan)
+	worked    map[workedKey]time.Time // last answer per bansos and model
 
 	hold      time.Duration
 	held      map[string]int // waiting requests per address
@@ -45,10 +46,11 @@ type visitor struct {
 	blocked  time.Time
 	recent   record
 	seen     time.Time
+	failing  failures
 }
 
 func NewBansosLimiter() *BansosLimiter {
-	return &BansosLimiter{clock: time.Now, visitors: make(map[visitorKey]*visitor), began: time.Now(), refused: map[string]*refusals{},
+	return &BansosLimiter{clock: time.Now, visitors: make(map[visitorKey]*visitor), began: time.Now(), refused: map[string]*refusals{}, worked: map[workedKey]time.Time{},
 		hold: bansosHold, held: map[string]int{}}
 }
 
@@ -62,8 +64,7 @@ func (l *BansosLimiter) Limit(next http.Handler) http.Handler {
 			writeBanned(w, r)
 			return
 		}
-		if key == nil || key.BansosID == "" || r.Method != http.MethodPost || strings.HasSuffix(r.URL.Path, "/count_tokens") ||
-			(key.BansosIPPerMinute <= 0 && key.BansosIPConcurrent <= 0) {
+		if key == nil || key.BansosID == "" || r.Method != http.MethodPost || strings.HasSuffix(r.URL.Path, "/count_tokens") {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -105,6 +106,11 @@ func (l *BansosLimiter) enter(key *models.APIKey, ip string) (release func(), wa
 		l.countRefused(ip, WhileBlocked, now)
 		l.judge(key, ip, v, false, now)
 		return nil, v.blocked.Sub(now), true, "Your IP address sent too many requests over the limit and is blocked for a while."
+	}
+	if now.Before(v.failing.restUntil) {
+		l.countRefused(ip, WhileResting, now)
+		l.judge(key, ip, v, false, now)
+		return nil, v.failing.restUntil.Sub(now), true, "Your last requests all failed while those of others worked, so your IP address has to wait. Start a new chat or change the request."
 	}
 	v.started, v.rejected = lastMinute(v.started, now), lastMinute(v.rejected, now)
 	why := TooFast
@@ -152,8 +158,8 @@ func (l *BansosLimiter) sweep(now time.Time) {
 	l.swept = now
 	l.dropOldRefusals(now)
 	for id, v := range l.visitors {
-		if v.recent.total > 0 && now.Sub(v.seen) < 24*time.Hour && len(l.visitors) <= maxRefusedIPs {
-			continue // auto ban still needs its record
+		if (v.recent.total > 0 || v.failing.count > 0) && now.Sub(v.seen) < 24*time.Hour && len(l.visitors) <= maxRefusedIPs {
+			continue // its record still matters
 		}
 		if v.active == 0 && !now.Before(v.blocked) && len(lastMinute(v.started, now)) == 0 && len(lastMinute(v.rejected, now)) == 0 {
 			delete(l.visitors, id)

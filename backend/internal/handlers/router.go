@@ -254,6 +254,7 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *admin
 	mcp.NewHandler(repo, chatH, r).Mount(r)
 
 	limiter := middleware.NewBansosLimiter()
+	counts.OnResult = limiter.Result
 	if err := adminH.SetBansosLimiter(limiter); err != nil {
 		log.Error("bansos", "could not load the banned addresses", "error", err)
 	}

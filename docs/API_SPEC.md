@@ -86,6 +86,7 @@ Cline access tokens are normalized with the upstream-required `workos:` prefix a
 - Key milik bansos hanya bisa diubah lewat endpoint bansos; endpoint di atas menjawab `409`.
 - Kode penolakan: `403 key_expired`, `403 key_paused`, `403 budget_exhausted`, `429 accounts_busy`.
 - `429` karena semua akun kena limit dan `503 upstream_paused` karena provider tidak merespons selalu membawa `Retry-After`.
+- Request yang ditolak dua akun berturut-turut dengan `429` berhenti di situ bila provider masih menjawab request lain dalam semenit terakhir, termasuk bila ada aturan error untuk `429`. Aturan yang memakai teks tetap mencoba akun berikutnya.
 
 ### 3.3.0. Bansos (`/api/admin/bansos`)
 - `GET /api/admin/bansos` — Daftar bansos beserta pemakaian dan status (`active`, `paused`, `expired`, `exhausted`).
@@ -95,7 +96,7 @@ Cline access tokens are normalized with the upstream-required `workos:` prefix a
 - `DELETE /api/admin/bansos/{id}` — Hapus halaman dan key-nya.
 - Publik tanpa login: `GET /bansos/{id}` (halaman yang sama untuk semua bansos), `/bansos/{id}/data` (isi lengkap, key hanya ada saat aktif), `/bansos/{id}/live` (angka saja, dipanggil tiap 15 detik).
 - Auto ban per bansos: `autoBan`, `autoBanPercent` (1-99), `autoBanHours` (0 = sampai dicabut). IP yang sudah mengirim lebih dari 100 request diban bila persentase request yang mematuhi limit per IP, dari 100 terakhir, tidak di atas `autoBanPercent`. Error dari provider tidak dihitung. Catatannya di memori dan mulai dari nol setelah restart.
-- `GET /api/admin/bansos-visitors` — 500 IP paling aktif dalam 24 jam (`requests` yang dijawab, `failed` yang gagal di semua akun, `attempts` jumlah panggilan ke provider untuk yang gagal, `tokens`, `refused` yang dihentikan limit atau ban, `lastAt`) dan semua `bans`. `refusedWhy` merinci `refused`: `fast` (per menit), `parallel` (bersamaan), `blocked` (selama blokir 10 menit), `banned`. `refused` dihitung sejak `refusedSince` karena disimpan di memori. Satu jaringan IPv6 /64 dihitung sebagai satu alamat.
+- `GET /api/admin/bansos-visitors` — 500 IP paling aktif dalam 24 jam (`requests` yang dijawab, `failed` yang gagal di semua akun, `attempts` jumlah panggilan ke provider untuk yang gagal, `tokens`, `refused` yang dihentikan limit atau ban, `lastAt`) dan semua `bans`. `refusedWhy` merinci `refused`: `fast` (per menit), `parallel` (bersamaan), `blocked` (selama blokir 10 menit), `resting` (jeda 5 menit setelah 3 request beruntun gagal padahal model yang sama menjawab orang lain), `banned`. `refused` dihitung sejak `refusedSince` karena disimpan di memori. Satu jaringan IPv6 /64 dihitung sebagai satu alamat.
 - `POST /api/admin/bansos-bans` — `{"ip","hours","reason"}` memblokir IP dari semua bansos dengan `403`. `hours` 0 berarti sampai dicabut, paling lama 8760. `DELETE /api/admin/bansos-bans?ip=` mencabutnya.
 - `GET /bansos/{id}/stats` — Statistik 24 jam untuk halaman publik, disimpan 30 detik: `hours` (24 angka, yang terakhir masih berjalan), `requests`, `success` (persen dari `successOf` request terakhir, paling banyak 100), `firstMs`, `speed`, `people`, `models` (`state`: `good`, `shaky`, `bad`, atau kosong), serta total `input`, `output`, `cache`. Bansos yang tutup menjawab `{}`.
 
