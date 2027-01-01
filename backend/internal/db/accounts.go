@@ -119,6 +119,18 @@ func ConnectionModelLockedData(rawData, model string) bool {
 	return !ModelLockedUntil(rawData, model).IsZero()
 }
 
+// ActiveModelLocks returns the running cooldowns of an account by model.
+func ActiveModelLocks(rawData string) map[string]time.Time {
+	locks := map[string]time.Time{}
+	for _, key := range listModelLockJSONKeys(rawData) {
+		model := strings.TrimPrefix(key, modelLockPrefix)
+		if until := ModelLockedUntil(rawData, model); !until.IsZero() {
+			locks[model] = until
+		}
+	}
+	return locks
+}
+
 // ModelLockedUntil returns the end of an active cooldown, or the zero time.
 func ModelLockedUntil(rawData, model string) time.Time {
 	if model == "" {

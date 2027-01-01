@@ -197,7 +197,7 @@ func TestConnectionPagesUseTheIndex(t *testing.T) {
 	}
 	seedAccounts(t, repo, "mistral", n)
 	var plan strings.Builder
-	rows, err := repo.RawDB().Query(`EXPLAIN QUERY PLAN SELECT id, data FROM providerConnections WHERE provider = 'mistral' ORDER BY CASE WHEN priority IS NULL THEN 999999 ELSE priority END, createdAt, id LIMIT 100`)
+	rows, err := repo.RawDB().Query(`EXPLAIN QUERY PLAN SELECT id, data FROM providerConnections WHERE provider = 'mistral' ORDER BY CASE WHEN priority IS NULL THEN 999999 ELSE priority END, createdAt, rowid LIMIT 100`)
 	if err != nil {
 		t.Fatal(err)
 	}

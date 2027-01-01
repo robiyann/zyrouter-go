@@ -39,7 +39,7 @@ Kesimpulan: dengan rule 429, retry antar akun sudah bekerja. Di atas batas 100 a
 4. **Query proxy:** 171 query jadi 1.
 5. **`usageDaily` berhenti ditulis.** Tidak ada yang membacanya. Tabel dan isinya dibiarkan.
 6. **Setelan SQLite** dipasang di semua koneksi, dengan cache per koneksi yang muat di RAM 2 GB.
-7. **Gambar latar dashboard** dipisah dari `/api/settings` dan di-cache browser. Menyimpan setelan lain tidak boleh menghapus gambarnya.
+7. **Gambar latar dashboard** dikeluarkan dari jawaban `/api/settings`. Saat dikerjakan ternyata tidak ada tampilan yang memakainya, jadi tidak perlu alamat sendiri. Menyimpan setelan lain tidak boleh menghapus gambarnya.
 8. **Index dobel** `idx_uh_ts` dihapus. `idx_uh_timestamp` isinya sama.
 9. **Detail request Bansos yang sukses** tidak ditulis ke `requestDetails`, karena tidak berisi chat dan sudah ada di riwayat. Error tetap ditulis.
 10. **nginx di VPS:** `worker_connections` dari 768 ke 8192, dicek dengan `nginx -t` lalu reload.

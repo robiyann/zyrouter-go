@@ -394,7 +394,7 @@ func TestPoolStreamReopensAtTheFirstByte(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.pool.routeFailed("bn", "m", "slot-1", 1, 503, time.Now())
-	h.RetryRoute("bn", "m")
+	_ = h.RetryRoute("bn", "m")
 	done := make(chan error)
 	go func() {
 		done <- h.handleAccountFallback(context.Background(), httptest.NewRecorder(), "bn", "m", "", []byte(`{"model":"m","stream":true,"messages":[]}`), true, false, "/v1/chat/completions")
@@ -414,5 +414,64 @@ func TestPoolStreamReopensAtTheFirstByte(t *testing.T) {
 	close(finish)
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPoolDashboardControls(t *testing.T) {
+	rig := newPoolRig(t, 2)
+	rig.configure(t, "fallback", providers.ProviderErrorRule{ID: "r", Status: 429, Action: providers.ActionCooldown, CooldownSec: 90, Enabled: true})
+	rig.answer(fails(429, "*"))
+	rig.send()
+	rig.send()
+	if p := rig.RoutePauses("bn"); len(p) != 1 || p[0].Model != "m" || p[0].Cause != "limit" {
+		t.Fatalf("pauses = %+v", p)
+	}
+	if h := rig.AccountHealth([]string{"a1"})["a1"]; !h.Trial || !h.LastSuccess.IsZero() {
+		t.Errorf("health of a1 = %+v", h)
+	}
+	rig.took()
+	rig.answer(fails(0))
+	if err := rig.RetryRoute("bn", "m"); err != nil {
+		t.Fatal(err)
+	}
+	if rec := rig.send(); rec.Code != 200 || rig.took() != "a1" || len(rig.RoutePauses("bn")) != 0 {
+		t.Errorf("after Try now: %d, %+v", rec.Code, rig.RoutePauses("bn"))
+	}
+	if h := rig.AccountHealth([]string{"a1"})["a1"]; h.Trial || h.LastSuccess.IsZero() {
+		t.Errorf("health of a1 = %+v", h)
+	}
+	rig.ResetPool("bn", "")
+	if h := rig.AccountHealth([]string{"a1"}); len(h) != 0 {
+		t.Errorf("a reset makes accounts new: %+v", h)
+	}
+}
+
+func TestPoolPinnedAccountOnlyPausesItself(t *testing.T) {
+	rig := newPoolRig(t, 3)
+	pinned := func() *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		rig.handleSingleModel(context.Background(), rec, []byte(`{"model":"m","messages":[]}`), &ModelInfo{Provider: "bn", Model: "m", ConnectionID: "a2"}, false, false)
+		return rec
+	}
+	rig.answer(fails(503, "a2"))
+	wantRetry(t, pinned(), 503)
+	wantRetry(t, pinned(), 503)
+	if got := rig.took(); got != "a2" {
+		t.Errorf("calls %q, want one until the pause ends", got)
+	}
+	if rec := rig.send(); rec.Code != 200 || rig.took() != "a1" {
+		t.Errorf("other accounts must keep working: %d", rec.Code)
+	}
+	rig.wait(5 * time.Second)
+	rig.answer(fails(429, "a2"))
+	pinned()
+	rig.took()
+	if wantRetry(t, pinned(), 429); rig.took() != "" {
+		t.Error("a resting account must not be used")
+	}
+	rig.endCooldowns(t)
+	rig.answer(fails(0))
+	if rec := pinned(); rec.Code != 200 {
+		t.Errorf("recovery: %d %s", rec.Code, rec.Body)
 	}
 }

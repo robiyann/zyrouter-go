@@ -14,6 +14,7 @@ import (
 	"zyrouter/backend/internal/log"
 
 	"zyrouter/backend/internal/auth"
+	"zyrouter/backend/internal/db"
 	"zyrouter/backend/internal/middleware"
 	"zyrouter/backend/internal/models"
 	"zyrouter/backend/internal/providers"
@@ -75,7 +76,12 @@ func (h *ChatHandler) tryAccounts(
 	if pinnedConnectionID != "" && apiKey != nil && !apiKey.IsProviderAllowed(pinnedConnectionID) {
 		return fmt.Errorf("%w: '%s'", auth.ErrProviderNotAllowed, pinnedConnectionID)
 	}
-	release, err := h.pool.admit(provider, model)
+	route := provider
+	if pinnedConnectionID != "" {
+		route = pinnedRoute(provider, pinnedConnectionID)
+		ctx = withRoute(ctx, route)
+	}
+	release, err := h.pool.admit(route, model)
 	if err != nil {
 		log.Debug("fallback", "paused", "provider", provider, "model", model, "error", err)
 		return err
@@ -100,13 +106,19 @@ func (h *ChatHandler) tryAccounts(
 		if err != nil {
 			return fmt.Errorf("pinned connection %s: %w", pinnedConnectionID, err)
 		}
+		if until := db.ModelLockedUntil(connObj.Data, model); !until.IsZero() {
+			return h.pool.allResting(route, model, until)
+		}
 		err, started := forward(connObj.ID, connData)
 		if finished(err) || errors.Is(err, errAccountsBusy) {
 			return err
 		}
-		attempt.accounts = 1 // the request may not use any other account
+		attempt.route, attempt.accounts = route, 1
 		attempt.fail(connObj.ID, connData, err, started, false)
-		return h.routeError(provider, model, err)
+		if p := h.pool.paused(route, model); p != nil {
+			return p
+		}
+		return err
 	}
 
 	orderedConns, noAuthConn, noAuthData, selErr := h.selectOrderedConnections(provider, nil, model)
@@ -305,24 +317,20 @@ func (h *ChatHandler) tryForwardWithConnection(
 	translateResponse bool,
 	endpoint string,
 ) error {
-	trial, ok := h.pool.startTrial(connectionID, model)
+	endTrial, ok := h.pool.startTrial(connectionID, model)
 	if !ok {
 		return errAccountsBusy
 	}
 	if !h.slots.tryAcquire(connectionID, h.accountConcurrencyLimit(provider)) {
-		if trial {
-			h.pool.endTrial(connectionID, model)
-		}
+		endTrial()
 		return errAccountsBusy
 	}
 	// Runs after the trial has ended, because it wakes waiting requests.
 	defer h.slots.release(connectionID)
-	if trial {
-		defer h.pool.endTrial(connectionID, model)
-	}
+	defer endTrial()
 	accountStart := h.pool.now()
 	// A long stream must not keep the account on trial until its end.
-	w = &outcomeWriter{ResponseWriter: w, onOutput: func() { h.accountSucceeded(provider, model, connectionID, accountStart) }}
+	w = &outcomeWriter{ResponseWriter: w, onOutput: func() { h.accountSucceeded(routeOf(ctx, provider), model, connectionID, accountStart) }}
 	ctx = translator.WithUsageCapture(ctx)
 	if strat, ok := h.getProviderStrategy(provider); ok && strat.GzipRequests != nil {
 		ctx = internalproxy.WithGzipAllowed(ctx, *strat.GzipRequests)
@@ -500,7 +508,7 @@ func (h *ChatHandler) tryForwardWithConnection(
 		if proxyPoolID != "" && proxyPoolID != "__none__" {
 			h.Repo.RecordProxySuccess(proxyPoolID)
 		}
-		h.accountSucceeded(provider, model, connectionID, accountStart)
+		h.accountSucceeded(routeOf(ctx, provider), model, connectionID, accountStart)
 		usage := translator.GetAndClearUsage(ctx)
 		if usage == nil {
 			usage = &translator.OpenAIUsage{}

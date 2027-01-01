@@ -17,7 +17,8 @@ import (
 type providerAttempt struct {
 	h               *ChatHandler
 	provider, model string
-	accounts        int // active accounts; 0 until it is needed
+	route           string // the pool entry: the provider, or one pinned account
+	accounts        int    // active accounts; 0 until it is needed
 	limited         []limitedAccount
 }
 
@@ -27,7 +28,7 @@ type limitedAccount struct {
 }
 
 func (h *ChatHandler) newAttempt(provider, model string) *providerAttempt {
-	return &providerAttempt{h: h, provider: provider, model: model}
+	return &providerAttempt{h: h, provider: provider, model: model, route: provider}
 }
 
 func (a *providerAttempt) accountCount() int {
@@ -84,7 +85,7 @@ func (a *providerAttempt) fail(id string, connData *ConnectionData, err error, s
 				last := i == len(a.limited)-1
 				switch {
 				case last && l.trial:
-					h.restAccount(a.provider, a.model, id, status, cls)
+					h.restAccount(a.route, a.model, id, status, cls)
 				case !l.trial:
 					if !last {
 						_ = h.Repo.UnlockConnectionModel(l.id, a.model)
@@ -92,23 +93,23 @@ func (a *providerAttempt) fail(id string, connData *ConnectionData, err error, s
 					h.pool.doubt(l.id, a.model)
 				}
 			}
-			h.pool.noteStatus(a.provider, a.model, status)
+			h.pool.noteStatus(a.route, a.model, status)
 			log.Warn("fallback", "two accounts in a row returned 429, stopping this request", "provider", a.provider, "model", a.model)
 			return false
 		}
-		h.restAccount(a.provider, a.model, id, status, cls)
+		h.restAccount(a.route, a.model, id, status, cls)
 	case outage && !trial:
 		// Probably the provider. The account only rests if it fails again.
 		h.pool.doubt(id, a.model)
 	default:
-		h.applyAccountAction(a.provider, a.model, id, status, cls)
+		h.applyAccountAction(a.route, a.model, id, status, cls)
 	}
 	log.Warn("fallback", "account failed", "provider", a.provider, "model", a.model, "conn", id, "status", status, "transport", transport, "rule", cls.MatchedRuleID)
 
 	if outage || !shared || cls.Action == providers.ActionIgnore {
-		h.pool.routeFailed(a.provider, a.model, id, a.accountCount(), status, started)
+		h.pool.routeFailed(a.route, a.model, id, a.accountCount(), status, started)
 	}
-	return h.pool.paused(a.provider, a.model) == nil
+	return h.pool.paused(a.route, a.model) == nil
 }
 
 // applyAccountAction carries out the rule or default for a failing account.
@@ -227,8 +228,36 @@ func (h *ChatHandler) AccountHealth(ids []string) map[string]AccountHealth {
 // RoutePauses lists the models of a provider that get no traffic right now.
 func (h *ChatHandler) RoutePauses(provider string) []RoutePause { return h.pool.pauses(provider) }
 
-// RetryRoute ends a pause early.
-func (h *ChatHandler) RetryRoute(provider, model string) { h.pool.retryNow(provider, model) }
+// RetryRoute lets traffic through again before the pause or the cooldowns of a
+// model have run out. It only clears cooldowns when every account is resting.
+func (h *ChatHandler) RetryRoute(provider, model string) error {
+	if _, ok := h.Repo.ProviderReadyAt(provider, model); !ok {
+		if err := h.Repo.ResetProviderHealth(provider, model); err != nil {
+			return err
+		}
+		h.ResetPool(provider, model)
+	}
+	h.pool.retryNow(provider, model)
+	h.slots.notify()
+	return nil
+}
+
+type routeContextKey struct{}
+
+// A request tied to one account has its own pause, so that this account cannot
+// stop traffic to the others.
+func pinnedRoute(provider, id string) string { return provider + "#" + id }
+
+func withRoute(ctx context.Context, route string) context.Context {
+	return context.WithValue(ctx, routeContextKey{}, route)
+}
+
+func routeOf(ctx context.Context, provider string) string {
+	if route, ok := ctx.Value(routeContextKey{}).(string); ok {
+		return route
+	}
+	return provider
+}
 
 func clientGone(ctx context.Context, err error) bool {
 	return ctx.Err() != nil || errors.Is(err, context.Canceled)

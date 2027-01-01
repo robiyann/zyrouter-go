@@ -4,12 +4,15 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	"zyrouter/backend/internal/db"
+	"zyrouter/backend/internal/handlers/chat"
 	"zyrouter/backend/internal/handlerutil"
 	"zyrouter/backend/internal/labels"
 	"zyrouter/backend/internal/models"
@@ -27,6 +30,30 @@ type connectionRow struct {
 	Priority    *int   `json:"priority"`
 	IsActive    bool   `json:"isActive"`
 	ProxyPoolID string `json:"proxyPoolId,omitempty"`
+	// Status is new, healthy, resting, or trial.
+	Status      string     `json:"status"`
+	LastSuccess *time.Time `json:"lastSuccess,omitempty"`
+	RestUntil   *time.Time `json:"restUntil,omitempty"`  // the cooldown that ends last
+	RestModels  []string   `json:"restModels,omitempty"` // models that are resting
+}
+
+// setHealth adds what the router knows about the account.
+func (row *connectionRow) setHealth(data string, health chat.AccountHealth) {
+	row.Status = "new"
+	if !health.LastSuccess.IsZero() {
+		row.Status, row.LastSuccess = "healthy", &health.LastSuccess
+	}
+	if health.Trial {
+		row.Status = "trial"
+	}
+	for model, until := range db.ActiveModelLocks(data) {
+		row.Status = "resting"
+		row.RestModels = append(row.RestModels, model)
+		if row.RestUntil == nil || until.After(*row.RestUntil) {
+			row.RestUntil = &until
+		}
+	}
+	slices.Sort(row.RestModels)
 }
 
 func newConnectionRow(c *models.ProviderConnection, base string) connectionRow {
@@ -105,6 +132,18 @@ func (h *AdminHandler) HandleListConnections(w http.ResponseWriter, r *http.Requ
 		items[i] = newConnectionRow(c, base)
 	}
 	out := map[string]any{"items": items}
+	health := map[string]chat.AccountHealth{}
+	if router, ok := h.chatTester.(*chat.ChatHandler); ok {
+		ids := make([]string, len(conns))
+		for i, c := range conns {
+			ids[i] = c.ID
+		}
+		health = router.AccountHealth(ids)
+		out["pauses"] = router.RoutePauses(provider)
+	}
+	for i, c := range conns {
+		items[i].setHealth(c.Data, health[c.ID])
+	}
 	for name, f := range map[string]db.ConnectionFilter{
 		"matched": filter,
 		"total":   {Provider: provider},
@@ -124,6 +163,28 @@ func (h *AdminHandler) HandleListConnections(w http.ResponseWriter, r *http.Requ
 		out["defaultModels"], out["customModels"] = defaults, custom
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, out)
+}
+
+// HandleRetryPause lets a paused model of a provider take traffic right away.
+// POST /api/providers/{id}/pauses/retry
+func (h *AdminHandler) HandleRetryPause(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Model string `json:"model"`
+	}
+	if err := decodeJSON(r, &body); err != nil || body.Model == "" {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "model is required")
+		return
+	}
+	router, ok := h.chatTester.(*chat.ChatHandler)
+	if !ok {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "router is not available")
+		return
+	}
+	if err := router.RetryRoute(providers.ResolveAlias(strings.TrimSpace(chi.URLParam(r, "id"))), body.Model); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	handlerutil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 // HandleConnectionAction applies one action to the selected accounts in one

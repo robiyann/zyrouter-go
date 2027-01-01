@@ -727,6 +727,24 @@ button:disabled, .solid-button:disabled, .secondary-button:disabled, .cancel-but
 .paged-list .dense-row.is-loading span { width: 45%; height: 10px; margin-left: 58px; border-radius: 999px; background: var(--surface-subtle); }
 .paged-list .dense-index { min-width: 28px; }
 .detail-conn-row .dense-main small.conn-health { font-family: var(--sans); }
+.detail-conn-row .dense-main small.conn-status { max-width: none; font-family: var(--sans); font-variant-numeric: tabular-nums; }
+.detail-conn-row .dense-main small.conn-status.warn { color: var(--amber-text); }
+#route-pauses:empty { display: none; }
+#route-pauses { display: grid; gap: 8px; }
+.route-pause {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+}
+.route-pause > div { min-width: 0; }
+.route-pause strong { color: var(--text-bright); font-size: 13px; overflow-wrap: anywhere; }
+.route-pause p { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
+.route-pause button { flex: none; }
 .conn-health.ok { color: var(--emerald) !important; }
 .conn-health.warn { color: var(--amber-text) !important; }
 .conn-health.error { color: var(--danger-text) !important; }

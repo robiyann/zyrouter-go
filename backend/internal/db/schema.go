@@ -173,7 +173,7 @@ func EnsureSchema(db *sql.DB) error {
 		`CREATE INDEX IF NOT EXISTS idx_pc_provider_active ON providerConnections(provider, isActive);`,
 		`CREATE INDEX IF NOT EXISTS idx_pc_priority ON providerConnections(provider, priority);`,
 		// Same expression as connectionOrder in connection_pages.go.
-		`CREATE INDEX IF NOT EXISTS idx_pc_route ON providerConnections(provider, CASE WHEN priority IS NULL THEN 999999 ELSE priority END, createdAt, id);`,
+		`CREATE INDEX IF NOT EXISTS idx_pc_route ON providerConnections(provider, CASE WHEN priority IS NULL THEN 999999 ELSE priority END, createdAt);`,
 		`DROP INDEX IF EXISTS idx_pc_order;`,
 
 		`CREATE TABLE IF NOT EXISTS combos (

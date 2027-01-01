@@ -14,7 +14,7 @@ import (
 
 // connectionOrder is the order in which the router uses accounts. The index
 // idx_pc_route in schema.go has the same expression, so pages need no sort.
-const connectionOrder = `CASE WHEN priority IS NULL THEN 999999 ELSE priority END, createdAt, id`
+const connectionOrder = `CASE WHEN priority IS NULL THEN 999999 ELSE priority END, createdAt, rowid`
 
 const connectionJSON = `CASE WHEN json_valid(data) THEN data ELSE '{}' END`
 

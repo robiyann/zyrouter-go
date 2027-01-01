@@ -88,7 +88,14 @@ func TestPoolPauseGrowsAndRecovers(t *testing.T) {
 	release := mustAdmit(t, p)
 	p.succeeded("p", "m", "a", c.t)
 	mustAdmit(t, p)() // everyone may go before the probe has finished
+	// The probe is a stream that still runs when the provider fails again.
+	c.add(31 * time.Second)
+	p.routeFailed("p", "m", "a", 1, 503, c.t)
+	c.add(5 * time.Second)
+	next := mustAdmit(t, p)
 	release()
+	wantPaused(t, p, 503, time.Second)
+	next()
 }
 
 func TestPoolProbeThatLeavesDoesNotBlockTheNext(t *testing.T) {
@@ -114,13 +121,16 @@ func TestPoolIgnoresResultsFromBeforeThePause(t *testing.T) {
 
 func TestPoolTrial(t *testing.T) {
 	p, c := newTestPool()
-	if trial, ok := p.startTrial("a", "m"); trial || !ok {
-		t.Error("a new account has no trial")
+	for range 2 {
+		if _, ok := p.startTrial("a", "m"); !ok {
+			t.Error("a new account takes parallel requests")
+		}
 	}
 	before := c.t
 	c.add(time.Second)
 	p.rested("p", "m", "a", 429)
-	if trial, ok := p.startTrial("a", "m"); !trial || !ok {
+	endOld, ok := p.startTrial("a", "m")
+	if !ok {
 		t.Error("the first request after a rest is a trial")
 	}
 	if _, ok := p.startTrial("a", "m"); ok {
@@ -139,8 +149,20 @@ func TestPoolTrial(t *testing.T) {
 	if p.succeeded("p", "m", "a", c.t) {
 		t.Error("later successes must not write")
 	}
-	if trial, ok := p.startTrial("a", "m"); trial || !ok {
-		t.Error("a healthy account takes parallel requests")
+	for range 2 {
+		if _, ok := p.startTrial("a", "m"); !ok {
+			t.Error("a healthy account takes parallel requests")
+		}
+	}
+	// The first trial is a stream that still runs while the account rests again.
+	c.add(time.Second)
+	p.rested("p", "m", "a", 429)
+	if _, ok := p.startTrial("a", "m"); !ok {
+		t.Error("an old stream must not block the next trial")
+	}
+	endOld()
+	if _, ok := p.startTrial("a", "m"); ok {
+		t.Error("the end of an old stream must not end the next trial")
 	}
 }
 

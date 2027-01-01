@@ -36,6 +36,10 @@ func (e *pausedError) retryAfter() int {
 	return max(1, int((time.Until(e.Until)+time.Second-1)/time.Second))
 }
 
+// token tells one trial from the next, so that a long stream which was already
+// counted as a success cannot end a later trial.
+type token struct{ _ byte }
+
 type accountKey struct{ id, model string }
 type routeKey struct{ provider, model string }
 
@@ -45,7 +49,7 @@ type accountHealth struct {
 	lastOK   time.Time
 	restedAt time.Time // set while a cooldown has not been followed by a success
 	doubtful bool      // needs a trial without having had a cooldown
-	trial    bool      // a trial request is in flight
+	trial    *token    // the trial request in flight
 }
 
 type routeHealth struct {
@@ -55,7 +59,8 @@ type routeHealth struct {
 	pausedAt   time.Time
 	until      time.Time
 	step       int
-	probing    bool
+	probe      *token    // the request that checks whether the provider is back
+	restUntil  time.Time // when the first resting account is ready, for the dashboard
 }
 
 // accountPool tracks account health and pauses a provider's model when nothing
@@ -114,17 +119,17 @@ func (p *accountPool) admit(provider, model string) (release func(), err error) 
 	if now.Before(r.until) {
 		return nil, &pausedError{Until: r.until, Status: pauseStatus(r.lastStatus)}
 	}
-	if r.probing {
+	if r.probe != nil {
 		return nil, &pausedError{Until: now.Add(time.Second), Status: pauseStatus(r.lastStatus)}
 	}
-	r.probing = true
-	var once sync.Once
+	mine := new(token)
+	r.probe = mine
 	return func() {
-		once.Do(func() {
-			p.mu.Lock()
-			r.probing = false
-			p.mu.Unlock()
-		})
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if r.probe == mine {
+			r.probe = nil
+		}
 	}, nil
 }
 
@@ -149,35 +154,33 @@ func (p *accountPool) paused(provider, model string) error {
 func (p *accountPool) allResting(provider, model string, until time.Time) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	last := 0
-	if r := p.routes[routeKey{provider, model}]; r != nil {
-		last = r.lastStatus
-	}
-	return &pausedError{Until: until, Status: pauseStatus(last)}
+	r := p.route(provider, model)
+	r.restUntil = until
+	return &pausedError{Until: until, Status: pauseStatus(r.lastStatus)}
 }
 
 // startTrial reports whether the account may take a request now. An account
 // that was resting or is doubtful takes one at a time until it succeeds.
-func (p *accountPool) startTrial(id, model string) (trial, ok bool) {
+// The caller must call end when the request is done.
+func (p *accountPool) startTrial(id, model string) (end func(), ok bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	a := p.accounts[accountKey{id, model}]
 	if a == nil || (a.restedAt.IsZero() && !a.doubtful) {
-		return false, true
+		return func() {}, true
 	}
-	if a.trial {
-		return true, false
+	if a.trial != nil {
+		return nil, false
 	}
-	a.trial = true
-	return true, true
-}
-
-func (p *accountPool) endTrial(id, model string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if a := p.accounts[accountKey{id, model}]; a != nil {
-		a.trial = false
-	}
+	mine := new(token)
+	a.trial = mine
+	return func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if a.trial == mine {
+			a.trial = nil
+		}
+	}, true
 }
 
 // succeeded records a working answer. It reports whether the stored cooldown
@@ -189,7 +192,7 @@ func (p *accountPool) succeeded(provider, model, id string, started time.Time) (
 	now := p.now()
 	r := p.route(provider, model)
 	if r.step == 0 || !started.Before(r.pausedAt) {
-		*r = routeHealth{lastOK: now, probing: r.probing}
+		*r = routeHealth{lastOK: now}
 	}
 	if !sharedAccount(id) {
 		return false
@@ -200,7 +203,7 @@ func (p *accountPool) succeeded(provider, model, id string, started time.Time) (
 	}
 	// The first success after a restart may follow a cooldown set earlier.
 	unlock = a.lastOK.IsZero() || !a.restedAt.IsZero()
-	a.lastOK, a.restedAt, a.doubtful = now, time.Time{}, false
+	a.lastOK, a.restedAt, a.doubtful, a.trial = now, time.Time{}, false, nil
 	return unlock
 }
 
@@ -350,14 +353,18 @@ func (p *accountPool) pauses(provider string) []RoutePause {
 	defer p.mu.Unlock()
 	out := []RoutePause{}
 	for key, r := range p.routes {
-		if key.provider != provider || r.step == 0 {
+		until := r.until
+		if r.step == 0 {
+			until = r.restUntil
+		}
+		if key.provider != provider || (r.step == 0 && !p.now().Before(until)) {
 			continue
 		}
 		cause := "outage"
 		if pauseStatus(r.lastStatus) == http.StatusTooManyRequests {
 			cause = "limit"
 		}
-		out = append(out, RoutePause{Model: key.model, Until: r.until, Cause: cause})
+		out = append(out, RoutePause{Model: key.model, Until: until, Cause: cause})
 	}
 	slices.SortFunc(out, func(a, b RoutePause) int { return strings.Compare(a.Model, b.Model) })
 	return out

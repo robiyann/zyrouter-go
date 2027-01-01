@@ -2866,11 +2866,48 @@ function filterProviderModels(rows, state) {
   });
 }
 
+function shortDuration(ms) {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ${Math.floor(seconds % 3600 / 60)}m`;
+  return `${Math.floor(seconds / 86400)}d`;
+}
+
+// What the router learned from real requests, unlike a health check run by hand.
+function accountStatus(conn, now = Date.now()) {
+  const models = conn.restModels || [];
+  if (conn.status === 'resting' && Date.parse(conn.restUntil) > now) {
+    return { tone: 'warn', label: `Resting ${shortDuration(Date.parse(conn.restUntil) - now)}`, title: `Gets no requests for ${models.join(', ')} until the cooldown ends` };
+  }
+  if (conn.status === 'trial' || conn.status === 'resting') {
+    return { tone: '', label: 'On trial', title: 'Takes one request at a time until one succeeds' };
+  }
+  if (conn.status === 'healthy') {
+    return { tone: '', label: `Worked ${shortDuration(now - Date.parse(conn.lastSuccess))} ago`, title: `Last success: ${new Date(conn.lastSuccess).toLocaleString()}` };
+  }
+  return { tone: '', label: 'New', title: 'No request yet since the router started' };
+}
+
+function routePausesMarkup(pauses, now = Date.now()) {
+  return pauses.map((pause) => {
+    const left = Date.parse(pause.until) - now;
+    const reason = pause.cause === 'limit' ? 'Every account is at its limit.' : 'The provider is not responding.';
+    const next = left > 0 ? `Next try in ${shortDuration(left)}.` : 'The next request checks it.';
+    return `
+      <div class="route-pause">
+        <div><strong>${escapeHtml(pause.model)} is paused</strong><p>${reason} ${next}</p></div>
+        <button type="button" class="secondary-button" data-retry-pause="${escapeHtml(pause.model)}">Try now</button>
+      </div>`;
+  }).join('');
+}
+
 function connectionRowMarkup(conn, index, total, state, proxyPools) {
   const active = conn.isActive;
   const pool = conn.proxyPoolId ? (proxyPools.find((p) => p.id === conn.proxyPoolId) || { id: conn.proxyPoolId }) : null;
   const health = state.health.get(conn.id);
   const healthText = health ? `${health.label}${health.message ? `: ${health.message}` : ''}` : '';
+  const status = active ? accountStatus(conn) : null;
   const filtered = state.connQuery.trim() || state.connStatus !== 'all';
   const position = filtered ? (conn.priority ?? '-') : index + 1;
   return `
@@ -2880,6 +2917,7 @@ function connectionRowMarkup(conn, index, total, state, proxyPools) {
       <div class="dense-main">
         <strong>${middleTruncate(conn.name, 12)}</strong>
         ${health ? `<small class="conn-health ${health.tone}" title="${escapeHtml(healthText)}">${escapeHtml(healthText)}</small>` : `<small>${escapeHtml(conn.hint)}</small>`}
+        ${status ? `<small class="conn-status ${status.tone}" title="${escapeHtml(status.title)}">${escapeHtml(status.label)}</small>` : ''}
         ${pool ? `<small class="dense-proxy" title="Account proxy: ${escapeHtml(proxyPoolLabel(pool))}">via ${escapeHtml(pool.name || pool.id)}</small>` : ''}
       </div>
       <button type="button" class="dense-switch" role="switch" id="conn-toggle-${escapeHtml(conn.id)}" aria-checked="${active}" data-toggle-conn="${escapeHtml(conn.id)}" aria-label="${escapeHtml(conn.name)} enabled" title="${active ? 'Enabled. Click to disable.' : 'Disabled. Click to enable.'}"></button>
@@ -3192,6 +3230,8 @@ async function renderProviderDetail(provId, options = {}) {
             ${!isFreeProvider ? `<button class="solid-button" data-add-account="${escapeHtml(provId)}"><span>+</span> Add Account</button>` : ''}
           </div>
         </div>
+
+        <div id="route-pauses" aria-live="polite">${routePausesMarkup(accounts.pauses || [])}</div>
 
         <div class="detail-grid-layout">
           <!-- 1. Connections / Free Proxy Router Card -->
@@ -3776,6 +3816,20 @@ function bindProviderDetailActions(provId, accounts, meta, { modelRows, proxyPoo
     btn.onclick = () => {
       const targetProv = btn.dataset.addAccount || provId;
       openProviderModal(targetProv);
+    };
+  });
+
+  document.querySelectorAll('[data-retry-pause]').forEach((btn) => {
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        await postJSON(`/api/providers/${encodeURIComponent(provId)}/pauses/retry`, { model: btn.dataset.retryPause });
+        showToast(`${btn.dataset.retryPause} takes requests again`, 'success');
+        await renderProviderDetail(provId);
+      } catch (err) {
+        showToast(`Could not resume: ${err.message}`, 'error');
+        btn.disabled = false;
+      }
     };
   });
 

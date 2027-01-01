@@ -339,6 +339,7 @@ CREATE TABLE IF NOT EXISTS usageHistory (
 CREATE INDEX IF NOT EXISTS idx_uh_timestamp ON usageHistory(timestamp);
 CREATE INDEX IF NOT EXISTS idx_uh_apikey ON usageHistory(apiKey);
 
+-- Tidak ditulis lagi; isi lama dibiarkan.
 CREATE TABLE IF NOT EXISTS usageDaily (
     dateKey TEXT PRIMARY KEY,
     data    TEXT NOT NULL
@@ -357,5 +358,5 @@ CREATE TABLE IF NOT EXISTS requestDetails (
 
 ### 3.7. `apiKeyCounters` & `bansos`
 - `apiKeyCounters` menyimpan total dan pemakaian hari ini per API key, sehingga cek budget cukup membaca satu baris. Baris dibuat saat key mendapat budget.
-- `bansos` menyimpan judul, pesan, alamat publik, dan status jeda. Budget, waktu, dan limit ada di baris `apiKeys` yang ditunjuk `apiKeyId`.
+- `bansos` menyimpan judul, pesan, alamat publik, status jeda, serta limit per IP (`ipPerMinute`, `ipConcurrent`; hitungannya di memori). Budget, waktu, dan limit ada di baris `apiKeys` yang ditunjuk `apiKeyId`.
 - Keduanya terhapus bersama API key-nya. Bansos tidak ikut backup.

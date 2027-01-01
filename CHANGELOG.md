@@ -1,5 +1,28 @@
 # Zyrouter Unified Changelog
 
+### 2027-01-01 · Smart account pool
+
+- The router remembers for each account and model whether it is new, working, resting, or on trial. After a cooldown an account takes one request at a time until one succeeds. A retry goes to the account that worked most recently.
+- When 3 accounts (or all, if there are fewer) fail with server errors and nothing has worked for 30 seconds, the model is paused at that provider. Nothing is sent during a pause. Then one request checks it: after 5 seconds, then 10, 20, 40, and at most 60. Combos go on with their next model.
+- Clients get `429` or `503` with `Retry-After` and a clear message when every account is at its limit or the provider is down. Before, they got a `502`.
+- Your own error rules for a 429 always decide, also rules without a text. Without a rule, a request still stops after two 429s in a row.
+- A 404 and every 5xx now move on to the next account. A failing proxy no longer puts the account on a cooldown.
+- Models of custom providers addressed by their prefix are no longer tied to one account, so they can switch accounts.
+- Accounts are ordered by priority and then by age. Before, each use changed the order, which disturbed round-robin.
+- The provider page shows each account's status and every paused model, with a "Try now" button. Reset Health makes accounts new again.
+
+### 2027-01-01 · Bansos limits for each visitor
+
+- A bansos can limit requests per minute and requests at the same time for each IP address. New ones start with 20 and 3; existing ones stay unlimited until you change them.
+- An address that is refused 30 times within a minute is blocked for 10 minutes on that bansos. Refused requests are answered before their body is read. IPv6 addresses count per /64.
+
+### 2027-01-01 · Less database work
+
+- SQLite settings such as the faster sync mode apply to every connection, not only the first.
+- The unused daily summary is no longer rewritten on every request, a working account is no longer saved again after each success, and choosing a proxy takes one query instead of one per pool.
+- Finished bansos requests no longer add a row to the request details. Failures still do, and the usage history is unchanged.
+- The stored dashboard background image is left out of the settings answers, and saving other settings keeps it.
+
 ### 2026-12-30 · Deleted accounts keep their name in the usage history
 
 - The usage history shows the name an account had, such as `cyber-82`, after the account is deleted. Before, it showed the internal ID.

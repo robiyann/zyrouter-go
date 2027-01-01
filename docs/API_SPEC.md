@@ -66,7 +66,9 @@ Cline access tokens are normalized with the upstream-required `workos:` prefix a
 - `GET /api/providers/{id}` — Detail satu provider connection.
 - `PUT /api/providers/{id}` — Update prioritas, credential, atau status aktif.
 - `DELETE /api/providers/{id}` — Hapus koneksi provider.
-- `POST /admin/health/reset` — Reset cooldown / lock status provider & model.
+- `POST /admin/health/reset` — Reset cooldown / lock status provider & model, dan status akunnya kembali baru.
+- `GET /api/providers/{id}/connections` — Tiap akun membawa `status` (`new`, `healthy`, `resting`, `trial`), `lastSuccess`, `restUntil`, dan `restModels`. `pauses` berisi model yang sedang dijeda: `model`, `until`, `cause` (`limit` atau `outage`).
+- `POST /api/providers/{id}/pauses/retry` — Body `{"model": "..."}`. Mengakhiri jeda satu model sekarang juga.
 
 ### 3.2. Combos (`/api/combos`)
 - `GET /api/combos` — List semua combo model & strateginya.
@@ -83,10 +85,11 @@ Cline access tokens are normalized with the upstream-required `workos:` prefix a
 - `tokenBudget` (0 = tanpa batas) dan `restrictions.expiresAt` (RFC 3339) bisa diisi saat membuat atau mengubah key. `expiresAt` yang tidak dikirim tidak mengubah nilai lama; string kosong menghapusnya.
 - Key milik bansos hanya bisa diubah lewat endpoint bansos; endpoint di atas menjawab `409`.
 - Kode penolakan: `403 key_expired`, `403 key_paused`, `403 budget_exhausted`, `429 accounts_busy`.
+- `429` karena semua akun kena limit dan `503 upstream_paused` karena provider tidak merespons selalu membawa `Retry-After`.
 
 ### 3.3.0. Bansos (`/api/admin/bansos`)
 - `GET /api/admin/bansos` — Daftar bansos beserta pemakaian dan status (`active`, `paused`, `expired`, `exhausted`).
-- `POST /api/admin/bansos` — Buat bansos dan key-nya. Field: `title`, `message`, `publicBaseUrl`, `accountTypeId`, `tokenBudget`, `expiresAt`, `requestsPerMinute`, `tokensPerDay`, `isPaused`. Budget dan waktu tidak boleh dua-duanya kosong.
+- `POST /api/admin/bansos` — Buat bansos dan key-nya. Field: `title`, `message`, `publicBaseUrl`, `accountTypeId`, `tokenBudget`, `expiresAt`, `ipPerMinute` dan `ipConcurrent` (per alamat IP, `0` = tanpa batas), `requestsPerMinute`, `tokensPerDay`, `isPaused`. Budget dan waktu tidak boleh dua-duanya kosong.
 - `PUT /api/admin/bansos/{id}` — Ubah pengaturan; link, key, dan pemakaian tetap.
 - `POST /api/admin/bansos/{id}/rotate` — Ganti key.
 - `DELETE /api/admin/bansos/{id}` — Hapus halaman dan key-nya.

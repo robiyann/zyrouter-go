@@ -31,8 +31,8 @@
 
 **Produces:** `accountPool` with `admit(provider, model) (release func(), err error)`, `startTrial(connID, model) bool`, `endTrial`, `succeeded(provider, model, connID, started) (unlock bool)`, `rested`, `doubt`, `failedRoute(provider, model, connID, threshold, status, started)`, `preferRecent(model, conns)`, `reset(provider, model, ids)`; `pausedError{Until, Status}`.
 
-- [ ] Tests with a fake clock: pause after 3 accounts, no pause after a success within 30 seconds, steps 5/10/20/40/60/60, one probe at a time, released probe can be retried, stale success ignored, trial is single-flight.
-- [ ] Implement, run `go test ./internal/handlers/chat -run TestPool`, commit.
+- [x] Tests with a fake clock: pause after 3 accounts, no pause after a success within 30 seconds, steps 5/10/20/40/60/60, one probe at a time, released probe can be retried, stale success ignored, trial is single-flight.
+- [x] Implement, run `go test ./internal/handlers/chat -run TestPool`, commit.
 
 ### Task 2: Wire the pool into every path
 
@@ -40,36 +40,36 @@
 
 **Produces:** `providerAttempt.fail(connID, connData, err) bool` (true: try another account), `Repo.ProviderReadyAt(provider, model) (time.Time, bool)`.
 
-- [ ] Tests, one per row of the fault table, plus: combo skips a paused model, retry prefers the latest success, stable round-robin, no write on a clean success, 429/503 with `Retry-After` in both formats, recovery at first byte.
-- [ ] Implement, run the package, commit.
+- [x] Tests, one per row of the fault table, plus: combo skips a paused model, retry prefers the latest success, stable round-robin, no write on a clean success, 429/503 with `Retry-After` in both formats, recovery at first byte.
+- [x] Implement, run the package, commit.
 
 ### Task 3: Bansos IP limits
 
 **Files:** Create `internal/bansos/iplimit.go`, `iplimit_test.go`; modify `schema.go`, `db/bansos.go`, `db/repos.go`, `models/types.go`, `handlers/router.go`, `frontend/ui/bansos.js`, `tests/frontend_contract.test.mjs`.
 
-- [ ] Tests: per-minute, concurrency released on finish and disconnect, separate IPs, forged header, IPv6 /64, block after 30, both error formats, body unread, gzip unread, upgrade keeps old rows at 0.
-- [ ] Implement, run, commit.
+- [x] Tests: per-minute, concurrency released on finish and disconnect, separate IPs, forged header, IPv6 /64, block after 30, both error formats, body unread, gzip unread, upgrade keeps old rows at 0.
+- [x] Implement, run, commit.
 
 ### Task 4: Database work
 
 **Files:** Modify `db/client.go`, `db/schema.go`, `handlers/chat/usage.go`, `handlers/chat/connections.go`, `db/proxyPools.go`.
 
-- [ ] Tests: pragmas on several simultaneous connections, `idx_uh_ts` dropped and `idx_uh_timestamp` kept, no `usageDaily` write, no detail row for a successful Bansos request, one proxy query per pick.
-- [ ] Implement, run, commit.
+- [x] Tests: pragmas on several simultaneous connections, `idx_uh_ts` dropped and `idx_uh_timestamp` kept, no `usageDaily` write, no detail row for a successful Bansos request, one proxy query per pick.
+- [x] Implement, run, commit.
 
 ### Task 5: Background image out of `/api/settings`
 
 **Files:** Modify `handlers/admin/admin.go`, `handlers/router.go`, `frontend/app.js`.
 
-- [ ] Tests: GET omits the image, PUT without it keeps it, PUT with it replaces it, image endpoint sends an ETag and answers 304.
-- [ ] Implement, run, commit.
+- [x] Tests: GET omits the image, PUT without it keeps it, PUT with it replaces it, image endpoint sends an ETag and answers 304.
+- [x] Implement, run, commit.
 
 ### Task 6: Dashboard status
 
 **Files:** Modify `handlers/admin/connections.go`, `handlers/router.go`, `frontend/app.js`, CSS. Screenshots on desktop and mobile.
 
-- [ ] Show status, last success, and rest time per account; show pauses with "Try now"; manual reset returns accounts to New.
+- [x] Show status, last success, and rest time per account; show pauses with "Try now"; manual reset returns accounts to New.
 
 ### Task 7: Release
 
-- [ ] Docs, CHANGELOG, every CI check, the load tests in the spec, push, VPS install, nginx, row counts.
+- [x] Docs, CHANGELOG, every CI check, the load tests in the spec, push, VPS install, nginx, row counts.

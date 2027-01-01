@@ -94,6 +94,7 @@ func setupRoutesWithHandlers(r interface {
 	r.Post("/api/providers/{id}/connections/bulk-delete", adminH.HandleBulkDeleteProviderConnections)
 	r.Get("/api/providers/{id}/connections", adminH.HandleListConnections)
 	r.Post("/api/providers/{id}/connections/actions", adminH.HandleConnectionAction)
+	r.Post("/api/providers/{id}/pauses/retry", adminH.HandleRetryPause)
 	r.Get("/api/combos", adminH.HandleGetCombos)
 	r.Post("/api/combos", adminH.HandleCreateCombo)
 	r.Put("/api/combos/{id}", adminH.HandleUpdateCombo)
@@ -273,6 +274,7 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *admin
 				handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
+			chatH.ResetPool(provider, model)
 			w.Header().Set(constants.HeaderContentType, constants.ContentTypeJSON)
 			json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 		})

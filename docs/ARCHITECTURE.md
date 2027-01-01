@@ -121,6 +121,7 @@ sequenceDiagram
 
 ### 3.2. `internal/proxy` & `internal/translator`
 - **Zero-Allocation Stream Translators:** Menerjemahkan event SSE antara OpenAI format dan Claude format secara streaming tanpa buffering penuh memori.
+- **Smart pool (`internal/handlers/chat/pool.go`, `pool_attempt.go`):** Menyimpan status tiap akun per model dan jeda tiap provider + model di memori. Request langsung, combo, dan fusion memakai aturan yang sama: siapa yang salah, akun mana berikutnya, dan kapan berhenti mengirim. Cooldown tetap di SQLite.
 - **StallReader Wrapper:** Memonitor setiap chunk upstream dengan timeout 6 menit. Jika koneksi macet, StallReader menutup koneksi dengan aman dan memicu fallback.
 - **Multi-Panel Fusion Engine:** Mengirim request paralel ke $N$ model panel, mengumpulkan respons berdasarkan batas toleransi waktu (*straggler grace*), dan mengirim hasil ke model *Judge* untuk sintesis.
 
