@@ -233,6 +233,9 @@ Production topology:
 
 ---
 
+### 3.10.1. Dashboard model access
+`POST /api/admin/ai-token` returns `token`, `expiresAt`, and `baseUrl`. The dashboard uses them for `/models` and `/v1/chat/completions`. The token lasts 30 minutes, ends with the session, and is refused on admin routes. At `panel.<domain>`, `baseUrl` is `https://api.<domain>`, which accepts that panel as a browser origin. With any other host name `baseUrl` is empty and the dashboard uses its own address.
+
 ### 3.11. MCP (`/mcp`)
 `POST /mcp` takes one JSON-RPC message (MCP Streamable HTTP, versions `2025-03-26` and `2025-06-18`) and answers with plain JSON. There are no sessions and no event stream: `GET` and `DELETE` return `405`. Send `Authorization: Bearer zymcp_...`. Requests with an `Origin` header are refused, and a key may make 120 calls per minute. Keys have 256 random bits and only their SHA-256 hash is stored. Ten wrong keys block an address for 15 minutes with `429`.
 

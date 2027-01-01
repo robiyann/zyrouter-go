@@ -31,7 +31,7 @@ func BrowserOriginAllowed(r *http.Request) bool {
 		}
 	}
 	requestOrigin := strings.ToLower(parsed.Scheme + "://" + parsed.Host)
-	if _, ok := allowed[requestOrigin]; ok {
+	if _, ok := allowed[requestOrigin]; ok || isOwnPanel(r, requestOrigin) {
 		return true
 	}
 	return strings.EqualFold(parsed.Host, r.Host) && strings.EqualFold(parsed.Scheme, forwardedScheme(r))

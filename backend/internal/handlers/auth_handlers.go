@@ -281,3 +281,19 @@ func HandleAuthChangePassword(repo *db.Repo) http.HandlerFunc {
 		handlerutil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok", "message": "Password updated successfully"})
 	}
 }
+
+// HandleCreateAIToken gives the dashboard a token and the address for its model
+// requests.
+func HandleCreateAIToken(w http.ResponseWriter, r *http.Request) {
+	session := ""
+	if key := middleware.GetAuthenticatedApiKey(r); key != nil && key.ID == "session-admin" {
+		session = key.Key
+	}
+	token, expires, err := auth.CreateAIToken(session, time.Now())
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to create a token")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"token": token, "expiresAt": expires, "baseUrl": middleware.APIBaseURL(r)})
+}

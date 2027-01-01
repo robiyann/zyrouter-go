@@ -20,6 +20,7 @@ func CORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
 		_, isAllowed := allowed[strings.ToLower(origin)]
+		isAllowed = isAllowed || isOwnPanel(r, origin)
 		if origin != "" && isAllowed {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Add("Vary", "Origin")

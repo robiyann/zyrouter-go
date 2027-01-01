@@ -41,7 +41,7 @@ func auditMetadataFromContext(ctx context.Context) auditRequestMetadata {
 		ClientSource: middleware.GetClientSourceFromContext(ctx),
 		BansosID:     key.BansosID,
 	}
-	if key.ID == "session-admin" {
+	if key.ID == "session-admin" || key.ID == "session-labs" {
 		metadata.ClientIdentity = "Dashboard Admin"
 		if metadata.ClientUser == "" {
 			metadata.ClientUser = "Admin"

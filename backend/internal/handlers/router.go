@@ -273,6 +273,7 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *admin
 		r.Put("/api/admin/bansos/{id}", adminH.HandleUpdateBansos)
 		r.Delete("/api/admin/bansos/{id}", adminH.HandleDeleteBansos)
 		r.Post("/api/admin/bansos/{id}/rotate", adminH.HandleRotateBansosKey)
+		r.Post("/api/admin/ai-token", HandleCreateAIToken)
 		r.Get("/api/admin/mcp-keys", adminH.HandleListMcpKeys)
 		r.Post("/api/admin/mcp-keys", adminH.HandleCreateMcpKey)
 		r.Delete("/api/admin/mcp-keys/{id}", adminH.HandleDeleteMcpKey)

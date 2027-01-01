@@ -117,6 +117,30 @@ async function fetchThroughProxy(url, options) {
   }
 }
 
+// Model requests go to the API address like those of every other client, with a
+// short-lived token that opens nothing else.
+let aiAccess = null;
+async function fetchAI(path, options = {}) {
+  for (let attempt = 0; ; attempt += 1) {
+    if (!aiAccess || Date.parse(aiAccess.expiresAt) - Date.now() < 60000) {
+      aiAccess = await request('/api/admin/ai-token', { method: 'POST' });
+    }
+    const response = await fetchThroughProxy(`${aiAccess.baseUrl || apiBase}${path}`, {
+      ...options,
+      headers: { ...(options.headers || {}), Authorization: `Bearer ${aiAccess.token}` },
+      credentials: 'omit'
+    });
+    if (response.status !== 401 || attempt) return response;
+    aiAccess = null; // the router restarted or the session changed
+  }
+}
+
+async function fetchAIModels() {
+  const response = await fetchAI('/models');
+  if (!response.ok) throw new Error(`Could not load the models (HTTP ${response.status})`);
+  return response.json();
+}
+
 const request = (path, options = {}) => fetchThroughProxy(`${apiBase}${path}`, {
   ...options,
   headers: { ...getHeaders(), ...(options.headers || {}) },
@@ -8974,10 +8998,9 @@ function bindModelLabs(payload = {}) {
   };
 
   const streamCompletion = async (messages, onDelta, signal, modelID = labsSelectedModel) => {
-    const response = await fetch(`${apiBase}/v1/chat/completions`, {
+    const response = await fetchAI('/v1/chat/completions', {
       method: 'POST',
-      headers: { ...getHeaders(), 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
       signal,
       body: JSON.stringify({ model: modelID, messages, stream: true })
     });
@@ -10915,7 +10938,7 @@ async function renderView(name, options = {}) {
         },
         labs: async () => {
           const [models, aliases] = await Promise.all([
-            request('/models'),
+            fetchAIModels(),
             request('/api/model-aliases').catch(() => ({ records: [], aliases: {} }))
           ]);
           return { models: models.data || [], aliases: aliases.records || [] };
@@ -12406,7 +12429,7 @@ function openCreateComboModal(comboId = null) {
   Promise.all([
     request('/api/combos').catch(() => ({ combos: [] })),
     request('/api/providers?summary=1&includeConnections=0').catch(() => ({ providerStats: {} })),
-    request('/models').catch(() => ({ data: [] })),
+    fetchAIModels().catch(() => ({ data: [] })),
     request('/api/model-aliases').catch(() => ({ aliases: {} })),
     fetchProviderNodes().catch(() => ({ nodes: [] }))
   ]).then(([comboPayload, provPayload, modelPayload, aliasPayload, nodesPayload]) => {

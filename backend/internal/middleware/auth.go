@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"zyrouter/backend/internal/auth"
 	"zyrouter/backend/internal/authlog"
@@ -158,6 +159,17 @@ func RequireApiKey(repo *db.Repo) func(http.Handler) http.Handler {
 				ctx := context.WithValue(r.Context(), ApiKeyContextKey, adminKey)
 				ctx = context.WithValue(ctx, ClientIPContextKey, requestClientIP(r))
 				ctx = context.WithValue(ctx, ClientSourceContextKey, detectClientSource(r, "Dashboard"))
+				next.ServeHTTP(w, r.WithContext(ctx))
+				return
+			}
+
+			if auth.ValidateAIToken(tokenString, time.Now()) {
+				// Not an administrator credential: it opens the model routes only.
+				name, tier := "Dashboard Labs", "administrator"
+				key := &models.APIKey{ID: "session-labs", Name: &name, Key: "dashboard-labs", IsActive: 1, AccountTypeID: &tier}
+				ctx := context.WithValue(r.Context(), ApiKeyContextKey, key)
+				ctx = context.WithValue(ctx, ClientIPContextKey, requestClientIP(r))
+				ctx = context.WithValue(ctx, ClientSourceContextKey, "Dashboard")
 				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}
