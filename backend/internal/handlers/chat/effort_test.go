@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"zyrouter/backend/internal/providers"
 )
@@ -82,10 +81,28 @@ func TestEffortIsLeftAloneWhenItIsNotTheCause(t *testing.T) {
 	if send() != nil || len(h.EffortRules("bn")) != 0 {
 		t.Error("learned a rule from an unrelated error")
 	}
-	refuse = true
-	h.efforts.cleared = map[effortKey]time.Time{}
-	if send() == nil || calls != 1 {
-		t.Errorf("an effort that worked before is no suspect, got %d calls", calls)
+}
+
+// Some providers refuse an effort only now and then.
+func TestEffortRefusedAfterItWorked(t *testing.T) {
+	calls := 0
+	h, _ := limitedHandler(t, 0, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		raw, _ := io.ReadAll(r.Body)
+		if calls == 2 && bodyEffort(raw) == "medium" {
+			w.WriteHeader(400)
+			io.WriteString(w, `{"error":{"message":"The model provider rejected the request"}}`)
+			return
+		}
+		io.WriteString(w, okAnswer)
+	})
+	for range 3 {
+		if err := h.handleAccountFallback(context.Background(), httptest.NewRecorder(), "bn", "m", "", []byte(`{"model":"m","reasoning_effort":"medium","messages":[]}`), false, false, "/v1/chat/completions"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls != 4 || len(h.EffortRules("bn")) != 1 {
+		t.Errorf("%d calls, rules %+v", calls, h.EffortRules("bn"))
 	}
 }
 

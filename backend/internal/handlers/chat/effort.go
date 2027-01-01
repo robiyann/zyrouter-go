@@ -48,7 +48,6 @@ type effortBook struct {
 	mu      sync.Mutex
 	loaded  bool
 	rules   map[effortKey]EffortRule
-	works   map[effortKey]bool
 	cleared map[effortKey]time.Time
 	votes   map[effortKey]int
 }
@@ -63,7 +62,7 @@ func (h *ChatHandler) openEffortBook() *effortBook {
 	if b.loaded {
 		return b
 	}
-	b.rules, b.works, b.cleared, b.votes = map[effortKey]EffortRule{}, map[effortKey]bool{}, map[effortKey]time.Time{}, map[effortKey]int{}
+	b.rules, b.cleared, b.votes = map[effortKey]EffortRule{}, map[effortKey]time.Time{}, map[effortKey]int{}
 	b.loaded = true
 	if h.Repo == nil {
 		return b
@@ -109,7 +108,8 @@ func (h *ChatHandler) applyEffortRule(provider, model string, body []byte) (out 
 }
 
 // suspectEffort returns the body with another effort, when the one it has may be
-// why the provider refuses it. An effort that already worked is no suspect.
+// why the provider refuses it. That it worked before proves nothing: some
+// providers refuse an effort only on part of their servers.
 func (h *ChatHandler) suspectEffort(provider, model string, body []byte) (out []byte, from, to string, ok bool) {
 	from = bodyEffort(body)
 	if to = effortGuess[from]; to == "" {
@@ -118,7 +118,7 @@ func (h *ChatHandler) suspectEffort(provider, model string, body []byte) (out []
 	h.efforts.mu.Lock()
 	defer h.efforts.mu.Unlock()
 	b, key := h.openEffortBook(), effortKey{provider, model, from}
-	if _, ruled := b.rule(provider, model, from); ruled || b.works[key] || time.Now().Before(b.cleared[key]) {
+	if _, ruled := b.rule(provider, model, from); ruled || time.Now().Before(b.cleared[key]) {
 		return nil, "", "", false
 	}
 	return withEffort(body, to), from, to, true
@@ -174,15 +174,6 @@ func (h *ChatHandler) saveEffortRule(key effortKey, rule EffortRule) error {
 		return err
 	}
 	return h.Repo.SetKV(effortScope, key.String(), string(raw))
-}
-
-func (h *ChatHandler) effortWorked(provider, model, effort string) {
-	if effort == "" {
-		return
-	}
-	h.efforts.mu.Lock()
-	h.openEffortBook().works[effortKey{provider, model, effort}] = true
-	h.efforts.mu.Unlock()
 }
 
 // clearEffort notes that the effort was not why the request was refused.

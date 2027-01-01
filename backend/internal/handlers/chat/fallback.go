@@ -486,7 +486,7 @@ func (h *ChatHandler) tryForwardWithConnection(
 			w.Header().Set(effortHeader, from+" -> "+to)
 			again := forward(fixed)
 			if again == nil {
-				pipedBody, fwdErr, newEffort = fixed, nil, to
+				pipedBody, fwdErr = fixed, nil
 				h.learnEffort(provider, model, from, to, votes)
 				break
 			}
@@ -513,9 +513,6 @@ func (h *ChatHandler) tryForwardWithConnection(
 	}
 	if fwdErr == nil {
 		h.rememberRejectedParams(provider, model, rejected)
-		if newEffort == "" {
-			h.effortWorked(provider, model, bodyEffort(pipedBody))
-		}
 	}
 
 	var ue *upstreamError
