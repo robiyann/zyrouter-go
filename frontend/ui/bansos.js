@@ -94,6 +94,9 @@ const BANSOS_STATUS = {
   active: ['Active', 'ok'], paused: ['Paused', 'warn'], expired: ['Time is up', 'off'], exhausted: ['Used up', 'off']
 };
 
+// Visitors use the API address, not the dashboard: panel.example.com has its
+// API at api.example.com.
+const defaultBansosAddress = () => window.location.origin.replace('//panel.', '//api.');
 const bansosLink = (item) => `${item.publicBaseUrl}/bansos/${item.id}`;
 
 function renderBansos(payload) {
@@ -270,7 +273,7 @@ async function openBansosModal(item, items = []) {
   }
   let saving = false;
   const { backdrop, close } = mountModalBackdrop('bansos-modal-overlay',
-    bansosForm(item, accountTypes, items[0]?.publicBaseUrl || window.location.origin), () => !saving);
+    bansosForm(item, accountTypes, items[0]?.publicBaseUrl || defaultBansosAddress()), () => !saving);
   const form = backdrop.querySelector('form');
   const field = (name) => form.elements.namedItem(name);
   form.querySelectorAll('[data-close]').forEach((button) => { button.onclick = () => { if (!saving) close(); }; });
