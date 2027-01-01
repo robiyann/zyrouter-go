@@ -2,8 +2,8 @@
 // app.js and bansos.js when its functions run.
 
 const BAN_TIMES = [['1 hour', 1], ['24 hours', 24], ['7 days', 168], ['Until I lift it', 0]];
-const VISITOR_COLUMNS = [['requests', 'Requests'], ['tokens', 'Tokens'], ['refused', 'Refused'], ['lastAt', 'Last seen']];
-const VISITOR_FILTERS = [['all', 'All'], ['refused', 'Over limit'], ['banned', 'Banned']];
+const VISITOR_COLUMNS = [['requests', 'Success'], ['failed', 'Failed'], ['refused', 'Over limit'], ['tokens', 'Tokens'], ['lastAt', 'Last seen']];
+const VISITOR_FILTERS = [['all', 'All'], ['failed', 'Failed'], ['refused', 'Over limit'], ['banned', 'Banned']];
 
 // Kept while the page is open, so a reload of the view does not reset them.
 const visitorView = { q: '', filter: 'all', sort: 'requests', down: true };
@@ -35,9 +35,9 @@ const looksLikeIP = (text) => /^(\d{1,3}\.){3}\d{1,3}$/.test(text) || (/^[0-9a-f
 // Joins visitors and bans, then applies the search, the filter, and the order.
 function pickVisitors({ visitors = [], bans = [] }, { q, filter, sort, down }) {
   const byIP = new Map(visitors.map((v) => [v.ip, { ...v }]));
-  for (const ban of bans) byIP.set(ban.ip, { ip: ban.ip, requests: 0, tokens: 0, refused: 0, lastAt: '', ...byIP.get(ban.ip), ban });
+  for (const ban of bans) byIP.set(ban.ip, { ip: ban.ip, requests: 0, failed: 0, tokens: 0, refused: 0, lastAt: '', ...byIP.get(ban.ip), ban });
   const all = [...byIP.values()];
-  const tests = { all: () => true, refused: (v) => v.refused > 0, banned: (v) => Boolean(v.ban) };
+  const tests = { all: () => true, failed: (v) => v.failed > 0, refused: (v) => v.refused > 0, banned: (v) => Boolean(v.ban) };
   const text = q.trim().toLowerCase();
   const value = (v) => (sort === 'lastAt' ? Date.parse(v.lastAt) || 0 : v[sort]);
   return {
@@ -57,9 +57,10 @@ function renderVisitorRow(v) {
   return `
     <div class="visitors-row" role="row" data-ip="${escapeHtml(v.ip)}">
       <div class="visitors-ip" role="cell"><code title="${escapeHtml(v.ip)}">${escapeHtml(v.ip)}</code>${note}</div>
-      <span role="cell" data-label="requests">${count(v.requests)}</span>
-      <span role="cell" data-label="tokens">${formatTokenAmount(v.tokens)}</span>
-      <span role="cell" data-label="refused" class="${v.refused ? 'warn' : ''}">${count(v.refused)}</span>
+      <span role="cell" data-label="ok">${count(v.requests)}</span>
+      <span role="cell" data-label="fail" class="${v.failed ? 'bad' : ''}"${v.failed ? ` title="The router tried ${count(v.attempts)} accounts for these requests"` : ''}>${count(v.failed)}</span>
+      <span role="cell" data-label="limit" class="${v.refused ? 'warn' : ''}">${count(v.refused)}</span>
+      <span role="cell" data-label="tok">${formatTokenAmount(v.tokens)}</span>
       <span role="cell" data-label="">${v.lastAt ? visitorAgo(v.lastAt) : 'not seen'}</span>
       <div role="cell" class="visitors-act">${v.ban
         ? `<button type="button" class="dense-btn" data-unban aria-label="Unban ${escapeHtml(v.ip)}">Unban</button>`
@@ -80,13 +81,19 @@ function bindBansosVisitors() {
     filters.innerHTML = VISITOR_FILTERS.map(([key, label]) => `<button type="button" data-filter="${key}" aria-pressed="${visitorView.filter === key}">${label} <span>${counts[key]}</span></button>`).join('');
     head.innerHTML = `<span role="columnheader">IP address</span>${VISITOR_COLUMNS.map(([key, label]) => {
       const on = visitorView.sort === key;
-      const note = key === 'refused' && data.refusedSince ? ` title="Over your limits, so never sent to a provider. Counted since ${new Date(data.refusedSince).toLocaleString()}"` : '';
+      const notes = {
+        requests: 'Requests that got an answer',
+        failed: 'Requests the provider could not answer, after trying several accounts. One request counts once',
+        refused: `Requests the router stopped because of a limit or a ban. They never reached a provider. Counted since ${new Date(data.refusedSince).toLocaleString()}`
+      };
+      const note = notes[key] ? ` title="${escapeHtml(notes[key])}"` : '';
       return `<span role="columnheader" aria-sort="${on ? (visitorView.down ? 'descending' : 'ascending') : 'none'}"><button type="button" data-sort="${key}"${note}>${on ? `<i aria-hidden="true">${visitorView.down ? '↓' : '↑'}</i> ` : ''}${label}</button></span>`;
     }).join('')}<span role="columnheader" aria-label="Action"></span>`;
     sort.value = visitorView.sort;
     let empty = 'Nobody used a bansos in the last 24 hours.';
     if (typed) empty = 'No visitor matches.';
     else if (visitorView.filter === 'banned') empty = 'No address is banned.';
+    else if (visitorView.filter === 'failed') empty = 'No request failed.';
     else if (visitorView.filter === 'refused') empty = 'Nobody went over your limits.';
     rows.innerHTML = list.map(renderVisitorRow).join('') || (looksLikeIP(typed)
       ? `<div class="dense-empty" data-ip="${escapeHtml(typed)}">${escapeHtml(typed)} is not in this list. <button type="button" class="dense-btn" data-ban aria-haspopup="menu" aria-expanded="false">Ban it anyway</button></div>`

@@ -10,7 +10,7 @@
 
 ### 2027-01-01 · New public bansos page
 
-- The Bansos page of the dashboard has a table of visitors with search, filters, and sorting, and can ban an IP address for a time or until you lift it. A banned address gets `403` on every bansos and never reaches a provider. Other API keys from that address keep working.
+- The Bansos page of the dashboard has a table of visitors (requests answered, failed at the provider, and stopped by a limit) with search, filters, and sorting, and can ban an IP address for a time or until you lift it. A banned address gets `403` on every bansos and never reaches a provider. Other API keys from that address keep working.
 - A banned or temporarily blocked visitor waits 10 seconds for each refusal, so retrying in a burst gets them nowhere. These requests are not in the log, the history, or the success rate.
 - The success rate covers the last 100 requests, not 24 hours, so it recovers soon after a problem is over.
 - A bansos created from `panel.<domain>` now suggests `api.<domain>` as its address. Before, visitors were given the dashboard address as the base URL.

@@ -89,3 +89,41 @@ func (r *Repo) BansosUseByIP(since time.Time) ([]BansosUse, error) {
 	}
 	return out, rows.Err()
 }
+
+// BansosFailure counts the requests of one address that no account could answer.
+type BansosFailure struct {
+	IP       string
+	Requests int64
+	Attempts int64 // upstream calls: one request tries several accounts
+	LastAt   time.Time
+}
+
+// BansosFailuresByIP leaves out requests that another account answered later.
+func (r *Repo) BansosFailuresByIP(since time.Time) ([]BansosFailure, error) {
+	from := since.UTC().Format("2006-01-02T15:04:05")
+	rows, err := r.db.Query(`WITH failed AS (
+			SELECT substr(d.id, 1, instr(d.id, '-err-') - 1) AS request, COALESCE(json_extract(d.data, '$.client.ip'), '') AS ip, d.timestamp AS at
+			FROM requestDetails d
+			WHERE d.status = 'error' AND datetime(d.timestamp) >= datetime(?) AND instr(d.id, '-err-') > 1
+			AND json_extract(d.data, '$.client.apiKeyId') IN (SELECT apiKeyId FROM bansos))
+		SELECT ip, COUNT(DISTINCT request), COUNT(*), MAX(at) FROM failed
+		WHERE request NOT IN (
+			SELECT COALESCE(json_extract(h.meta, '$.requestId'), '') FROM bansos b
+			CROSS JOIN usageHistory h INDEXED BY idx_uh_meta_apikey_ts ON json_extract(h.meta, '$.apiKeyId') = b.apiKeyId AND h.timestamp >= ?)
+		GROUP BY ip`, from, from)
+	if err != nil {
+		return nil, fmt.Errorf("bansos failures by address: %w", err)
+	}
+	defer rows.Close()
+	var out []BansosFailure
+	for rows.Next() {
+		var f BansosFailure
+		var at string
+		if err := rows.Scan(&f.IP, &f.Requests, &f.Attempts, &at); err != nil {
+			return nil, fmt.Errorf("bansos failures by address: %w", err)
+		}
+		f.LastAt, _ = time.Parse(time.RFC3339, at)
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}

@@ -198,7 +198,7 @@ assert.match(html, /class="zy-mobile-tabbar"/, 'mobile viewport must expose a fl
   const visitorsSource = await readFile(new URL('../frontend/ui/bansos-visitors.js', import.meta.url), 'utf8');
   const { pick, isIP } = new Function(`${visitorsSource}; return { pick: pickVisitors, isIP: looksLikeIP };`)();
   const data = {
-    visitors: [{ ip: '1.1.1.1', requests: 5, tokens: 10, refused: 0, lastAt: '2027-01-01T10:00:00Z' }, { ip: '2.2.2.2', requests: 1, tokens: 90, refused: 4, lastAt: '2027-01-01T11:00:00Z' }],
+    visitors: [{ ip: '1.1.1.1', requests: 5, tokens: 10, refused: 0, failed: 3, lastAt: '2027-01-01T10:00:00Z' }, { ip: '2.2.2.2', requests: 1, tokens: 90, refused: 4, lastAt: '2027-01-01T11:00:00Z' }],
     bans: [{ ip: '2.2.2.2', reason: 'Spam' }, { ip: '3.3.3.3' }]
   };
   const ips = (view) => pick(data, { q: '', filter: 'all', sort: 'requests', down: true, ...view }).rows.map((v) => v.ip).join();
@@ -207,6 +207,7 @@ assert.match(html, /class="zy-mobile-tabbar"/, 'mobile viewport must expose a fl
   assert.equal(ips({ sort: 'lastAt', down: false }), '3.3.3.3,1.1.1.1,2.2.2.2');
   assert.equal(ips({ filter: 'banned' }), '2.2.2.2,3.3.3.3');
   assert.equal(ips({ filter: 'refused' }), '2.2.2.2');
+  assert.equal(ips({ filter: 'failed' }), '1.1.1.1');
   assert.equal(ips({ q: 'spam' }), '2.2.2.2');
   assert.ok(isIP('203.0.113.7') && isIP('2001:db8::1') && !isIP('203.0') && !isIP('abc'));
   assert.match(html, /data-view="bansos"/, 'mobile navigation must reach the bansos view');

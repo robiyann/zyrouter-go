@@ -94,7 +94,7 @@ Cline access tokens are normalized with the upstream-required `workos:` prefix a
 - `POST /api/admin/bansos/{id}/rotate` — Ganti key.
 - `DELETE /api/admin/bansos/{id}` — Hapus halaman dan key-nya.
 - Publik tanpa login: `GET /bansos/{id}` (halaman yang sama untuk semua bansos), `/bansos/{id}/data` (isi lengkap, key hanya ada saat aktif), `/bansos/{id}/live` (angka saja, dipanggil tiap 15 detik).
-- `GET /api/admin/bansos-visitors` — 500 IP paling aktif dalam 24 jam (`requests` yang dijawab, `tokens`, `refused`, `lastAt`) dan semua `bans`. `refused` dihitung sejak `refusedSince` karena disimpan di memori. Satu jaringan IPv6 /64 dihitung sebagai satu alamat.
+- `GET /api/admin/bansos-visitors` — 500 IP paling aktif dalam 24 jam (`requests` yang dijawab, `failed` yang gagal di semua akun, `attempts` jumlah panggilan ke provider untuk yang gagal, `tokens`, `refused` yang dihentikan limit atau ban, `lastAt`) dan semua `bans`. `refused` dihitung sejak `refusedSince` karena disimpan di memori. Satu jaringan IPv6 /64 dihitung sebagai satu alamat.
 - `POST /api/admin/bansos-bans` — `{"ip","hours","reason"}` memblokir IP dari semua bansos dengan `403`. `hours` 0 berarti sampai dicabut, paling lama 8760. `DELETE /api/admin/bansos-bans?ip=` mencabutnya.
 - `GET /bansos/{id}/stats` — Statistik 24 jam untuk halaman publik, disimpan 30 detik: `hours` (24 angka, yang terakhir masih berjalan), `requests`, `success` (persen dari `successOf` request terakhir, paling banyak 100), `firstMs`, `speed`, `people`, `models` (`state`: `good`, `shaky`, `bad`, atau kosong), serta total `input`, `output`, `cache`. Bansos yang tutup menjawab `{}`.
 

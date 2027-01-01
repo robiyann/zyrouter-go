@@ -43,7 +43,9 @@ func (h *AdminHandler) applyBans(now time.Time) ([]db.BansosBan, error) {
 
 type bansosVisitor struct {
 	IP       string    `json:"ip"`
-	Requests int64     `json:"requests"`
+	Requests int64     `json:"requests"` // answered
+	Failed   int64     `json:"failed"`   // no account could answer
+	Attempts int64     `json:"attempts"` // upstream calls made for the failed ones
 	Tokens   int64     `json:"tokens"`
 	Refused  int       `json:"refused"`
 	LastAt   time.Time `json:"lastAt"`
@@ -60,6 +62,11 @@ func (h *AdminHandler) HandleBansosVisitors(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	uses, err := h.repo.BansosUseByIP(now.Add(-24 * time.Hour))
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	failures, err := h.repo.BansosFailuresByIP(now.Add(-24 * time.Hour))
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -86,6 +93,12 @@ func (h *AdminHandler) HandleBansosVisitors(w http.ResponseWriter, r *http.Reque
 			v.Tokens += u.Tokens
 		}
 	}
+	for _, f := range failures {
+		if v := get(f.IP, f.LastAt); v != nil {
+			v.Failed += f.Requests
+			v.Attempts += f.Attempts
+		}
+	}
 	out := map[string]any{"bans": bans}
 	if h.bansosLimiter != nil {
 		refused, since := h.bansosLimiter.Refused()
@@ -101,7 +114,7 @@ func (h *AdminHandler) HandleBansosVisitors(w http.ResponseWriter, r *http.Reque
 		list = append(list, v)
 	}
 	sort.Slice(list, func(i, j int) bool {
-		a, b := list[i].Requests+int64(list[i].Refused), list[j].Requests+int64(list[j].Refused)
+		a, b := list[i].Requests+list[i].Failed+int64(list[i].Refused), list[j].Requests+list[j].Failed+int64(list[j].Refused)
 		return a > b || a == b && list[i].IP < list[j].IP
 	})
 	out["total"] = len(list)

@@ -33,6 +33,15 @@ func TestBanAnAddressFromTheDashboard(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// req_a failed on two accounts; req_b failed once and then worked.
+	for _, id := range []string{"req_a-err-1", "req_a-err-2", "req_b-err-1"} {
+		if err := f.repo.InsertRequestDetail(id, "p", "m", "c", "error", `{"client":{"ip":"198.51.100.7","apiKeyId":"`+b.APIKeyID+`"}}`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.repo.RawDB().Exec(`UPDATE usageHistory SET meta = json_set(meta, '$.requestId', 'req_b') WHERE id = (SELECT MIN(id) FROM usageHistory)`); err != nil {
+		t.Fatal(err)
+	}
 	session := auth.CreateSession()
 	router := f.router
 	do := func(method, path, token, ip, body string) *httptest.ResponseRecorder {
@@ -53,6 +62,7 @@ func TestBanAnAddressFromTheDashboard(t *testing.T) {
 			IP               string
 			Requests, Tokens int
 			Refused          int
+			Failed, Attempts int
 		}
 		Bans []db.BansosBan
 	}
@@ -67,6 +77,9 @@ func TestBanAnAddressFromTheDashboard(t *testing.T) {
 	list()
 	if len(got.Visitors) != 2 || got.Visitors[0].Requests != 2 || got.Visitors[0].Tokens != 30 || got.Visitors[1].Requests != 2 {
 		t.Fatalf("an IPv6 /64 counts as one and local addresses are left out: %+v", got.Visitors)
+	}
+	if v := got.Visitors[0]; v.IP != "198.51.100.7" || v.Failed != 1 || v.Attempts != 2 {
+		t.Fatalf("a request counts once, and only when no account answered: %+v", v)
 	}
 	if visit() != 200 {
 		t.Fatal("the visitor is refused before the ban")
