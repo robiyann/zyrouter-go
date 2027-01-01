@@ -11,6 +11,7 @@
 ### 2027-01-01 · New public bansos page
 
 - A bansos created from `panel.<domain>` now suggests `api.<domain>` as its address. Before, visitors were given the dashboard address as the base URL.
+- The nginx example serves AI requests on the API host only. On the panel host an API key gets `403` with the right address, and only a signed-in dashboard may use those routes.
 - The page has its own icon, a water drop, in the browser tab and on a phone home screen.
 - The remaining tokens stand in the middle of the first screen. The drop now falls in the exact centre at every size and breaks into a crown, droplets, and ripples. Before, the droplets were removed in the same frame they appeared.
 - Visitors see the success rate, requests per hour for 24 hours, time to the first token, speed, the approximate number of people, and for each model its condition, speed, and share. "Salin API key" is on the first screen.
