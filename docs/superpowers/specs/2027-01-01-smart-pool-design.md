@@ -1,6 +1,6 @@
 # Smart pool, batas IP Bansos, dan buang kerja sia-sia
 
-Status: menunggu persetujuan pemilik
+Status: disetujui 2027-01-01
 Tanggal: 2027-01-01
 Urutan kerja: dokumen ini, lalu [tampilan Bansos](2027-01-01-bansos-air-di-tengah-design.md), lalu [Smart AI](2027-01-01-smart-ai-design.md).
 
