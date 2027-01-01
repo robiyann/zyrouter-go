@@ -33,9 +33,6 @@ func (h *ChatHandler) getBestConnection(provider string, connectionID string, ex
 	if !providers.IsProviderEnabled(provider) {
 		return nil, nil, fmt.Errorf("provider %q is disabled by ENABLED_PROVIDERS", provider)
 	}
-	if model != "" && !h.Repo.IsProviderAvailable(provider, model) {
-		log.Warn("health", "unhealthy provider", "provider", provider, "model", model)
-	}
 
 	var conn *models.ProviderConnection
 	var err error
@@ -121,6 +118,13 @@ func (h *ChatHandler) selectOrderedConnections(provider string, excludeIDs []str
 	}
 	if len(available) == 0 {
 		return nil, nil, nil, fmt.Errorf("no available connections for provider: %s (all excluded)", provider)
+	}
+
+	if len(excludeIDs) > 0 {
+		// A retry goes to the account that worked most recently and must not
+		// use up a turn of the rotation.
+		h.pool.preferRecent(model, available)
+		return h.orderByLoad(available, h.accountConcurrencyLimit(provider), false), nil, nil, nil
 	}
 
 	if strat, ok := h.getProviderStrategy(provider); ok && strat.FallbackStrategy != nil && *strat.FallbackStrategy == "round-robin" && len(available) > 1 {

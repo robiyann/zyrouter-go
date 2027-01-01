@@ -73,12 +73,15 @@ func (r *Repo) IsConnectionModelLocked(connID, model string) (bool, error) {
 
 // UnlockConnectionModel removes a per-connection model lock by setting
 // modelLock_<model> to null and resetting backoffLevel to 0.
-// Matches Next.js clearAccountError behavior.
+// Matches Next.js clearAccountError behavior. Nothing is written when there is
+// nothing to clear.
 func (r *Repo) UnlockConnectionModel(connID, model string) error {
 	now := time.Now().UTC().Format(time.RFC3339)
+	key := modelLockDataKey(model)
 	_, err := r.db.Exec(
-		`UPDATE providerConnections SET data = json_set(data, ?, json('null'), '$.backoffLevel', 0), updatedAt = ? WHERE id = ?`,
-		modelLockDataKey(model), now, connID,
+		`UPDATE providerConnections SET data = json_set(data, ?, json('null'), '$.backoffLevel', 0), updatedAt = ?
+		 WHERE id = ? AND json_valid(data) AND (json_extract(data, ?) IS NOT NULL OR COALESCE(json_extract(data, '$.backoffLevel'), 0) <> 0)`,
+		key, now, connID, key,
 	)
 	if err != nil {
 		return fmt.Errorf("unlock connection model %s/%s: %w", connID, model, err)
@@ -113,22 +116,27 @@ func (r *Repo) GetConnectionBackoffLevel(connID string) int {
 // re-reading it from SQLite per connection cost a query and a full-blob
 // unmarshal to learn something the request already had.
 func ConnectionModelLockedData(rawData, model string) bool {
+	return !ModelLockedUntil(rawData, model).IsZero()
+}
+
+// ModelLockedUntil returns the end of an active cooldown, or the zero time.
+func ModelLockedUntil(rawData, model string) time.Time {
 	if model == "" {
-		return false
+		return time.Time{}
 	}
 	var raw map[string]any
 	if err := json.Unmarshal([]byte(rawData), &raw); err != nil {
-		return false // malformed data — treat as unlocked
+		return time.Time{} // malformed data — treat as unlocked
 	}
 	str, ok := raw[modelLockPrefix+model].(string)
 	if !ok || str == "" {
-		return false
+		return time.Time{}
 	}
 	t, err := time.Parse(time.RFC3339, str)
-	if err != nil {
-		return false
+	if err != nil || !time.Now().Before(t) {
+		return time.Time{}
 	}
-	return time.Now().UTC().Before(t)
+	return t
 }
 
 // IsProviderAvailable returns true if at least one active connection for the
@@ -144,15 +152,22 @@ func ConnectionModelLockedData(rawData, model string) bool {
 // are parsed in Go — not json_extract — so a malformed blob stays "unlocked"
 // exactly as before instead of becoming a SQL error.
 func (r *Repo) IsProviderAvailable(provider, model string) bool {
+	_, ok := r.ProviderReadyAt(provider, model)
+	return ok
+}
+
+// ProviderReadyAt is IsProviderAvailable plus the time at which the first
+// account finishes its cooldown when none is available.
+func (r *Repo) ProviderReadyAt(provider, model string) (readyAt time.Time, available bool) {
 	if provider == "" {
-		return true
+		return time.Time{}, true
 	}
 	rows, err := r.db.Query(
 		`SELECT data FROM providerConnections WHERE provider = ? AND isActive = 1`,
 		provider,
 	)
 	if err != nil {
-		return true // fail open, as before
+		return time.Time{}, true // fail open, as before
 	}
 	defer func() { _ = rows.Close() }()
 
@@ -161,16 +176,20 @@ func (r *Repo) IsProviderAvailable(provider, model string) bool {
 		rowsSeen = true
 		var rawData string
 		if err := rows.Scan(&rawData); err != nil {
-			return true // fail open on scan trouble, as before
+			return time.Time{}, true // fail open on scan trouble, as before
 		}
-		if !ConnectionModelLockedData(rawData, model) {
-			return true // one unlocked connection is all the answer needs
+		until := ModelLockedUntil(rawData, model)
+		if until.IsZero() {
+			return time.Time{}, true // one unlocked connection is all the answer needs
+		}
+		if readyAt.IsZero() || until.Before(readyAt) {
+			readyAt = until
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return true
+		return time.Time{}, true
 	}
-	return !rowsSeen
+	return readyAt, !rowsSeen
 }
 
 // ResetProviderHealth clears modelLock_* fields on connections, matching

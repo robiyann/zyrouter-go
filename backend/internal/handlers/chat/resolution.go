@@ -516,21 +516,15 @@ func (h *ChatHandler) resolveComboName(name string) (*ModelInfo, error) {
 }
 
 // resolvePrefixProvider checks if a provider name is a providerNode prefix.
-// If so, it finds the matching connection and returns a pinned ModelInfo.
+// If so, it returns that node; the account is chosen when the request is sent.
 func (h *ChatHandler) resolvePrefixProvider(prefix string, model string) *ModelInfo {
 	node, _, err := h.Repo.GetProviderNodeByPrefix(prefix)
 	if err != nil || node == nil {
 		return nil
 	}
 
-	conn, _, err := h.getBestConnection(node.ID, "", nil, model)
-	if err != nil || conn == nil {
+	if n, err := h.Repo.CountConnections(db.ConnectionFilter{Provider: node.ID, Status: "active"}); err != nil || n == 0 {
 		return nil
 	}
-
-	return &ModelInfo{
-		Provider:     node.ID,
-		Model:        model,
-		ConnectionID: conn.ID,
-	}
+	return &ModelInfo{Provider: node.ID, Model: model}
 }

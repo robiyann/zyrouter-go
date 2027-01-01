@@ -210,7 +210,7 @@ func setupRoutesWithHandlers(r interface {
 // It returns the admin handler so the caller can start its background work.
 func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *admin.AdminHandler {
 	r.Use(middleware.CORS)
-	r.Use(middleware.DecompressRequest(middleware.DefaultMaxBodySize))
+	decompress := middleware.DecompressRequest(middleware.DefaultMaxBodySize)
 
 	chatH := chat.NewChatHandler(repo, ts)
 	adminH := admin.NewAdminHandler(repo)
@@ -230,7 +230,7 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *admin
 		}
 	})
 
-	r.Post("/api/auth/login", HandleAuthLogin(repo))
+	r.With(decompress).Post("/api/auth/login", HandleAuthLogin(repo))
 	logoutHandler := middleware.RequireBrowserCSRF(HandleAuthLogout())
 	r.Post("/api/auth/logout", logoutHandler.ServeHTTP)
 	r.Get("/api/auth/status", HandleAuthStatus(repo))
@@ -248,6 +248,9 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *admin
 	r.Group(func(r chi.Router) {
 		r.Use(middleware.RequireAdminAccess(repo))
 		r.Use(middleware.RequireBrowserCSRF)
+		// Before decompress, which reads the body.
+		r.Use(middleware.NewBansosLimiter().Limit)
+		r.Use(decompress)
 		r.Post("/api/auth/change-password", HandleAuthChangePassword(repo))
 		r.Get("/api/admin/account-types", adminH.HandleGetAccountTypes)
 		r.Post("/api/admin/account-types", adminH.HandleUpsertAccountType)

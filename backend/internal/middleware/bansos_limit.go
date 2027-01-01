@@ -1,0 +1,148 @@
+package middleware
+
+import (
+	"fmt"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"zyrouter/backend/internal/handlerutil"
+	"zyrouter/backend/internal/models"
+)
+
+const (
+	bansosRejectLimit = 30
+	bansosBlockTime   = 10 * time.Minute
+)
+
+// BansosLimiter limits each visitor of a public bansos key by IP address.
+// Counters live in memory and start empty after a restart.
+type BansosLimiter struct {
+	mu       sync.Mutex
+	clock    func() time.Time
+	visitors map[visitorKey]*visitor
+	swept    time.Time
+}
+
+type visitorKey struct{ bansos, ip string }
+
+type visitor struct {
+	started  []time.Time // accepted requests of the last minute
+	rejected []time.Time // refused requests of the last minute
+	active   int
+	blocked  time.Time
+}
+
+func NewBansosLimiter() *BansosLimiter {
+	return &BansosLimiter{clock: time.Now, visitors: make(map[visitorKey]*visitor)}
+}
+
+// Limit refuses a request before its body is read. Other keys pass untouched.
+func (l *BansosLimiter) Limit(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := GetAuthenticatedApiKey(r)
+		if key == nil || key.BansosID == "" || r.Method != http.MethodPost || strings.HasSuffix(r.URL.Path, "/count_tokens") ||
+			(key.BansosIPPerMinute <= 0 && key.BansosIPConcurrent <= 0) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		release, wait, message := l.enter(key, limitIP(r))
+		if release == nil {
+			seconds := max(1, int((wait+time.Second-1)/time.Second))
+			w.Header().Set("Retry-After", strconv.Itoa(seconds))
+			write := handlerutil.WriteJSONError
+			if strings.HasSuffix(r.URL.Path, "/messages") {
+				write = handlerutil.WriteAnthropicJSONError
+			}
+			write(w, http.StatusTooManyRequests, fmt.Sprintf("%s Try again in %d seconds.", message, seconds))
+			return
+		}
+		defer release()
+		next.ServeHTTP(w, r)
+	})
+}
+
+// enter counts a request, or says why not and how long to wait.
+func (l *BansosLimiter) enter(key *models.APIKey, ip string) (release func(), wait time.Duration, message string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.clock()
+	l.sweep(now)
+	id := visitorKey{key.BansosID, ip}
+	v := l.visitors[id]
+	if v == nil {
+		v = &visitor{}
+		l.visitors[id] = v
+	}
+	if now.Before(v.blocked) {
+		return nil, v.blocked.Sub(now), "Your IP address sent too many requests over the limit and is blocked for a while."
+	}
+	v.started, v.rejected = lastMinute(v.started, now), lastMinute(v.rejected, now)
+	switch {
+	case key.BansosIPPerMinute > 0 && len(v.started) >= key.BansosIPPerMinute:
+		// The newest requests over the limit decide when a place is free, also
+		// after the limit was lowered.
+		oldest := v.started[len(v.started)-key.BansosIPPerMinute]
+		wait = oldest.Add(time.Minute).Sub(now)
+		message = fmt.Sprintf("Your IP address reached the limit of %d requests per minute.", key.BansosIPPerMinute)
+	case key.BansosIPConcurrent > 0 && v.active >= key.BansosIPConcurrent:
+		wait = 5 * time.Second
+		message = fmt.Sprintf("Your IP address already has %d requests running, which is the limit.", v.active)
+	default:
+		v.started = append(v.started, now)
+		v.active++
+		return func() {
+			l.mu.Lock()
+			v.active--
+			l.mu.Unlock()
+		}, 0, ""
+	}
+	if v.rejected = append(v.rejected, now); len(v.rejected) >= bansosRejectLimit {
+		v.blocked, v.rejected = now.Add(bansosBlockTime), nil
+	}
+	return nil, wait, message
+}
+
+func lastMinute(times []time.Time, now time.Time) []time.Time {
+	i := 0
+	for i < len(times) && now.Sub(times[i]) >= time.Minute {
+		i++
+	}
+	return times[i:]
+}
+
+// sweep forgets visitors that have nothing left to count.
+func (l *BansosLimiter) sweep(now time.Time) {
+	if now.Sub(l.swept) < time.Minute {
+		return
+	}
+	l.swept = now
+	for id, v := range l.visitors {
+		if v.active == 0 && !now.Before(v.blocked) && len(lastMinute(v.started, now)) == 0 && len(lastMinute(v.rejected, now)) == 0 {
+			delete(l.visitors, id)
+		}
+	}
+}
+
+// limitIP is the address a limit counts against. Our nginx always writes
+// X-Real-IP itself, while it passes on a CF-Connecting-IP that the client may
+// have made up. An IPv6 user owns a whole /64, so that counts as one address.
+func limitIP(r *http.Request) string {
+	address := RequestClientIP(r)
+	if r.Header.Get("X-9r-Via-Proxy") != "" && IsTrustedProxy(r.RemoteAddr) {
+		if real := strings.TrimSpace(r.Header.Get("X-Real-IP")); net.ParseIP(real) != nil {
+			address = real
+		}
+	}
+	ip := net.ParseIP(address)
+	if ip == nil {
+		return address
+	}
+	if v4 := ip.To4(); v4 != nil {
+		return v4.String()
+	}
+	return ip.Mask(net.CIDRMask(64, 128)).String()
+}

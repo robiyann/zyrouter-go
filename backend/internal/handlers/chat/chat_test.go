@@ -744,9 +744,9 @@ func TestHandleChatCompletions_AccountFallback_429(t *testing.T) {
 
 	handler.HandleChatCompletions(rec, req)
 
-	// All accounts exhausted, should return a sanitized gateway error.
-	if rec.Code != http.StatusBadGateway {
-		t.Errorf("expected 502 after all accounts exhausted, got %d", rec.Code)
+	// All accounts exhausted: the client learns when to come back.
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Errorf("expected 429 with Retry-After after all accounts exhausted, got %d", rec.Code)
 	}
 	if strings.Contains(rec.Body.String(), "rate limited") {
 		t.Errorf("provider rate-limit message leaked to client: %s", rec.Body.String())
@@ -1056,8 +1056,8 @@ func TestResolveModel_PrefixProvider(t *testing.T) {
 	if info.Model != "claude-sonnet-4.5" {
 		t.Errorf("expected model 'claude-sonnet-4.5', got '%s'", info.Model)
 	}
-	if info.ConnectionID != "conn-bn" {
-		t.Errorf("expected connectionID 'conn-bn', got '%s'", info.ConnectionID)
+	if info.ConnectionID != "" {
+		t.Errorf("a prefix must not pin one account, got '%s'", info.ConnectionID)
 	}
 }
 
@@ -1416,8 +1416,8 @@ func TestAccountFallback_NonRetryableError(t *testing.T) {
 	rec := httptest.NewRecorder()
 	handler.HandleChatCompletions(rec, req)
 
-	if rec.Code != http.StatusBadGateway {
-		t.Errorf("expected sanitized 502, got %d", rec.Code)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("expected 503 for a failing provider, got %d", rec.Code)
 	}
 
 	// Verify no lock was created for 500 error
@@ -1471,8 +1471,8 @@ func TestAccountFallback_AllExhaustedRetryable(t *testing.T) {
 	rec := httptest.NewRecorder()
 	handler.HandleChatCompletions(rec, req)
 
-	if rec.Code != http.StatusBadGateway {
-		t.Errorf("expected sanitized 502, got %d", rec.Code)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Errorf("expected 429, got %d", rec.Code)
 	}
 
 	// Both connections should have per-connection locks

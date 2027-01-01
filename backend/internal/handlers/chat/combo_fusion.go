@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -154,6 +155,15 @@ func (h *ChatHandler) makePanelCall(ctx context.Context, body []byte, entry stri
 			return &fusionResult{model: entry, err: fmt.Errorf("unresolved model: %s", entry)}
 		}
 
+		if readyAt, ok := h.Repo.ProviderReadyAt(modelInfo.Provider, modelInfo.Model); !ok {
+			return &fusionResult{model: entry, err: h.pool.allResting(modelInfo.Provider, modelInfo.Model, readyAt)}
+		}
+		release, err := h.pool.admit(modelInfo.Provider, modelInfo.Model)
+		if err != nil {
+			return &fusionResult{model: entry, err: err}
+		}
+		defer release()
+
 		var connID string
 		var connData *ConnectionData
 		if cfg, ok := providers.KnownProviders[modelInfo.Provider]; ok && (cfg.NoAuth || cfg.DefaultAPIKey != "") {
@@ -186,12 +196,19 @@ func (h *ChatHandler) makePanelCall(ctx context.Context, body []byte, entry stri
 
 		rec := &responseBuffer{header: http.Header{}}
 		var fwdErr error
+		started := h.pool.now()
 		if modelInfo.Provider == "mimo-free" {
 			fwdErr = h.MimoFreeChat(ctx, rec, upstreamJSON, false, &streamMetrics{})
 		} else {
 			fwdErr = h.tryForwardWithConnection(ctx, rec, modelInfo.Provider, modelInfo.Model, connID, connData, upstreamJSON, false, false, "/v1/chat/completions")
 		}
+		if fwdErr == nil && modelInfo.Provider == "mimo-free" {
+			h.accountSucceeded(modelInfo.Provider, modelInfo.Model, connID, started)
+		}
 		if fwdErr != nil {
+			if !clientGone(ctx, fwdErr) && !errors.Is(fwdErr, errAccountsBusy) {
+				h.newAttempt(modelInfo.Provider, modelInfo.Model).fail(connID, connData, fwdErr, started, false)
+			}
 			return &fusionResult{model: entry, err: fwdErr}
 		}
 

@@ -138,7 +138,7 @@ function renderBansos(payload) {
 }
 
 const bansosInput = (item) => Object.fromEntries(
-  ['title', 'message', 'publicBaseUrl', 'accountTypeId', 'tokenBudget', 'expiresAt', 'requestsPerMinute', 'tokensPerDay', 'isPaused'].map((key) => [key, item[key]])
+  ['title', 'message', 'publicBaseUrl', 'accountTypeId', 'tokenBudget', 'expiresAt', 'requestsPerMinute', 'tokensPerDay', 'ipPerMinute', 'ipConcurrent', 'isPaused'].map((key) => [key, item[key]])
 );
 
 const sendJSON = (path, method, body) => request(path, {
@@ -230,6 +230,14 @@ function bansosForm(item, accountTypes, defaultBase) {
             <input name="tokensPerDay" autocomplete="off" value="${tokenAmountInput(item?.tokensPerDay)}" />
             <small>For everyone together. 0 means unlimited.</small>
           </label>
+          <label>Requests per minute, per IP address
+            <input name="ipPerMinute" type="number" min="0" value="${item ? item.ipPerMinute || 0 : 20}" />
+            <small>For each visitor. 0 means unlimited.</small>
+          </label>
+          <label>Requests at the same time, per IP address
+            <input name="ipConcurrent" type="number" min="0" value="${item ? item.ipConcurrent || 0 : 3}" />
+            <small>For each visitor. 0 means unlimited.</small>
+          </label>
         </div>
         <label>Models come from this account type
           <select name="accountTypeId">
@@ -300,6 +308,8 @@ async function openBansosModal(item, items = []) {
         tokenBudget: readTokenField(field('tokenBudget'), 'Total token budget'),
         tokensPerDay: readTokenField(field('tokensPerDay'), 'Tokens per day'),
         requestsPerMinute: readCountField(field('requestsPerMinute'), 'Requests per minute'),
+        ipPerMinute: readCountField(field('ipPerMinute'), 'Requests per minute, per IP address'),
+        ipConcurrent: readCountField(field('ipConcurrent'), 'Requests at the same time, per IP address'),
         expiresAt: readExpiryField(form),
         isPaused: Boolean(item?.isPaused)
       };

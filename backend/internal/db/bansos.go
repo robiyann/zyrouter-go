@@ -38,6 +38,8 @@ type BansosInput struct {
 	ExpiresAt         string `json:"expiresAt"`
 	RequestsPerMinute int    `json:"requestsPerMinute"`
 	TokensPerDay      int    `json:"tokensPerDay"`
+	IPPerMinute       int    `json:"ipPerMinute"`  // for each visitor IP, 0 = unlimited
+	IPConcurrent      int    `json:"ipConcurrent"` // for each visitor IP, 0 = unlimited
 	IsPaused          bool   `json:"isPaused"`
 }
 
@@ -80,7 +82,7 @@ func (in *BansosInput) normalize() error {
 		return fmt.Errorf("title can be at most %d characters", maxBansosTitle)
 	case utf8.RuneCountInString(in.Message) > maxBansosMessage:
 		return fmt.Errorf("message can be at most %d characters", maxBansosMessage)
-	case in.TokenBudget < 0 || in.RequestsPerMinute < 0 || in.TokensPerDay < 0:
+	case in.TokenBudget < 0 || in.RequestsPerMinute < 0 || in.TokensPerDay < 0 || in.IPPerMinute < 0 || in.IPConcurrent < 0:
 		return errors.New("limits cannot be negative")
 	case in.TokenBudget == 0 && in.ExpiresAt == "":
 		return errors.New("set a token budget or an end time; both cannot be unlimited")
@@ -188,8 +190,8 @@ func (r *Repo) CreateBansos(in BansosInput, rawKey string, now time.Time) (*Bans
 	if err := ensureKeyCounter(tx, keyID, now); err != nil {
 		return nil, err
 	}
-	if _, err := tx.Exec(`INSERT INTO bansos (id, apiKeyId, title, message, publicBaseUrl, isPaused, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, keyID, in.Title, in.Message, in.PublicBaseURL, boolInt(in.IsPaused), stamp, stamp); err != nil {
+	if _, err := tx.Exec(`INSERT INTO bansos (id, apiKeyId, title, message, publicBaseUrl, isPaused, ipPerMinute, ipConcurrent, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, keyID, in.Title, in.Message, in.PublicBaseURL, boolInt(in.IsPaused), in.IPPerMinute, in.IPConcurrent, stamp, stamp); err != nil {
 		return nil, fmt.Errorf("create bansos: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -223,8 +225,8 @@ func (r *Repo) UpdateBansos(id string, in BansosInput, now time.Time) (*Bansos, 
 		in.Title, policy, in.AccountTypeID, in.TokenBudget, current.APIKeyID); err != nil {
 		return nil, fmt.Errorf("update bansos key: %w", err)
 	}
-	if _, err := tx.Exec(`UPDATE bansos SET title = ?, message = ?, publicBaseUrl = ?, isPaused = ?, updatedAt = ? WHERE id = ?`,
-		in.Title, in.Message, in.PublicBaseURL, boolInt(in.IsPaused), now.UTC().Format(time.RFC3339), id); err != nil {
+	if _, err := tx.Exec(`UPDATE bansos SET title = ?, message = ?, publicBaseUrl = ?, isPaused = ?, ipPerMinute = ?, ipConcurrent = ?, updatedAt = ? WHERE id = ?`,
+		in.Title, in.Message, in.PublicBaseURL, boolInt(in.IsPaused), in.IPPerMinute, in.IPConcurrent, now.UTC().Format(time.RFC3339), id); err != nil {
 		return nil, fmt.Errorf("update bansos: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -262,7 +264,7 @@ func (r *Repo) ListBansos(now time.Time) ([]*Bansos, error) {
 }
 
 func (r *Repo) queryBansos(now time.Time, tail string, args ...any) ([]*Bansos, error) {
-	rows, err := r.db.Query(`SELECT b.id, b.apiKeyId, b.title, b.message, b.publicBaseUrl, b.isPaused, b.createdAt, b.updatedAt,
+	rows, err := r.db.Query(`SELECT b.id, b.apiKeyId, b.title, b.message, b.publicBaseUrl, b.isPaused, b.ipPerMinute, b.ipConcurrent, b.createdAt, b.updatedAt,
 		COALESCE(k.accountTypeId, ''), k.tokenBudget, COALESCE(k.restrictions, ''), COALESCE(c.totalTokens, 0), COALESCE(c.requestCount, 0)
 		FROM bansos b JOIN apiKeys k ON k.id = b.apiKeyId LEFT JOIN apiKeyCounters c ON c.apiKeyId = b.apiKeyId`+tail, args...)
 	if err != nil {
@@ -273,7 +275,7 @@ func (r *Repo) queryBansos(now time.Time, tail string, args ...any) ([]*Bansos, 
 	for rows.Next() {
 		var b Bansos
 		var policy string
-		if err := rows.Scan(&b.ID, &b.APIKeyID, &b.Title, &b.Message, &b.PublicBaseURL, &b.IsPaused, &b.CreatedAt, &b.UpdatedAt,
+		if err := rows.Scan(&b.ID, &b.APIKeyID, &b.Title, &b.Message, &b.PublicBaseURL, &b.IsPaused, &b.IPPerMinute, &b.IPConcurrent, &b.CreatedAt, &b.UpdatedAt,
 			&b.AccountTypeID, &b.TokenBudget, &policy, &b.TokensUsed, &b.RequestCount); err != nil {
 			return nil, err
 		}

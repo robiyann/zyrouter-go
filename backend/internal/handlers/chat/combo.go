@@ -5,11 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"sort"
 	"strings"
 	"time"
-	"zyrouter/backend/internal/db"
 	"zyrouter/backend/internal/handlerutil"
 	"zyrouter/backend/internal/log"
 	"zyrouter/backend/internal/providers"
@@ -311,241 +311,71 @@ func keysString(m map[string]bool) string {
 }
 
 // handleComboFallback iterates through combo model entries, trying each one.
-// Auto-capability-switch: floats vision/pdf-capable models to the front.
 func (h *ChatHandler) handleComboFallback(ctx context.Context, w http.ResponseWriter, body []byte, comboModels []string, strategy string, isStream bool, translateResponse bool, comboName string, stickyLimit int) {
-	cw := newCommittedResponseWriter(w)
-	var lastErr *upstreamError
-	var earliestRetryAfter string
-	busy := false
-	// Connections that failed with a retryable status this request; remaining
-	// combo models must not re-select them (same account = same 429 quota).
-	var excludeIDs []string
-
-	// 1. Apply combo rotation strategy first
-	models := h.applyComboStrategy(strategy, comboModels, comboName, stickyLimit, detectNewTurn(body))
-
-	// 2. Auto-capability-switch: float models that satisfy the request's required capabilities to the front.
-	// This ensures that if the rotated model lacks required capabilities (e.g., vision), a capable model overrides it.
-	if required := DetectRequiredCapabilities(body); len(required) > 0 {
-		reordered := ReorderByCapabilities(models, required)
-		if reordered[0] != models[0] {
-			log.Info("combo", "auto-switch", "caps", keysString(required), "model", reordered[0])
-		}
-		models = reordered
-	}
-
-	// If every model fails, retry the whole pass once after a bounded
-	// Retry-After wait so a transient provider blip doesn't surface as a hard
-	// 429 to the client.
-	var attempt int
-	for ; attempt < 2; attempt++ {
-		if attempt > 0 {
-			wait := comboRetryAfter(earliestRetryAfter)
-			if wait == 0 {
-				break
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(wait):
-			}
-			// Fresh pass: re-allow connections locked by the previous attempt
-			// (their cooldown has elapsed) and clear the error state.
-			lastErr = nil
-			earliestRetryAfter = ""
-			excludeIDs = nil
-		}
-
-		for _, entry := range models {
-			modelInfo := h.resolveModelEntry(entry)
-			if modelInfo == nil || !providers.IsProviderEnabled(modelInfo.Provider) {
-				continue
-			}
-
-			// Skip unavailable (model-locked) providers
-			if !h.Repo.IsProviderAvailable(modelInfo.Provider, modelInfo.Model) {
-				log.Warn("combo", "skip unhealthy", "provider", modelInfo.Provider, "model", modelInfo.Model)
-				if lastErr == nil {
-					lastErr = &upstreamError{StatusCode: http.StatusTooManyRequests, Body: []byte(`{"error":{"message":"all connections for this provider are rate-limited","type":"rate_limit_error","code":429}}`)}
-				}
-				continue
-			}
-
-			var upstreamBody map[string]any
-			if err := json.Unmarshal(body, &upstreamBody); err != nil {
-				handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to parse request body")
-				return
-			}
-			upstreamBody["model"] = modelInfo.Model
-			upstreamJSON, err := json.Marshal(upstreamBody)
-			if err != nil {
-				continue
-			}
-
-			var entrySuccess bool
-			// Try up to 10 connections for this model entry
-			for connAttempt := 0; connAttempt < 10; connAttempt++ {
-				var connID string
-				var connData *ConnectionData
-				var isKnownNoAuth bool
-				var pickedData string
-				if cfg, ok := providers.KnownProviders[modelInfo.Provider]; ok && (cfg.NoAuth || cfg.DefaultAPIKey != "") {
-					isKnownNoAuth = true
-					if connObj, cData, gErr := h.getBestConnection(modelInfo.Provider, "", nil, modelInfo.Model); gErr == nil && connObj != nil && cData != nil {
-						connID = connObj.ID
-						connData = cData
-						pickedData = connObj.Data
-					} else {
-						connData = &ConnectionData{
-							APIKey: cfg.DefaultAPIKey,
-						}
-					}
-				} else {
-					conn, cData, err := h.getBestConnection(modelInfo.Provider, "", excludeIDs, modelInfo.Model)
-					if err != nil {
-						break
-					}
-					connID = conn.ID
-					connData = cData
-					pickedData = conn.Data
-				}
-				// Skip a connection that is already locked for this model (using in-memory data)
-				if pickedData != "" {
-					if db.ConnectionModelLockedData(pickedData, modelInfo.Model) {
-						log.Warn("combo", "skip locked connection", "provider", modelInfo.Provider, "model", modelInfo.Model, "conn", connID)
-						excludeIDs = append(excludeIDs, connID)
-						continue
-					}
-				}
-
-				var fwdErr error
-				if modelInfo.Provider == "mimo-free" {
-					comboMetrics := &streamMetrics{}
-					fwdErr = h.MimoFreeChat(ctx, cw, upstreamJSON, isStream, comboMetrics)
-				} else {
-					fwdErr = h.tryForwardWithConnection(ctx, cw, modelInfo.Provider, modelInfo.Model, connID, connData, upstreamJSON, isStream, translateResponse, "/v1/chat/completions")
-				}
-
-				if errors.Is(fwdErr, errAccountsBusy) {
-					// Another account or model may be free; a full one is not at fault.
-					busy = true
-					excludeIDs = append(excludeIDs, connID)
-					continue
-				}
-				if fwdErr != nil {
-					if cw.IsCommitted() || ctx.Err() != nil {
-						if ctx.Err() != nil {
-							lastErr = &upstreamError{StatusCode: 499, Body: []byte(`{"error":{"message":"client closed request","type":"client_closed_request","code":499}}`)}
-						} else {
-							var committedErr *upstreamError
-							if errors.As(fwdErr, &committedErr) && committedErr != nil {
-								lastErr = committedErr
-							} else {
-								errBody, _ := json.Marshal(map[string]any{"error": map[string]any{"message": fwdErr.Error(), "type": "upstream_error"}})
-								lastErr = &upstreamError{StatusCode: http.StatusBadGateway, Body: errBody}
-							}
-						}
-						return
-					}
-					var ue *upstreamError
-					if errors.As(fwdErr, &ue) && ue != nil {
-						retryable := h.isAccountError(modelInfo.Provider, ue)
-						if retryable {
-							h.comboLockRetryable(&excludeIDs, connID, modelInfo.Provider, modelInfo.Model, ue)
-						}
-						if ue.StatusCode == http.StatusServiceUnavailable || ue.StatusCode == http.StatusBadGateway || ue.StatusCode == http.StatusGatewayTimeout {
-							errorText := extractErrorText(ue.Body)
-							classification := providers.ClassifyErrorWithRules(ue.StatusCode, errorText, 0, h.effectiveProviderErrorRules(modelInfo.Provider))
-							if classification.CooldownMs > 0 && classification.CooldownMs <= 5000 {
-								cooldown := time.Duration(classification.CooldownMs) * time.Millisecond
-								log.Info("combo", "transient wait", "status", ue.StatusCode, "provider", modelInfo.Provider, "duration", cooldown)
-								select {
-								case <-ctx.Done():
-									return
-								case <-time.After(cooldown):
-								}
-							} else {
-								log.Info("combo", "transient skip", "status", ue.StatusCode, "provider", modelInfo.Provider, "cooldownMs", classification.CooldownMs)
-							}
-						}
-						if ra := extractRetryAfter(ue.Body); ra != "" {
-							if isEarlierRetryAfter(ra, earliestRetryAfter) {
-								earliestRetryAfter = ra
-							}
-						}
-						lastErr = ue
-						if isKnownNoAuth || !retryable {
-							break
-						}
-						continue
-					}
-					lastErr = &upstreamError{StatusCode: http.StatusBadGateway, Body: []byte(fmt.Sprintf(`{"error":{"message":"upstream error: %v","type":"upstream_error","code":502}}`, fwdErr))}
-					if !isKnownNoAuth && isRetryableConnectionError(fwdErr) {
-						h.comboLockRetryable(&excludeIDs, connID, modelInfo.Provider, modelInfo.Model, lastErr)
-						continue
-					}
-					break
-				}
-
-				entrySuccess = true
-				break
-			}
-
-			if entrySuccess || ctx.Err() != nil {
-				return
-			}
-		}
-
-		// All entries failed. Retry once only if a bounded wait is available;
-		// otherwise fall through to the error response below.
-		if lastErr == nil || ctx.Err() != nil || attempt == 1 {
-			break
-		}
-	}
-
-	if lastErr != nil {
-		if cw.IsCommitted() {
-			log.Error("combo", "upstream error after headers committed", "error", lastErr)
-			return
-		}
-		handlerutil.WriteUpstreamError(cw)
+	var request map[string]any
+	if err := json.Unmarshal(body, &request); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to parse request body")
 		return
 	}
-	if cw.IsCommitted() {
-		return
-	}
-	if busy {
-		writeForwardError(cw, errAccountsBusy, handlerutil.WriteJSONError)
-		return
-	}
-	handlerutil.WriteUpstreamError(cw)
+	h.runCombo(ctx, w, comboRun{
+		request: request, detect: body, models: comboModels, strategy: strategy, name: comboName, stickyLimit: stickyLimit,
+		stream: isStream, translate: translateResponse, endpoint: "/v1/chat/completions", writeError: handlerutil.WriteJSONError,
+	})
 }
 
-// handleMessagesComboFallback iterates through combo models for the Claude endpoint.
-// Auto-capability-switch: floats vision/pdf-capable models to the front.
+// handleMessagesComboFallback is handleComboFallback for the Claude endpoint.
 func (h *ChatHandler) handleMessagesComboFallback(ctx context.Context, w http.ResponseWriter, translatedReq map[string]any, comboModels []string, strategy string, isStream bool, comboName string, stickyLimit int) {
+	detect, _ := json.Marshal(translatedReq)
+	h.runCombo(ctx, w, comboRun{
+		request: translatedReq, detect: detect, models: comboModels, strategy: strategy, name: comboName, stickyLimit: stickyLimit,
+		stream: isStream, translate: true, endpoint: "/v1/messages", writeError: handlerutil.WriteAnthropicJSONError,
+	})
+}
+
+type comboRun struct {
+	request     map[string]any
+	detect      []byte // the request as JSON, to find the capabilities it needs
+	models      []string
+	strategy    string
+	name        string
+	stickyLimit int
+	stream      bool
+	translate   bool
+	endpoint    string
+	writeError  func(http.ResponseWriter, int, string)
+}
+
+// runCombo tries each model of a combo, and each usable account of a model.
+func (h *ChatHandler) runCombo(ctx context.Context, w http.ResponseWriter, run comboRun) {
 	cw := newCommittedResponseWriter(w)
-	var lastErr *upstreamError
+	var lastErr error
+	var pause *pausedError // the pause that ends first
 	var earliestRetryAfter string
 	busy := false
-
-	// Auto-capability-switch: convert body to JSON for detection
-	bodyJSON, _ := json.Marshal(translatedReq)
-	// Connections that failed with a retryable status this request; remaining
-	// combo models must not re-select them (same account = same 429 quota).
+	// Accounts that failed during this request; the remaining combo models must
+	// not use them again (same account = same quota).
 	var excludeIDs []string
-	models := h.applyComboStrategy(strategy, comboModels, comboName, stickyLimit, detectNewTurn(bodyJSON))
-	if required := DetectRequiredCapabilities(bodyJSON); len(required) > 0 {
-		reordered := ReorderByCapabilities(models, required)
-		models = reordered
+
+	comboModels := h.applyComboStrategy(run.strategy, run.models, run.name, run.stickyLimit, detectNewTurn(run.detect))
+	// Models that can handle the request (vision, pdf) go first.
+	if required := DetectRequiredCapabilities(run.detect); len(required) > 0 {
+		reordered := ReorderByCapabilities(comboModels, required)
+		if reordered[0] != comboModels[0] {
+			log.Info("combo", "auto-switch", "caps", keysString(required), "model", reordered[0])
+		}
+		comboModels = reordered
+	}
+	skip := func(err error) {
+		var p *pausedError
+		if errors.As(err, &p) && (pause == nil || p.Until.Before(pause.Until)) {
+			pause = p
+		}
 	}
 
 	// If every model fails, retry the whole pass once after a bounded
-	// Retry-After wait so a transient provider blip doesn't surface as a hard
-	// 429 to the client.
-	var attempt int
-	for ; attempt < 2; attempt++ {
-		if attempt > 0 {
+	// Retry-After wait so a short provider blip does not reach the client.
+	for pass := 0; pass < 2; pass++ {
+		if pass > 0 {
 			wait := comboRetryAfter(earliestRetryAfter)
 			if wait == 0 {
 				break
@@ -555,158 +385,152 @@ func (h *ChatHandler) handleMessagesComboFallback(ctx context.Context, w http.Re
 				return
 			case <-time.After(wait):
 			}
-			// Fresh pass: re-allow connections locked by the previous attempt
-			// (their cooldown has elapsed) and clear the error state.
-			lastErr = nil
-			earliestRetryAfter = ""
-			excludeIDs = nil
+			lastErr, pause, earliestRetryAfter, excludeIDs = nil, nil, "", nil
 		}
 
-		for _, entry := range models {
-			modelInfo := h.resolveModelEntry(entry)
-			if modelInfo == nil || !providers.IsProviderEnabled(modelInfo.Provider) {
+		for _, entry := range comboModels {
+			info := h.resolveModelEntry(entry)
+			if info == nil || !providers.IsProviderEnabled(info.Provider) {
 				continue
 			}
-
-			// Skip unavailable (model-locked) providers
-			if !h.Repo.IsProviderAvailable(modelInfo.Provider, modelInfo.Model) {
-				log.Warn("combo", "skip unhealthy", "provider", modelInfo.Provider, "model", modelInfo.Model)
-				if lastErr == nil {
-					lastErr = &upstreamError{StatusCode: http.StatusTooManyRequests, Body: []byte(`{"error":{"message":"all connections for this provider are rate-limited","type":"rate_limit_error","code":429}}`)}
-				}
+			if readyAt, ok := h.Repo.ProviderReadyAt(info.Provider, info.Model); !ok {
+				log.Warn("combo", "skip, all accounts are resting", "provider", info.Provider, "model", info.Model)
+				skip(h.pool.allResting(info.Provider, info.Model, readyAt))
 				continue
 			}
-
-			entryReq := make(map[string]any, len(translatedReq))
-			for k, v := range translatedReq {
-				entryReq[k] = v
-			}
-			entryReq["model"] = modelInfo.Model
-			upstreamJSON, err := json.Marshal(entryReq)
+			release, err := h.pool.admit(info.Provider, info.Model)
 			if err != nil {
+				log.Warn("combo", "skip, paused", "provider", info.Provider, "model", info.Model)
+				skip(err)
 				continue
 			}
-
-			var entrySuccess bool
-			// Try up to 10 connections for this model entry
-			for connAttempt := 0; connAttempt < 10; connAttempt++ {
-				var connID string
-				var connData *ConnectionData
-				var isKnownNoAuth bool
-				if cfg, ok := providers.KnownProviders[modelInfo.Provider]; ok && (cfg.NoAuth || cfg.DefaultAPIKey != "") {
-					isKnownNoAuth = true
-					if connObj, cData, gErr := h.getBestConnection(modelInfo.Provider, "", nil, modelInfo.Model); gErr == nil && connObj != nil && cData != nil {
-						connID = connObj.ID
-						connData = cData
-					} else {
-						connData = &ConnectionData{
-							APIKey: cfg.DefaultAPIKey,
-						}
-					}
-				} else {
-					conn, cData, err := h.getBestConnection(modelInfo.Provider, "", excludeIDs, modelInfo.Model)
-					if err != nil {
-						break
-					}
-					connID = conn.ID
-					connData = cData
-				}
-
-				fwdErr := h.tryForwardWithConnection(ctx, cw, modelInfo.Provider, modelInfo.Model, connID, connData, upstreamJSON, isStream, true, "/v1/messages")
-
-				if errors.Is(fwdErr, errAccountsBusy) {
-					// Another account or model may be free; a full one is not at fault.
-					busy = true
-					excludeIDs = append(excludeIDs, connID)
-					continue
-				}
-				if fwdErr != nil {
-					if cw.IsCommitted() || ctx.Err() != nil {
-						if ctx.Err() != nil {
-							lastErr = &upstreamError{StatusCode: 499, Body: []byte(`{"error":{"message":"client closed request","type":"client_closed_request","code":499}}`)}
-						} else {
-							var committedErr *upstreamError
-							if errors.As(fwdErr, &committedErr) && committedErr != nil {
-								lastErr = committedErr
-							} else {
-								errBody, _ := json.Marshal(map[string]any{"error": map[string]any{"message": fwdErr.Error(), "type": "upstream_error"}})
-								lastErr = &upstreamError{StatusCode: http.StatusBadGateway, Body: errBody}
-							}
-						}
-						return
-					}
-					var ue *upstreamError
-					if errors.As(fwdErr, &ue) && ue != nil {
-						retryable := h.isAccountError(modelInfo.Provider, ue)
-						if retryable {
-							h.comboLockRetryable(&excludeIDs, connID, modelInfo.Provider, modelInfo.Model, ue)
-						}
-						if ue.StatusCode == http.StatusServiceUnavailable || ue.StatusCode == http.StatusBadGateway || ue.StatusCode == http.StatusGatewayTimeout {
-							errorText := extractErrorText(ue.Body)
-							classification := providers.ClassifyErrorWithRules(ue.StatusCode, errorText, 0, h.effectiveProviderErrorRules(modelInfo.Provider))
-							if classification.CooldownMs > 0 && classification.CooldownMs <= 5000 {
-								cooldown := time.Duration(classification.CooldownMs) * time.Millisecond
-								log.Info("combo", "transient wait", "status", ue.StatusCode, "provider", modelInfo.Provider, "duration", cooldown)
-								select {
-								case <-ctx.Done():
-									return
-								case <-time.After(cooldown):
-								}
-							} else {
-								log.Info("combo", "transient skip", "status", ue.StatusCode, "provider", modelInfo.Provider, "cooldownMs", classification.CooldownMs)
-							}
-						}
-						if ra := extractRetryAfter(ue.Body); ra != "" {
-							if isEarlierRetryAfter(ra, earliestRetryAfter) {
-								earliestRetryAfter = ra
-							}
-						}
-						lastErr = ue
-						if isKnownNoAuth || !retryable {
-							break
-						}
-						continue
-					}
-					lastErr = &upstreamError{StatusCode: http.StatusBadGateway, Body: []byte(fmt.Sprintf(`{"error":{"message":"upstream error: %v","type":"upstream_error","code":502}}`, fwdErr))}
-					if !isKnownNoAuth && isRetryableConnectionError(fwdErr) {
-						h.comboLockRetryable(&excludeIDs, connID, modelInfo.Provider, modelInfo.Model, lastErr)
-						continue
-					}
-					break
-				}
-
-				entrySuccess = true
-				break
+			request := maps.Clone(run.request)
+			request["model"] = info.Model
+			body, err := json.Marshal(request)
+			if err != nil {
+				release()
+				continue
 			}
-
-			if entrySuccess || ctx.Err() != nil {
+			res := h.runComboModel(ctx, cw, run, info, body, &excludeIDs)
+			release()
+			if res.done || ctx.Err() != nil {
 				return
 			}
+			busy = busy || res.busy
+			if res.err == nil {
+				continue
+			}
+			lastErr = h.routeError(info.Provider, info.Model, res.err)
+			skip(lastErr)
+			var ue *upstreamError
+			if errors.As(res.err, &ue) && ue != nil {
+				if ra := extractRetryAfter(ue.Body); isEarlierRetryAfter(ra, earliestRetryAfter) {
+					earliestRetryAfter = ra
+				}
+			}
 		}
-
-		// All entries failed. Retry once only if a bounded wait is available;
-		// otherwise fall through to the error response below.
-		if lastErr == nil || ctx.Err() != nil || attempt == 1 {
+		if lastErr == nil || ctx.Err() != nil {
 			break
 		}
 	}
 
-	if lastErr != nil {
-		if cw.IsCommitted() {
-			log.Error("combo", "upstream error after headers committed", "error", lastErr)
-			return
-		}
-		handlerutil.WriteUpstreamError(cw)
-		return
-	}
 	if cw.IsCommitted() {
 		return
 	}
-	if busy {
-		writeForwardError(cw, errAccountsBusy, handlerutil.WriteAnthropicJSONError)
-		return
+	switch {
+	case pause != nil && !busy:
+		writeForwardError(cw, pause, run.writeError)
+	case lastErr == nil && busy:
+		writeForwardError(cw, errAccountsBusy, run.writeError)
+	default:
+		writeForwardError(cw, lastErr, run.writeError)
 	}
-	handlerutil.WriteUpstreamError(cw)
+}
+
+type comboResult struct {
+	done bool // answered, or nothing more may be written
+	busy bool
+	err  error
+}
+
+// runComboModel tries the accounts of one combo model.
+func (h *ChatHandler) runComboModel(ctx context.Context, cw *committedResponseWriter, run comboRun, info *ModelInfo, body []byte, excludeIDs *[]string) (res comboResult) {
+	attempt := h.newAttempt(info.Provider, info.Model)
+	cfg, known := providers.KnownProviders[info.Provider]
+	noAuth := known && (cfg.NoAuth || cfg.DefaultAPIKey != "")
+	for try := 0; try < maxFallbackAttempts; try++ {
+		var exclude []string
+		if !noAuth {
+			exclude = *excludeIDs
+		}
+		connID, connData := "", &ConnectionData{APIKey: cfg.DefaultAPIKey}
+		if conn, data, err := h.getBestConnection(info.Provider, "", exclude, info.Model); err == nil && conn != nil && data != nil {
+			connID, connData = conn.ID, data
+		} else if !noAuth {
+			return res
+		}
+
+		started := h.pool.now()
+		var err error
+		if info.Provider == "mimo-free" && run.endpoint == "/v1/chat/completions" {
+			if err = h.MimoFreeChat(ctx, cw, body, run.stream, &streamMetrics{}); err == nil {
+				h.accountSucceeded(info.Provider, info.Model, connID, started)
+			}
+		} else {
+			err = h.tryForwardWithConnection(ctx, cw, info.Provider, info.Model, connID, connData, body, run.stream, run.translate, run.endpoint)
+		}
+		if errors.Is(err, errAccountsBusy) {
+			// Another account or model may be free; a full one is not at fault.
+			res.busy = true
+			if noAuth {
+				return res
+			}
+			*excludeIDs = append(*excludeIDs, connID)
+			continue
+		}
+		if err == nil || cw.IsCommitted() || clientGone(ctx, err) {
+			res.done = true
+			return res
+		}
+		res.err = err
+		more := attempt.accountCount() > len(*excludeIDs)+1
+		next := attempt.fail(connID, connData, err, started, more)
+		var ue *upstreamError
+		if errors.As(err, &ue) && ue != nil && !h.isAccountError(info.Provider, ue) {
+			return res // the request is at fault, so the account stays usable
+		}
+		if connID != "" {
+			*excludeIDs = append(*excludeIDs, connID)
+		}
+		if !next || noAuth {
+			return res
+		}
+	}
+	return res
+}
+
+// soonestPause returns the pause that ends first when a pause kept a panel
+// model from answering, and otherwise any failure.
+func soonestPause(settled []*fusionResult) error {
+	var pause *pausedError
+	var other error
+	for _, res := range settled {
+		if res == nil || res.err == nil {
+			continue
+		}
+		var p *pausedError
+		if errors.As(res.err, &p) {
+			if pause == nil || p.Until.Before(pause.Until) {
+				pause = p
+			}
+			continue
+		}
+		other = res.err
+	}
+	if pause != nil {
+		return pause
+	}
+	return other
 }
 
 // mustParseTime parses an RFC3339 timestamp. Returns zero time on error.
@@ -745,13 +569,6 @@ func comboRetryAfter(retryAfter string) time.Duration {
 	return time.Duration(sec) * time.Second
 }
 
-// comboLockRetryable classifies a retryable upstream error in a combo loop and
-// locks the failed connection+model so the exponential backoff persists across
-// requests. The combo path iterates tryForwardWithConnection directly and used
-// to skip this entirely — so a 429 never set a lock, every request re-tried all
-// combo models on the same account, and Google rate-limited it forever. The
-// connection is also appended to excludeIDs so the remaining combo models in
-// this request skip it instead of re-hitting the same quota bucket.
 // isEarlierRetryAfter compares RFC3339 retryAfter timestamps chronologically
 // rather than lexicographically (so timezone offsets and fractional seconds compare accurately).
 func isEarlierRetryAfter(candidate, current string) bool {
@@ -770,42 +587,6 @@ func isEarlierRetryAfter(candidate, current string) bool {
 		return true
 	}
 	return candidate < current
-}
-
-func (h *ChatHandler) comboLockRetryable(excludeIDs *[]string, connID, provider, model string, ue *upstreamError) {
-	if connID == "" {
-		return
-	}
-	*excludeIDs = append(*excludeIDs, connID)
-	currentLevel := h.Repo.GetConnectionBackoffLevel(connID)
-	cls := providers.ClassifyErrorWithRules(ue.StatusCode, extractErrorText(ue.Body), currentLevel, h.effectiveProviderErrorRules(provider))
-	cooldownSec := int((cls.CooldownMs + 999) / 1000)
-	switch cls.Action {
-	case providers.ActionDelete:
-		if err := h.Repo.DeleteProviderConnection(connID); err != nil {
-			log.Warn("combo", "failed to auto-delete connection on error rule", "conn", connID, "error", err)
-			_ = h.Repo.LockConnectionModel(connID, model, 120, cls.NewBackoffLevel)
-		} else {
-			log.Warn("combo", "account auto-deleted by error rule", "conn", connID, "provider", provider, "status", ue.StatusCode, "rule", cls.MatchedRuleID)
-		}
-	case providers.ActionDisable:
-		if err := h.Repo.DisableProviderConnection(connID); err != nil {
-			log.Warn("combo", "failed to disable connection on error rule", "conn", connID, "error", err)
-			_ = h.Repo.LockConnectionModel(connID, model, 120, cls.NewBackoffLevel)
-		} else {
-			log.Warn("combo", "account disabled by error rule", "conn", connID, "provider", provider, "status", ue.StatusCode, "rule", cls.MatchedRuleID)
-		}
-	case providers.ActionIgnore:
-		log.Warn("combo", "account error ignored by rule, cycling to next connection", "conn", connID, "provider", provider, "status", ue.StatusCode, "rule", cls.MatchedRuleID)
-	default:
-		if cooldownSec <= 0 {
-			return
-		}
-		if err := h.Repo.LockConnectionModel(connID, model, cooldownSec, cls.NewBackoffLevel); err != nil {
-			log.Warn("combo", "lock failed", "conn", connID, "provider", provider, "model", model, "error", err)
-		}
-		log.Warn("combo", "locked on retryable error", "provider", provider, "model", model, "conn", connID, "status", ue.StatusCode, "cooldown_s", cooldownSec, "rule", cls.MatchedRuleID)
-	}
 }
 
 // ---- Fusion (parallel fan-out + judge synthesis) ----
@@ -896,7 +677,11 @@ func (h *ChatHandler) handleFusion(ctx context.Context, w http.ResponseWriter, b
 
 	// Degradation
 	if len(answers) == 0 {
-		handlerutil.WriteUpstreamError(cw)
+		write := handlerutil.WriteJSONError
+		if translateResponse {
+			write = handlerutil.WriteAnthropicJSONError
+		}
+		writeForwardError(cw, soonestPause(settled), write)
 		return
 	}
 	if len(answers) == 1 {

@@ -88,6 +88,8 @@ func EnsureSchema(db *sql.DB) error {
 			message       TEXT NOT NULL DEFAULT '',
 			publicBaseUrl TEXT NOT NULL,
 			isPaused      INTEGER NOT NULL DEFAULT 0,
+			ipPerMinute   INTEGER NOT NULL DEFAULT 0,
+			ipConcurrent  INTEGER NOT NULL DEFAULT 0,
 			createdAt     TEXT NOT NULL,
 			updatedAt     TEXT NOT NULL,
 			FOREIGN KEY(apiKeyId) REFERENCES apiKeys(id) ON DELETE CASCADE
@@ -171,7 +173,8 @@ func EnsureSchema(db *sql.DB) error {
 		`CREATE INDEX IF NOT EXISTS idx_pc_provider_active ON providerConnections(provider, isActive);`,
 		`CREATE INDEX IF NOT EXISTS idx_pc_priority ON providerConnections(provider, priority);`,
 		// Same expression as connectionOrder in connection_pages.go.
-		`CREATE INDEX IF NOT EXISTS idx_pc_order ON providerConnections(provider, CASE WHEN priority IS NULL THEN 999999 ELSE priority END, updatedAt DESC, id);`,
+		`CREATE INDEX IF NOT EXISTS idx_pc_route ON providerConnections(provider, CASE WHEN priority IS NULL THEN 999999 ELSE priority END, createdAt, id);`,
+		`DROP INDEX IF EXISTS idx_pc_order;`,
 
 		`CREATE TABLE IF NOT EXISTS combos (
 			id        TEXT PRIMARY KEY,
@@ -343,6 +346,8 @@ func EnsureSchema(db *sql.DB) error {
 	migrateColumnIfNotExists(db, "userVerificationChallenges", "confirmationHash", "TEXT")
 	migrateColumnIfNotExists(db, "userVerificationChallenges", "confirmationExpiresAt", "TEXT")
 	migrateColumnIfNotExists(db, "userVerificationChallenges", "confirmationAttempts", "INTEGER NOT NULL DEFAULT 0")
+	migrateColumnIfNotExists(db, "bansos", "ipPerMinute", "INTEGER NOT NULL DEFAULT 0")
+	migrateColumnIfNotExists(db, "bansos", "ipConcurrent", "INTEGER NOT NULL DEFAULT 0")
 	migrateColumnIfNotExists(db, "combos", "strategy", "TEXT DEFAULT 'fallback'")
 	migrateColumnIfNotExists(db, "modelAliases", "systemPrompt", "TEXT NOT NULL DEFAULT ''")
 	migrateColumnIfNotExists(db, "modelAliases", "systemPromptMode", "TEXT NOT NULL DEFAULT 'append'")

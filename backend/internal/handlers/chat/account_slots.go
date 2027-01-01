@@ -2,8 +2,10 @@ package chat
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -44,6 +46,17 @@ func (s *accountSlots) release(id string) {
 	if s.active[id]--; s.active[id] <= 0 {
 		delete(s.active, id)
 	}
+	s.wake()
+}
+
+// notify wakes waiting requests when an account may have become usable.
+func (s *accountSlots) notify() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.wake()
+}
+
+func (s *accountSlots) wake() {
 	if s.freed != nil {
 		close(s.freed)
 		s.freed = nil
@@ -104,10 +117,26 @@ func writeForwardError(w http.ResponseWriter, err error, write func(http.Respons
 		write(w, http.StatusTooManyRequests, errAccountsBusy.Error())
 		return
 	}
+	var pause *pausedError
+	if errors.As(err, &pause) {
+		seconds := pause.retryAfter()
+		w.Header().Set("Retry-After", strconv.Itoa(seconds))
+		write(w, pause.Status, fmt.Sprintf("%s, try again in %d seconds", pause.Error(), seconds))
+		return
+	}
 	// Retrying the same body cannot succeed, so a 502 would mislead the client.
 	var ue *upstreamError
 	if errors.As(err, &ue) && ue != nil && ue.StatusCode == http.StatusRequestEntityTooLarge {
 		write(w, http.StatusRequestEntityTooLarge, "request is too large for the upstream; remove large images or start a new conversation")
+		return
+	}
+	if ue != nil && ue.StatusCode == http.StatusTooManyRequests {
+		seconds := max(1, int(time.Until(mustParseTime(extractRetryAfter(ue.Body))).Seconds()+1))
+		if extractRetryAfter(ue.Body) == "" {
+			seconds = 5
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(seconds))
+		write(w, http.StatusTooManyRequests, fmt.Sprintf("the upstream accounts are at their limit, try again in %d seconds", seconds))
 		return
 	}
 	handlerutil.WriteUpstreamError(w)

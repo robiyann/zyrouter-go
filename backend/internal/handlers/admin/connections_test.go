@@ -197,7 +197,7 @@ func TestConnectionPagesUseTheIndex(t *testing.T) {
 	}
 	seedAccounts(t, repo, "mistral", n)
 	var plan strings.Builder
-	rows, err := repo.RawDB().Query(`EXPLAIN QUERY PLAN SELECT id, data FROM providerConnections WHERE provider = 'mistral' ORDER BY CASE WHEN priority IS NULL THEN 999999 ELSE priority END, updatedAt DESC, id LIMIT 100`)
+	rows, err := repo.RawDB().Query(`EXPLAIN QUERY PLAN SELECT id, data FROM providerConnections WHERE provider = 'mistral' ORDER BY CASE WHEN priority IS NULL THEN 999999 ELSE priority END, createdAt, id LIMIT 100`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +208,7 @@ func TestConnectionPagesUseTheIndex(t *testing.T) {
 		plan.WriteString(detail + "\n")
 	}
 	rows.Close()
-	if !strings.Contains(plan.String(), "idx_pc_order") || strings.Contains(plan.String(), "TEMP B-TREE") {
+	if !strings.Contains(plan.String(), "idx_pc_route") || strings.Contains(plan.String(), "TEMP B-TREE") {
 		t.Fatalf("pages must not sort every account: %s", plan.String())
 	}
 	for _, q := range []string{"limit=100", fmt.Sprintf("limit=100&offset=%d", n-100), "limit=100&q=0999", "limit=100&models=1"} {

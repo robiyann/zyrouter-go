@@ -29,6 +29,7 @@ type ChatHandler struct {
 	stickyState    map[string]*comboStickyState
 	proxyRotState  map[string]int
 	slots          accountSlots
+	pool           accountPool
 	Limits         *modellimits.Service
 }
 

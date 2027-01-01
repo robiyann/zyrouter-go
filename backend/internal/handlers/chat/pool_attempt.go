@@ -1,0 +1,235 @@
+package chat
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"net/http"
+	"time"
+
+	"zyrouter/backend/internal/db"
+	"zyrouter/backend/internal/log"
+	"zyrouter/backend/internal/providers"
+)
+
+// providerAttempt is one request's pass over the accounts of a provider and
+// model. It decides who is at fault for each failure.
+type providerAttempt struct {
+	h               *ChatHandler
+	provider, model string
+	accounts        int // active accounts; 0 until it is needed
+	limited         []limitedAccount
+}
+
+type limitedAccount struct {
+	id    string
+	trial bool // it was already on trial, so this 429 is a second one
+}
+
+func (h *ChatHandler) newAttempt(provider, model string) *providerAttempt {
+	return &providerAttempt{h: h, provider: provider, model: model}
+}
+
+func (a *providerAttempt) accountCount() int {
+	if a.accounts == 0 {
+		n, err := a.h.Repo.CountConnections(db.ConnectionFilter{Provider: a.provider, Status: "active"})
+		if err != nil {
+			n = outageAccounts
+		}
+		a.accounts = max(1, n)
+	}
+	return a.accounts
+}
+
+// fail handles a failed account and reports whether another one may be tried.
+// more tells whether the provider has accounts this request has not used.
+// The caller has already ruled out a client that left or a started answer.
+func (a *providerAttempt) fail(id string, connData *ConnectionData, err error, started time.Time, more bool) bool {
+	h := a.h
+	status, text := http.StatusBadGateway, ""
+	var ue *upstreamError
+	transport := false
+	if errors.As(err, &ue) && ue != nil {
+		if !h.isAccountError(a.provider, ue) {
+			return false
+		}
+		status, text = ue.StatusCode, extractErrorText(ue.Body)
+	} else if transport = isRetryableConnectionError(err); !transport {
+		return false
+	}
+	shared := sharedAccount(id)
+	level := 0
+	if shared {
+		level = h.Repo.GetConnectionBackoffLevel(id)
+	}
+	cls := providers.ClassifyErrorWithRules(status, text, level, h.effectiveProviderErrorRules(a.provider))
+	outage := !cls.MatchedRule && (transport || status >= 500)
+	trial := shared && h.pool.onTrial(id, a.model)
+
+	if status != http.StatusTooManyRequests || cls.MatchedRule {
+		a.limited = nil
+	}
+	switch {
+	case !shared:
+		// Nothing to rest: the provider has no accounts of its own.
+	case outage && transport && usesProxy(connData):
+		log.Warn("fallback", "proxy failed, trying another account", "provider", a.provider, "model", a.model, "conn", id)
+		return true
+	case status == http.StatusTooManyRequests && !cls.MatchedRule:
+		a.limited = append(a.limited, limitedAccount{id, trial})
+		if len(a.limited) >= 2 && more {
+			// Two accounts in a row refused the same request. That is often the
+			// prompt and not a limit, so do not burn the remaining accounts.
+			for i, l := range a.limited {
+				last := i == len(a.limited)-1
+				switch {
+				case last && l.trial:
+					h.restAccount(a.provider, a.model, id, status, cls)
+				case !l.trial:
+					if !last {
+						_ = h.Repo.UnlockConnectionModel(l.id, a.model)
+					}
+					h.pool.doubt(l.id, a.model)
+				}
+			}
+			h.pool.noteStatus(a.provider, a.model, status)
+			log.Warn("fallback", "two accounts in a row returned 429, stopping this request", "provider", a.provider, "model", a.model)
+			return false
+		}
+		h.restAccount(a.provider, a.model, id, status, cls)
+	case outage && !trial:
+		// Probably the provider. The account only rests if it fails again.
+		h.pool.doubt(id, a.model)
+	default:
+		h.applyAccountAction(a.provider, a.model, id, status, cls)
+	}
+	log.Warn("fallback", "account failed", "provider", a.provider, "model", a.model, "conn", id, "status", status, "transport", transport, "rule", cls.MatchedRuleID)
+
+	if outage || !shared || cls.Action == providers.ActionIgnore {
+		h.pool.routeFailed(a.provider, a.model, id, a.accountCount(), status, started)
+	}
+	return h.pool.paused(a.provider, a.model) == nil
+}
+
+// applyAccountAction carries out the rule or default for a failing account.
+func (h *ChatHandler) applyAccountAction(provider, model, id string, status int, cls providers.ErrorClassification) {
+	var err error
+	switch cls.Action {
+	case providers.ActionDelete:
+		err = h.Repo.DeleteProviderConnection(id)
+	case providers.ActionDisable:
+		err = h.Repo.DisableProviderConnection(id)
+	case providers.ActionIgnore:
+		return
+	default:
+		h.restAccount(provider, model, id, status, cls)
+		return
+	}
+	h.pool.noteStatus(provider, model, status)
+	if err != nil {
+		log.Warn("fallback", "error rule could not "+cls.Action+" the account", "conn", id, "error", err)
+		cls.CooldownMs = 120000
+		h.restAccount(provider, model, id, status, cls)
+		return
+	}
+	log.Warn("fallback", "error rule applied", "action", cls.Action, "provider", provider, "conn", id, "status", status, "rule", cls.MatchedRuleID)
+}
+
+func (h *ChatHandler) restAccount(provider, model, id string, status int, cls providers.ErrorClassification) {
+	seconds := (cls.CooldownMs + 999) / 1000
+	h.pool.rested(provider, model, id, status)
+	if seconds <= 0 {
+		return
+	}
+	if err := h.Repo.LockConnectionModel(id, model, seconds, cls.NewBackoffLevel); err != nil {
+		log.Warn("fallback", "cooldown not saved", "conn", id, "model", model, "error", err)
+	}
+}
+
+// accountSucceeded records a working answer. It writes to the database only
+// when there is a cooldown to clear.
+func (h *ChatHandler) accountSucceeded(provider, model, id string, started time.Time) {
+	if h.pool.succeeded(provider, model, id, started) {
+		if err := h.Repo.UnlockConnectionModel(id, model); err != nil {
+			log.Warn("fallback", "unlock failed", "provider", provider, "model", model, "error", err)
+		}
+	}
+	h.slots.notify()
+}
+
+// routeError turns the failure of a whole pass into a pause when nothing can
+// be sent any more, so the client learns when to come back.
+func (h *ChatHandler) routeError(provider, model string, err error) error {
+	if p := h.pool.paused(provider, model); p != nil {
+		return p
+	}
+	var ue *upstreamError
+	if errors.As(err, &ue) && ue != nil && ue.StatusCode == http.StatusTooManyRequests {
+		if readyAt, ok := h.Repo.ProviderReadyAt(provider, model); !ok {
+			return h.pool.allResting(provider, model, readyAt)
+		}
+	}
+	return err
+}
+
+func usesProxy(c *ConnectionData) bool {
+	if c == nil {
+		return false
+	}
+	if (c.ProxyPoolID != "" && c.ProxyPoolID != "__none__") || c.ConnectionProxyEnabled {
+		return true
+	}
+	enabled, _ := c.ProviderSpecificData["connectionProxyEnabled"].(bool)
+	relay, _ := c.ProviderSpecificData["vercelRelayUrl"].(string)
+	return enabled || relay != ""
+}
+
+// outcomeWriter calls onOutput once, when the first real output reaches the
+// client. Keep-alive comments do not count.
+type outcomeWriter struct {
+	http.ResponseWriter
+	onOutput func()
+}
+
+func (o *outcomeWriter) Write(b []byte) (int, error) {
+	if o.onOutput != nil && len(b) > 0 && !bytes.HasPrefix(b, []byte(":")) {
+		o.onOutput()
+		o.onOutput = nil
+	}
+	return o.ResponseWriter.Write(b)
+}
+
+func (o *outcomeWriter) Flush() {
+	if f, ok := o.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+// ResetPool makes accounts new again after a manual reset.
+func (h *ChatHandler) ResetPool(provider, model string) {
+	provider = providers.ResolveAlias(provider)
+	var ids []string
+	if provider != "" {
+		conns, _ := h.Repo.GetProviderConnections(provider, false)
+		for _, c := range conns {
+			ids = append(ids, c.ID)
+		}
+	}
+	h.pool.reset(provider, model, ids)
+	h.slots.notify()
+}
+
+// AccountHealth returns what the pool knows about these accounts.
+func (h *ChatHandler) AccountHealth(ids []string) map[string]AccountHealth {
+	return h.pool.accountHealth(ids)
+}
+
+// RoutePauses lists the models of a provider that get no traffic right now.
+func (h *ChatHandler) RoutePauses(provider string) []RoutePause { return h.pool.pauses(provider) }
+
+// RetryRoute ends a pause early.
+func (h *ChatHandler) RetryRoute(provider, model string) { h.pool.retryNow(provider, model) }
+
+func clientGone(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || errors.Is(err, context.Canceled)
+}

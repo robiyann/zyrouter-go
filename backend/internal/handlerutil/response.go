@@ -50,8 +50,13 @@ var errorTypes = map[int]struct {
 	http.StatusGatewayTimeout:      {errType: "server_error", errCode: "gateway_timeout"},
 }
 
+// UpstreamPausedMessage starts the one 503 message that clients may read: it
+// carries no upstream detail and says when to come back.
+const UpstreamPausedMessage = "the upstream provider is not responding"
+
 func buildJSONErrorPayload(status int, message string) (string, string, string) {
-	if status >= http.StatusInternalServerError {
+	paused := status == http.StatusServiceUnavailable && strings.HasPrefix(message, UpstreamPausedMessage)
+	if status >= http.StatusInternalServerError && !paused {
 		message = "Internal server error."
 	}
 	errType := "invalid_request_error"
@@ -59,6 +64,9 @@ func buildJSONErrorPayload(status int, message string) (string, string, string) 
 	if t, ok := errorTypes[status]; ok {
 		errType = t.errType
 		errCode = t.errCode
+	}
+	if paused {
+		errCode = "upstream_paused"
 	}
 	lowerMsg := strings.ToLower(message)
 	if strings.Contains(message, "provider_prefix_forbidden") {

@@ -9,13 +9,13 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 	"zyrouter/backend/internal/log"
 
 	"zyrouter/backend/internal/auth"
 	"zyrouter/backend/internal/middleware"
+	"zyrouter/backend/internal/models"
 	"zyrouter/backend/internal/providers"
 	internalproxy "zyrouter/backend/internal/proxy"
 	"zyrouter/backend/internal/proxy/executor"
@@ -72,235 +72,142 @@ func (h *ChatHandler) tryAccounts(
 	endpoint string,
 ) error {
 	apiKey := middleware.GetAuthenticatedApiKeyFromContext(ctx)
-	providerLabel := h.displayProviderLabel(provider)
-	modelLabel := h.displayModelLabel(provider, model)
-	if pinnedConnectionID != "" {
-		if apiKey != nil && !apiKey.IsProviderAllowed(pinnedConnectionID) {
-			return fmt.Errorf("%w: '%s'", auth.ErrProviderNotAllowed, pinnedConnectionID)
+	if pinnedConnectionID != "" && apiKey != nil && !apiKey.IsProviderAllowed(pinnedConnectionID) {
+		return fmt.Errorf("%w: '%s'", auth.ErrProviderNotAllowed, pinnedConnectionID)
+	}
+	release, err := h.pool.admit(provider, model)
+	if err != nil {
+		log.Debug("fallback", "paused", "provider", provider, "model", model, "error", err)
+		return err
+	}
+	defer release()
+
+	attempt := h.newAttempt(provider, model)
+	forward := func(id string, connData *ConnectionData) (error, time.Time) {
+		started := h.pool.now()
+		return h.tryForwardWithConnection(ctx, w, provider, model, id, connData, body, isStream, translateResponse, endpoint), started
+	}
+	finished := func(err error) bool {
+		if err == nil || clientGone(ctx, err) {
+			return true
 		}
+		cw, ok := w.(*committedResponseWriter)
+		return ok && cw.IsCommitted()
+	}
+
+	if pinnedConnectionID != "" {
 		connObj, connData, err := h.getBestConnection(provider, pinnedConnectionID, nil, model)
 		if err != nil {
 			return fmt.Errorf("pinned connection %s: %w", pinnedConnectionID, err)
 		}
-		log.Debug("fallback", "pinned", "provider", providerLabel, "model", modelLabel, "pinnedConn", pinnedConnectionID, "connObj", connObj.ID)
-		return h.tryForwardWithConnection(ctx, w, provider, model, connObj.ID, connData, body, isStream, translateResponse, endpoint)
-	}
-
-	if !h.Repo.IsProviderAvailable(provider, model) {
-		log.Warn("fallback", "skip unhealthy", "provider", providerLabel, "model", modelLabel, "providerId", provider)
-		return fmt.Errorf("provider %s/%s is unhealthy", provider, model)
+		err, started := forward(connObj.ID, connData)
+		if finished(err) || errors.Is(err, errAccountsBusy) {
+			return err
+		}
+		attempt.accounts = 1 // the request may not use any other account
+		attempt.fail(connObj.ID, connData, err, started, false)
+		return h.routeError(provider, model, err)
 	}
 
 	orderedConns, noAuthConn, noAuthData, selErr := h.selectOrderedConnections(provider, nil, model)
-	if selErr != nil || (len(orderedConns) == 0 && noAuthConn == nil) {
-		if cfg, ok := providers.KnownProviders[provider]; ok && (cfg.NoAuth || cfg.DefaultAPIKey != "") {
-			var lastNoAuthErr error
-			for attempt := 0; attempt < 8; attempt++ {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				connObj, connData, gErr := h.getBestConnection(provider, "", nil, model)
-				if gErr != nil || connObj == nil || connData == nil {
-					break
-				}
-				lastNoAuthErr = h.tryForwardWithConnection(ctx, w, provider, model, connObj.ID, connData, body, isStream, translateResponse, endpoint)
-				if lastNoAuthErr == nil {
-					return nil
-				}
-				var ue *upstreamError
-				if errors.As(lastNoAuthErr, &ue) && ue != nil && (ue.StatusCode == 403 || ue.StatusCode == 429 || ue.StatusCode >= 500) {
-					// tryForwardWithConnection already records relay health using
-					// relayCountsAsFailure; recording again here quarantined a healthy
-					// relay after three provider 429s.
-					log.Warn("fallback", "no-auth proxy failed, retrying next proxy", "provider", provider, "model", model, "status", ue.StatusCode, "attempt", attempt+1)
-					select {
-					case <-ctx.Done():
-						return ctx.Err()
-					case <-time.After(100 * time.Millisecond):
-					}
-					continue
-				}
-				return lastNoAuthErr
-			}
-			if lastNoAuthErr != nil {
-				return lastNoAuthErr
-			}
-			defaultKey := cfg.DefaultAPIKey
-			if defaultKey == "" {
-				defaultKey = "public"
-			}
-			return h.tryForwardWithConnection(ctx, w, provider, model, "default", &ConnectionData{APIKey: defaultKey}, body, isStream, translateResponse, endpoint)
+	if selErr != nil {
+		if readyAt, ok := h.Repo.ProviderReadyAt(provider, model); !ok {
+			return h.pool.allResting(provider, model, readyAt)
 		}
-		if selErr != nil {
-			return selErr
-		}
-		return fmt.Errorf("no active connections for provider: %s", provider)
 	}
-	if noAuthConn != nil && len(orderedConns) == 0 {
-		// Virtual no-auth connection with multi-proxy retry support
-		var lastNoAuthErr error
-		for attempt := 0; attempt < 8; attempt++ {
-			if ctx.Err() != nil {
-				return ctx.Err()
+	if len(orderedConns) == 0 {
+		cfg, known := providers.KnownProviders[provider]
+		if noAuthConn == nil && !(known && (cfg.NoAuth || cfg.DefaultAPIKey != "")) {
+			if selErr != nil {
+				return selErr
 			}
-			connObj, connData := noAuthConn, noAuthData
-			if attempt > 0 {
-				var gErr error
-				connObj, connData, gErr = h.getBestConnection(provider, "", nil, model)
-				if gErr != nil || connObj == nil || connData == nil {
-					break
-				}
+			return fmt.Errorf("no active connections for provider: %s", provider)
+		}
+		if noAuthConn == nil {
+			key := cfg.DefaultAPIKey
+			if key == "" {
+				key = "public"
 			}
-			lastNoAuthErr = h.tryForwardWithConnection(ctx, w, provider, model, connObj.ID, connData, body, isStream, translateResponse, endpoint)
-			if lastNoAuthErr == nil {
-				return nil
+			noAuthConn, noAuthData = &models.ProviderConnection{ID: "default"}, &ConnectionData{APIKey: key}
+		}
+		// A provider without accounts: each try goes through the next proxy.
+		for try := 0; ; try++ {
+			err, started := forward(noAuthConn.ID, noAuthData)
+			if finished(err) {
+				return err
 			}
 			var ue *upstreamError
-			if errors.As(lastNoAuthErr, &ue) && ue != nil && (ue.StatusCode == 403 || ue.StatusCode == 429 || ue.StatusCode >= 500) {
-				// tryForwardWithConnection already records relay health using
-				// relayCountsAsFailure; recording again here quarantined a healthy
-				// relay after three provider 429s.
-				log.Warn("fallback", "no-auth proxy failed, retrying next proxy", "provider", provider, "model", model, "status", ue.StatusCode, "attempt", attempt+1)
+			if !errors.As(err, &ue) || ue == nil || (ue.StatusCode != 403 && ue.StatusCode != 429 && ue.StatusCode < 500) {
+				if ue == nil {
+					attempt.fail(noAuthConn.ID, noAuthData, err, started, false)
+				}
+				return h.routeError(provider, model, err)
+			}
+			log.Warn("fallback", "no-auth proxy failed, retrying next proxy", "provider", provider, "model", model, "status", ue.StatusCode, "attempt", try+1)
+			if try < 7 {
 				select {
 				case <-ctx.Done():
 					return ctx.Err()
 				case <-time.After(100 * time.Millisecond):
 				}
-				continue
+				if conn, data, gErr := h.getBestConnection(provider, "", nil, model); gErr == nil && conn != nil && data != nil {
+					noAuthConn, noAuthData = conn, data
+					continue
+				}
 			}
-			return lastNoAuthErr
+			attempt.fail(noAuthConn.ID, noAuthData, err, started, false)
+			return h.routeError(provider, model, err)
 		}
-		return lastNoAuthErr
 	}
 
-	var excludeIDs []string
 	var lastErr error
 	attempts := 0
 	busy := false
-	var consecutive429Count int
-	var first429ConnID string
-
-	for _, c := range orderedConns {
+	for i, c := range orderedConns {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			// The caller is already gone. Retrying here only burns other
-			// accounts and incorrectly changes their cooldown state.
 			return ctxErr
 		}
 		if attempts >= maxFallbackAttempts {
 			busy = false
-			log.Warn("fallback", "attempt limit reached", "provider", providerLabel, "model", modelLabel, "attempts", attempts, "maxAttempts", maxFallbackAttempts)
+			log.Warn("fallback", "attempt limit reached", "provider", provider, "model", model, "attempts", attempts)
 			break
-		}
-		if slices.Contains(excludeIDs, c.ID) {
-			continue
 		}
 		if apiKey != nil && !apiKey.IsProviderAllowed(c.ID) {
 			continue
 		}
-		connObj := c
 		connData, err := h.parseConnectionData(provider, c)
-		if err != nil || connObj == nil {
+		if err != nil {
 			continue
 		}
 		attempts++
-		upstreamKey := extractAPIKey(connData)
-		if upstreamKey == "" {
+		if extractAPIKey(connData) == "" {
 			providerCfg, pErr := h.getProviderConfig(provider, connData)
 			if pErr != nil || providerCfg.DefaultAPIKey == "" {
 				continue
 			}
 		}
-		log.Debug("fallback", "trying connection", "provider", providerLabel, "providerId", provider, "model", modelLabel, "modelId", model, "account", c.Name, "email", c.Email, "priority", c.Priority)
-		if err := h.tryForwardWithConnection(ctx, w, provider, model, c.ID, connData, body, isStream, translateResponse, endpoint); err == nil {
-			return nil
-		} else if errors.Is(err, errAccountsBusy) {
+		err, started := forward(c.ID, connData)
+		if errors.Is(err, errAccountsBusy) {
 			busy = true
 			attempts--
 			continue
-		} else {
-			lastErr = err
 		}
-		if cw, ok := w.(*committedResponseWriter); ok && cw.IsCommitted() {
-			return lastErr
+		if finished(err) {
+			return err
 		}
-		if errors.Is(lastErr, context.Canceled) || ctx.Err() != nil {
-			return lastErr
+		if lastErr == nil {
+			h.pool.preferRecent(model, orderedConns[i+1:])
 		}
-		var ue *upstreamError
-		transportFailure := isRetryableConnectionError(lastErr)
-		if (errors.As(lastErr, &ue) && ue != nil && h.isAccountError(provider, ue)) || transportFailure {
-			// Extract error text from upstream body for classification
-			statusCode := http.StatusBadGateway
-			errorText := ""
-			if ue != nil {
-				statusCode = ue.StatusCode
-				errorText = extractErrorText(ue.Body)
-			}
-
-			// Get current backoff level from this connection
-			currentBackoffLevel := h.Repo.GetConnectionBackoffLevel(connObj.ID)
-			// Classify error using per-provider rules first, then global rules
-			customRules := h.effectiveProviderErrorRules(provider)
-			classification := providers.ClassifyErrorWithRules(statusCode, errorText, currentBackoffLevel, customRules)
-
-			// Circuit breaker: detect consecutive 429 errors across accounts for the same request,
-			// unless a specific short concurrency/rate-limit rule matched (e.g. FreePi 1-request-at-a-time).
-			isShortKnownRule := classification.MatchedRuleID != "" && classification.Action == providers.ActionCooldown && classification.CooldownMs <= 5000
-			// A text rule names this exact error, so it is not an unexplained prompt rejection.
-			isNamedByRule := classification.MatchedText && classification.Action != providers.ActionBackoff
-			if statusCode == http.StatusTooManyRequests && !isShortKnownRule && !isNamedByRule {
-				consecutive429Count++
-				if consecutive429Count == 1 {
-					first429ConnID = connObj.ID
-				} else if consecutive429Count >= 2 && attempts < len(orderedConns) {
-					// Multiple consecutive accounts returned 429 on the exact same request payload
-					// while more accounts remain in the pool. This indicates an upstream prompt-driven filter
-					// (e.g. Google Cloud Code Assist WAF) rather than genuine per-account rate limits.
-					// Abort fallback immediately to protect the remaining account pool from cascade lockout.
-					log.Warn("fallback", "circuit breaker tripped: prompt rejected by upstream across multiple accounts (429), aborting failover to protect account pool",
-						"provider", providerLabel, "model", modelLabel, "attempts", attempts, "remaining_accounts", len(orderedConns)-attempts)
-					if first429ConnID != "" {
-						_ = h.Repo.UnlockConnectionModel(first429ConnID, model)
-					}
-					// Do not lock this second connection, break out of failover loop
-					return lastErr
-				}
-			} else if statusCode != http.StatusTooManyRequests {
-				consecutive429Count = 0
-			}
-
-			cooldownSec := int((classification.CooldownMs + 999) / 1000) // ceil to seconds
-			switch classification.Action {
-			case providers.ActionDelete:
-				if delErr := h.Repo.DeleteProviderConnection(connObj.ID); delErr != nil {
-					log.Warn("fallback", "failed to auto-delete connection on error rule", "connection", connObj.ID, "error", delErr)
-					h.Repo.LockConnectionModel(connObj.ID, model, 120, classification.NewBackoffLevel)
-				} else {
-					log.Warn("fallback", "account auto-deleted by error rule", "failed_account", c.Name, "email", c.Email, "provider", providerLabel, "status", statusCode, "rule", classification.MatchedRuleID)
-				}
-			case providers.ActionDisable:
-				if disErr := h.Repo.DisableProviderConnection(connObj.ID); disErr != nil {
-					log.Warn("fallback", "failed to disable connection on error rule", "connection", connObj.ID, "error", disErr)
-					h.Repo.LockConnectionModel(connObj.ID, model, 120, classification.NewBackoffLevel)
-				} else {
-					log.Warn("fallback", "account disabled by error rule", "failed_account", c.Name, "email", c.Email, "provider", providerLabel, "status", statusCode, "rule", classification.MatchedRuleID)
-				}
-			case providers.ActionIgnore:
-				log.Warn("fallback", "account error ignored by rule, cycling to next connection", "failed_account", c.Name, "provider", providerLabel, "status", statusCode, "rule", classification.MatchedRuleID)
-			default:
-				h.Repo.LockConnectionModel(connObj.ID, model, cooldownSec, classification.NewBackoffLevel)
-				log.Warn("fallback", "account failed, cycling to next connection", "failed_account", c.Name, "email", c.Email, "provider", providerLabel, "providerId", provider, "model", modelLabel, "modelId", model, "status", statusCode, "transport", transportFailure, "cooldown_s", cooldownSec, "rule", classification.MatchedRuleID)
-			}
-			excludeIDs = append(excludeIDs, c.ID)
-			continue
+		lastErr = err
+		if !attempt.fail(c.ID, connData, err, started, i+1 < len(orderedConns)) {
+			return h.routeError(provider, model, err)
 		}
-		return lastErr
 	}
 	if busy {
 		return errAccountsBusy
 	}
 	if lastErr != nil {
-		return lastErr
+		return h.routeError(provider, model, lastErr)
 	}
 	return fmt.Errorf("no available connections for provider: %s", provider)
 }
@@ -308,7 +215,7 @@ func (h *ChatHandler) tryAccounts(
 // isAccountError reports whether an error is handled on the account and moves on
 // to the next one. A provider's own error rule can cover any status.
 func (h *ChatHandler) isAccountError(provider string, ue *upstreamError) bool {
-	return providers.RetryableStatusCodes[ue.StatusCode] ||
+	return providers.RetryableStatusCodes[ue.StatusCode] || ue.StatusCode == http.StatusNotFound || ue.StatusCode >= 500 ||
 		providers.ClassifyErrorWithRules(ue.StatusCode, extractErrorText(ue.Body), 0, h.effectiveProviderErrorRules(provider)).MatchedRule
 }
 
@@ -398,10 +305,24 @@ func (h *ChatHandler) tryForwardWithConnection(
 	translateResponse bool,
 	endpoint string,
 ) error {
-	if !h.slots.tryAcquire(connectionID, h.accountConcurrencyLimit(provider)) {
+	trial, ok := h.pool.startTrial(connectionID, model)
+	if !ok {
 		return errAccountsBusy
 	}
+	if !h.slots.tryAcquire(connectionID, h.accountConcurrencyLimit(provider)) {
+		if trial {
+			h.pool.endTrial(connectionID, model)
+		}
+		return errAccountsBusy
+	}
+	// Runs after the trial has ended, because it wakes waiting requests.
 	defer h.slots.release(connectionID)
+	if trial {
+		defer h.pool.endTrial(connectionID, model)
+	}
+	accountStart := h.pool.now()
+	// A long stream must not keep the account on trial until its end.
+	w = &outcomeWriter{ResponseWriter: w, onOutput: func() { h.accountSucceeded(provider, model, connectionID, accountStart) }}
 	ctx = translator.WithUsageCapture(ctx)
 	if strat, ok := h.getProviderStrategy(provider); ok && strat.GzipRequests != nil {
 		ctx = internalproxy.WithGzipAllowed(ctx, *strat.GzipRequests)
@@ -579,9 +500,7 @@ func (h *ChatHandler) tryForwardWithConnection(
 		if proxyPoolID != "" && proxyPoolID != "__none__" {
 			h.Repo.RecordProxySuccess(proxyPoolID)
 		}
-		if unlockErr := h.Repo.UnlockConnectionModel(connectionID, model); unlockErr != nil {
-			log.Warn("fallback", "unlock failed", "provider", provider, "model", model, "error", unlockErr)
-		}
+		h.accountSucceeded(provider, model, connectionID, accountStart)
 		usage := translator.GetAndClearUsage(ctx)
 		if usage == nil {
 			usage = &translator.OpenAIUsage{}

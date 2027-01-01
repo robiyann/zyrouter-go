@@ -61,7 +61,7 @@ func TestFreePi_AccountFallbackOnSilentFallback(t *testing.T) {
 	}
 }
 
-func TestFreePi_StreamFallbackReturns502WithoutPartialSSE(t *testing.T) {
+func TestFreePi_StreamFallbackReturns503WithoutPartialSSE(t *testing.T) {
 	badUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = w.Write([]byte("data: {\"id\":\"1\",\"model\":\"deepseek-v4-flash-0731\",\"choices\":[{\"delta\":{\"content\":\"wrong\"}}]}\n\n"))
@@ -86,8 +86,8 @@ func TestFreePi_StreamFallbackReturns502WithoutPartialSSE(t *testing.T) {
 
 	h.HandleChatCompletions(rec, req)
 
-	if rec.Code != http.StatusBadGateway {
-		t.Fatalf("expected 502 on silent fallback stream, got %d: %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 on silent fallback stream, got %d: %s", rec.Code, rec.Body.String())
 	}
 	if strings.Contains(rec.Body.String(), "wrong") {
 		t.Errorf("expected zero leaked fallback content, got %s", rec.Body.String())
