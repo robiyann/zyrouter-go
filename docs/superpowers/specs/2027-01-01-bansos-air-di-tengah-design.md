@@ -1,6 +1,6 @@
 # Bansos: Air di tengah
 
-Status: menunggu persetujuan pemilik
+Status: dibangun 2027-01-01. Ringkasan disimpan per 10 menit, bukan per jam, supaya "1 jam terakhir" akurat; baris di atas 48 jam dihapus dan totalnya tetap.
 Tanggal: 2027-01-01
 Menggantikan tampilan, gerakan, dan batas ukuran di [2026-12-25-bansos-tangki-hidup-design.md](2026-12-25-bansos-tangki-hidup-design.md).
 

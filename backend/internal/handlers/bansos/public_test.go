@@ -67,8 +67,8 @@ func TestPublicPageIsOneFileForEveryBansos(t *testing.T) {
 
 	size := 0
 	assets := regexp.MustCompile(`/bansos/_/[\w.-]+`).FindAllString(first, -1)
-	if len(assets) != 2 {
-		t.Fatalf("expected one stylesheet and one script, got %v", assets)
+	if len(assets) != 3 {
+		t.Fatalf("expected one stylesheet and two scripts, got %v", assets)
 	}
 	for _, path := range append(assets, "/bansos/"+other.ID) {
 		res, body := env.get(t, path, "Accept-Encoding", "gzip")
@@ -80,8 +80,8 @@ func TestPublicPageIsOneFileForEveryBansos(t *testing.T) {
 		}
 		size += len(body)
 	}
-	if size > 15<<10 {
-		t.Errorf("the page weighs %d bytes, more than 15 KB", size)
+	if size > 60<<10 {
+		t.Errorf("the page weighs %d bytes, more than 60 KB", size)
 	}
 	t.Logf("page: %d bytes compressed", size)
 

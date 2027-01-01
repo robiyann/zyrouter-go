@@ -6,6 +6,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	stats "zyrouter/backend/internal/bansos"
 	"zyrouter/backend/internal/constants"
 	"zyrouter/backend/internal/db"
 	"zyrouter/backend/internal/handlers/admin"
@@ -18,6 +19,7 @@ import (
 	"zyrouter/backend/internal/middleware"
 	"zyrouter/backend/internal/models"
 	"zyrouter/backend/internal/providers"
+	"zyrouter/backend/internal/shutdown"
 )
 
 // Re-export TokenSaverConfig for root compatibility
@@ -236,7 +238,9 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *admin
 	r.Post("/api/auth/logout", logoutHandler.ServeHTTP)
 	r.Get("/api/auth/status", HandleAuthStatus(repo))
 
-	bansos.NewHandler(repo, func(key *models.APIKey) ([]bansos.Model, error) {
+	counts := stats.NewStats(repo)
+	shutdown.OnExit(counts.Flush)
+	bansos.NewHandler(repo, counts, func(key *models.APIKey) ([]bansos.Model, error) {
 		list, err := chatH.ListKeyModels(key)
 		out := make([]bansos.Model, len(list))
 		for i, m := range list {
@@ -251,6 +255,7 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *admin
 		r.Use(middleware.RequireBrowserCSRF)
 		// Before decompress, which reads the body.
 		r.Use(middleware.NewBansosLimiter().Limit)
+		r.Use(counts.Track)
 		r.Use(decompress)
 		r.Post("/api/auth/change-password", HandleAuthChangePassword(repo))
 		r.Get("/api/admin/account-types", adminH.HandleGetAccountTypes)

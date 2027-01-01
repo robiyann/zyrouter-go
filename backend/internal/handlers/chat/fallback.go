@@ -14,6 +14,7 @@ import (
 	"zyrouter/backend/internal/log"
 
 	"zyrouter/backend/internal/auth"
+	"zyrouter/backend/internal/bansos"
 	"zyrouter/backend/internal/db"
 	"zyrouter/backend/internal/middleware"
 	"zyrouter/backend/internal/models"
@@ -76,6 +77,7 @@ func (h *ChatHandler) tryAccounts(
 	if pinnedConnectionID != "" && apiKey != nil && !apiKey.IsProviderAllowed(pinnedConnectionID) {
 		return fmt.Errorf("%w: '%s'", auth.ErrProviderNotAllowed, pinnedConnectionID)
 	}
+	bansos.VisitFrom(ctx).Tried(publicModelFromContext(ctx))
 	route := provider
 	if pinnedConnectionID != "" {
 		route = pinnedRoute(provider, pinnedConnectionID)

@@ -6,6 +6,7 @@ var (
 	mu    sync.Mutex
 	fired bool
 	done  = make(chan struct{})
+	last  []func()
 )
 
 // Done returns a channel that is closed when shutdown begins.
@@ -29,4 +30,22 @@ func Cancel() {
 	}
 	fired = true
 	close(done)
+}
+
+// OnExit adds work that RunExit does after the last request has ended.
+func OnExit(f func()) {
+	mu.Lock()
+	defer mu.Unlock()
+	last = append(last, f)
+}
+
+// RunExit saves what is still only in memory.
+func RunExit() {
+	mu.Lock()
+	todo := last
+	last = nil
+	mu.Unlock()
+	for _, f := range todo {
+		f()
+	}
 }

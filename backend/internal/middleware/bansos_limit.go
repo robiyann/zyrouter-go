@@ -49,7 +49,7 @@ func (l *BansosLimiter) Limit(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		release, wait, message := l.enter(key, limitIP(r))
+		release, wait, message := l.enter(key, VisitorIP(r))
 		if release == nil {
 			seconds := max(1, int((wait+time.Second-1)/time.Second))
 			w.Header().Set("Retry-After", strconv.Itoa(seconds))
@@ -127,16 +127,22 @@ func (l *BansosLimiter) sweep(now time.Time) {
 	}
 }
 
-// limitIP is the address a limit counts against. Our nginx always writes
+// VisitorIP is the address a limit counts against. Our nginx always writes
 // X-Real-IP itself, while it passes on a CF-Connecting-IP that the client may
-// have made up. An IPv6 user owns a whole /64, so that counts as one address.
-func limitIP(r *http.Request) string {
+// have made up.
+func VisitorIP(r *http.Request) string {
 	address := RequestClientIP(r)
 	if r.Header.Get("X-9r-Via-Proxy") != "" && IsTrustedProxy(r.RemoteAddr) {
 		if real := strings.TrimSpace(r.Header.Get("X-Real-IP")); net.ParseIP(real) != nil {
 			address = real
 		}
 	}
+	return IPGroup(address)
+}
+
+// IPGroup returns an address in its shortest form. An IPv6 user owns a whole
+// /64, so that counts as one address.
+func IPGroup(address string) string {
 	ip := net.ParseIP(address)
 	if ip == nil {
 		return address

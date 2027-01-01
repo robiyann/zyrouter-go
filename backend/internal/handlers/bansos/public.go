@@ -91,11 +91,16 @@ type entry struct {
 	models     []Model
 	modelsAt   time.Time
 	modelsType string
+
+	statsMu sync.Mutex
+	stats   *body
+	statsAt time.Time
 }
 
 // Handler serves all bansos pages.
 type Handler struct {
 	repo   *db.Repo
+	stats  *stats.Stats
 	models ListModels
 	page   *body
 	assets map[string]*body
@@ -104,12 +109,13 @@ type Handler struct {
 	entries map[string]*entry
 }
 
-func NewHandler(repo *db.Repo, list ListModels) *Handler {
-	h := &Handler{repo: repo, models: list, assets: map[string]*body{}, entries: map[string]*entry{}}
+func NewHandler(repo *db.Repo, counts *stats.Stats, list ListModels) *Handler {
+	h := &Handler{repo: repo, stats: counts, models: list, assets: map[string]*body{}, entries: map[string]*entry{}}
 	html := string(mustRead("index.html"))
 	for placeholder, file := range map[string]struct{ name, contentType string }{
-		"{{css}}": {"page.css", "text/css; charset=utf-8"},
-		"{{js}}":  {"page.js", "text/javascript; charset=utf-8"},
+		"{{css}}":  {"page.css", "text/css; charset=utf-8"},
+		"{{js}}":   {"page.js", "text/javascript; charset=utf-8"},
+		"{{gsap}}": {"gsap.min.js", "text/javascript; charset=utf-8"},
 	} {
 		asset := newBody(file.contentType, mustRead(file.name))
 		name := asset.etag + "-" + file.name
@@ -134,6 +140,7 @@ func (h *Handler) Mount(r chi.Router) {
 	r.Get("/bansos/{id}", h.html)
 	r.Get("/bansos/{id}/data", h.payload(func(e *entry) *body { return e.data }))
 	r.Get("/bansos/{id}/live", h.payload(func(e *entry) *body { return e.live }))
+	r.Get("/bansos/{id}/stats", h.statsPayload)
 }
 
 func (h *Handler) asset(w http.ResponseWriter, r *http.Request) {
@@ -158,19 +165,22 @@ func (h *Handler) html(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) payload(pick func(*entry) *body) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		data, live, err := h.load(chi.URLParam(r, "id"))
-		if errors.Is(err, db.ErrBansosNotFound) {
-			w.Header().Set("Cache-Control", "no-store")
-			handlerutil.WriteJSONError(w, http.StatusNotFound, "bansos not found")
-			return
-		}
 		if err != nil {
-			log.Error("bansos", "page data failed", "error", err)
-			w.Header().Set("Cache-Control", "no-store")
-			handlerutil.WriteJSONError(w, http.StatusServiceUnavailable, "bansos is temporarily unavailable")
+			writeError(w, err)
 			return
 		}
 		pick(&entry{data: data, live: live}).write(w, r, http.StatusOK, "no-store")
 	}
+}
+
+func writeError(w http.ResponseWriter, err error) {
+	w.Header().Set("Cache-Control", "no-store")
+	if errors.Is(err, db.ErrBansosNotFound) {
+		handlerutil.WriteJSONError(w, http.StatusNotFound, "bansos not found")
+		return
+	}
+	log.Error("bansos", "page data failed", "error", err)
+	handlerutil.WriteJSONError(w, http.StatusServiceUnavailable, "bansos is temporarily unavailable")
 }
 
 // load returns the payloads of one bansos, reading the database at most once

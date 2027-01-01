@@ -161,11 +161,11 @@ func TestBansosLimitAddress(t *testing.T) {
 	}
 	direct := l.request(t, "/v1/chat/completions", "5.5.5.5")
 	direct.RemoteAddr = "8.8.8.8:1"
-	if got := limitIP(direct); got != "8.8.8.8" {
+	if got := VisitorIP(direct); got != "8.8.8.8" {
 		t.Errorf("address without our nginx = %s", got)
 	}
 	for ip, want := range map[string]string{"2001:db8:1:2:aaaa::1": "2001:db8:1:2::", "2001:db8:1:2:bbbb::9": "2001:db8:1:2::", "::ffff:1.2.3.4": "1.2.3.4"} {
-		if got := limitIP(l.request(t, "/", ip)); got != want {
+		if got := VisitorIP(l.request(t, "/", ip)); got != want {
 			t.Errorf("%s counts as %s, want %s", ip, got, want)
 		}
 	}

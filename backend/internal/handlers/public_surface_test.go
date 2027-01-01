@@ -25,7 +25,7 @@ func TestOnlyPublicRoutesAreReachableWithABansosKey(t *testing.T) {
 	open := map[string]bool{
 		"/health": true, "/api/hello": true, "/api/auth/login": true,
 		"/api/auth/logout": true, "/api/auth/status": true,
-		"/bansos/_/{file}": true, "/bansos/{id}": true, "/bansos/{id}/data": true, "/bansos/{id}/live": true,
+		"/bansos/_/{file}": true, "/bansos/{id}": true, "/bansos/{id}/data": true, "/bansos/{id}/live": true, "/bansos/{id}/stats": true,
 	}
 
 	database, err := db.OpenDatabase(filepath.Join(t.TempDir(), "test.sqlite"))

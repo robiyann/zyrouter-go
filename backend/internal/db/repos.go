@@ -398,6 +398,7 @@ func validateAliasRestrictions(raw *string) error {
 // DeleteApiKey removes an API key by primary key ID.
 func (r *Repo) DeleteApiKey(id string) error {
 	for _, query := range []string{
+		"DELETE FROM bansosStats WHERE bansosId IN (SELECT id FROM bansos WHERE apiKeyId = ?)",
 		"DELETE FROM bansos WHERE apiKeyId = ?",
 		"DELETE FROM apiKeyCounters WHERE apiKeyId = ?",
 		"DELETE FROM apiKeys WHERE id = ?",

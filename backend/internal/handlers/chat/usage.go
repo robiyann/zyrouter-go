@@ -69,6 +69,11 @@ func (h *ChatHandler) logUsage(info *UsageLogInfo, usage *translator.OpenAIUsage
 	}
 	if info.BansosID != "" {
 		bansos.Record(info.APIKeyID, info.PublicModel, int64(totalTokens), now)
+		info.Visit.Answered(bansos.Answer{
+			Model: info.PublicModel, OK: status == "200",
+			Input: usage.PromptTokens, Output: usage.CompletionTokens, Cache: usage.GetCachedTokens(),
+			FirstMs: ttftMs, TotalMs: latencyMs,
+		})
 	}
 	reqID := fmt.Sprintf("%d-%s", now.UnixMilli(), info.Model)
 	cost := pricing.EstimateCost(info.Model, usage.PromptTokens, usage.CompletionTokens)
@@ -228,6 +233,7 @@ func newUsageLogInfo(ctx context.Context, provider, model, connectionID, proxyPo
 		ClientIP:       audit.ClientIP,
 		ClientSource:   audit.ClientSource,
 		BansosID:       audit.BansosID,
+		Visit:          bansos.VisitFrom(ctx),
 	}
 }
 

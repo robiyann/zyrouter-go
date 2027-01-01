@@ -1,5 +1,13 @@
 # Zyrouter Unified Changelog
 
+### 2027-01-01 · New public bansos page
+
+- The remaining tokens stand in the middle of the first screen. The drop now falls in the exact centre at every size and breaks into a crown, droplets, and ripples. Before, the droplets were removed in the same frame they appeared.
+- Visitors see the success rate, requests per hour for 24 hours, time to the first token, speed, the approximate number of people, and for each model its condition, speed, and share. "Salin API key" is on the first screen.
+- Figures come from `GET /bansos/{id}/stats`, which is shared for 30 seconds. One visitor request counts once, also when the router had to try several accounts. IP addresses, accounts, providers, and costs are never sent.
+- The opening uses GSAP 3.15.1, served by the router itself. The page is about 47 KB compressed, and "Reduce motion" shows everything at once.
+- The time to the first token of custom providers now includes the wait for the provider. Before, it was too low.
+
 ### 2027-01-01 · Plain proxies for custom providers, safer login lockout
 
 - Custom providers now use the HTTP or SOCKS5 proxy set on an account or pool. Before, only relays worked and a plain proxy was silently ignored.

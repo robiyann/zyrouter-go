@@ -50,6 +50,7 @@ func (h *ChatHandler) forwardRequestWithClient(
 			body = sanitized
 		}
 	}
+	start := time.Now() // the time to the first token includes waiting for the provider
 	resp, err := internalproxy.ForwardOpenAI(ctx, client, cfg, apiKey, body, isStream)
 	if err != nil {
 		return fmt.Errorf("forward to upstream: %w", err)
@@ -70,7 +71,6 @@ func (h *ChatHandler) forwardRequestWithClient(
 		return &upstreamError{StatusCode: resp.StatusCode, Body: respBody}
 	}
 
-	start := time.Now()
 	if metrics == nil {
 		metrics = &streamMetrics{}
 	}

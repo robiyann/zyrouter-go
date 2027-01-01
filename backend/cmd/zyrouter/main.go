@@ -229,6 +229,7 @@ func runServer(cCtx *cli.Context) error {
 	} else {
 		log.Println("Server stopped gracefully")
 	}
+	shutdown.RunExit()
 	authlog.Shutdown()
 	return nil
 }

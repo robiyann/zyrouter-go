@@ -1,6 +1,8 @@
 package shared
 
 import (
+	"zyrouter/backend/internal/bansos"
+
 	"bytes"
 
 	"zyrouter/backend/internal/proxy"
@@ -59,6 +61,8 @@ type UsageLogInfo struct {
 	ErrorMessage string
 	// BansosID marks a public key, whose chat content must never be stored.
 	BansosID string
+	// Visit counts the request for the public page; nil for other keys.
+	Visit *bansos.Visit
 }
 
 // ResponseCaptureMax is the maximum response content retained for token
