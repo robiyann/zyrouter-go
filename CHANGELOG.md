@@ -1,5 +1,11 @@
 # Zyrouter Unified Changelog
 
+### 2027-01-01 · Plain proxies for custom providers, safer login lockout
+
+- Custom providers now use the HTTP or SOCKS5 proxy set on an account or pool. Before, only relays worked and a plain proxy was silently ignored.
+- Through a plain proxy, an answer may take 2 minutes to start, as without one. Before, it was cut off after 10 seconds.
+- The nginx example overwrites `CF-Connecting-IP`. Before, a visitor could send a made-up one to get around the login lockout. Existing nginx setups need the same line.
+
 ### 2027-01-01 · Smart account pool
 
 - The router remembers for each account and model whether it is new, working, resting, or on trial. After a cooldown an account takes one request at a time until one succeeds. A retry goes to the account that worked most recently.

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -473,5 +474,37 @@ func TestPoolPinnedAccountOnlyPausesItself(t *testing.T) {
 	rig.answer(fails(0))
 	if rec := pinned(); rec.Code != 200 {
 		t.Errorf("recovery: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestPoolCustomProviderUsesPlainProxy(t *testing.T) {
+	rig := newPoolRig(t, 2)
+	var proxied atomic.Int32
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxied.Add(1)
+		r.RequestURI = ""
+		resp, err := http.DefaultTransport.RoundTrip(r)
+		if err != nil {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
+		w.WriteHeader(resp.StatusCode)
+		io.Copy(w, resp.Body)
+	}))
+	defer proxy.Close()
+	if _, err := rig.raw.Exec(`UPDATE providerConnections SET data = json_set(data, '$.connectionProxyEnabled', json('true'), '$.connectionProxyUrl', ?) WHERE id = 'a1'`, proxy.URL); err != nil {
+		t.Fatal(err)
+	}
+	if rec := rig.send(); rec.Code != 200 || rig.took() != "a1" || proxied.Load() != 1 {
+		t.Fatalf("status %d, requests through the proxy %d, want 1", rec.Code, proxied.Load())
+	}
+	proxy.Close()
+	if rec := rig.send(); rec.Code != 200 || rig.took() != "a2" {
+		t.Errorf("a dead proxy must move on to the next account: %d", rec.Code)
+	}
+	if _, free := rig.repo.ProviderReadyAt("bn", "m"); !free {
+		t.Error("a dead proxy must not put accounts on a cooldown")
 	}
 }

@@ -18,6 +18,10 @@ import (
 	"zyrouter/backend/internal/proxy/oauth"
 )
 
+// upstreamHeaderTimeout is the same with and without a proxy. An answer that is
+// not streamed only starts once the model is done.
+const upstreamHeaderTimeout = 2 * time.Minute
+
 // NewChatHandler creates a ChatHandler with the given repository and a streaming-capable HTTP client.
 // Pass a TokenSaverConfig to enable token saver features, or nil for all-off defaults.
 func NewChatHandler(repo *db.Repo, ts ...*shared.TokenSaverConfig) *ChatHandler {
@@ -32,7 +36,7 @@ func NewChatHandler(repo *db.Repo, ts ...*shared.TokenSaverConfig) *ChatHandler 
 	// start responding — closing the "accept then go silent" gap without
 	// killing a stream that has already begun.
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.ResponseHeaderTimeout = 2 * time.Minute
+	transport.ResponseHeaderTimeout = upstreamHeaderTimeout
 	return &ChatHandler{
 		Repo: repo,
 		Client: &http.Client{

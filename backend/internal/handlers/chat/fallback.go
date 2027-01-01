@@ -439,7 +439,7 @@ func (h *ChatHandler) tryForwardWithConnection(
 		if providerCfg.IsGeminiNative() {
 			return h.forwardGeminiNativeRequest(ctx, w, provider, providerCfg, apiKey, connectionID, nextBody, isStream, translateResponse, httpClient, metrics)
 		}
-		return h.forwardRequest(ctx, w, providerCfg, apiKey, nextBody, isStream, translateResponse, metrics)
+		return h.forwardRequestWithClient(ctx, w, providerCfg, apiKey, nextBody, isStream, translateResponse, metrics, httpClient)
 	}
 	pipedBody, _ = dropParams(pipedBody, h.knownRejectedParams(provider, model))
 	fwdErr = forward(pipedBody)

@@ -569,7 +569,7 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) *http.Cli
 		transport := http.DefaultTransport.(*http.Transport).Clone()
 		transport.Proxy = nil
 		transport.DisableKeepAlives = disableKeepAlives
-		transport.ResponseHeaderTimeout = 10 * time.Second
+		transport.ResponseHeaderTimeout = upstreamHeaderTimeout
 		if ctxDialer, ok := dialer.(xproxy.ContextDialer); ok {
 			transport.DialContext = ctxDialer.DialContext
 		} else {
@@ -593,8 +593,7 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) *http.Cli
 		transport := http.DefaultTransport.(*http.Transport).Clone()
 		transport.Proxy = http.ProxyURL(parsedURL)
 		transport.DisableKeepAlives = disableKeepAlives
-		// Bound proxy connection stalls without cutting off established streams.
-		transport.ResponseHeaderTimeout = 10 * time.Second
+		transport.ResponseHeaderTimeout = upstreamHeaderTimeout
 		client := &http.Client{
 			Transport: transport,
 			Timeout:   h.Client.Timeout,
