@@ -94,6 +94,8 @@ func setupRoutesWithHandlers(r interface {
 	r.Post("/api/providers/{id}/test-gzip", adminH.HandleTestProviderGzip)
 	r.Get("/api/providers/{id}/error-rules", adminH.HandleGetProviderErrorRules)
 	r.Put("/api/providers/{id}/error-rules", adminH.HandleUpdateProviderErrorRules)
+	r.Get("/api/providers/{id}/effort-rules", adminH.HandleEffortRules)
+	r.Put("/api/providers/{id}/effort-rules", adminH.HandleEffortRules)
 	r.Post("/api/providers/{id}/health-check", adminH.HandleHealthCheckProviderConnections)
 	r.Post("/api/providers/{id}/connections/bulk-delete", adminH.HandleBulkDeleteProviderConnections)
 	r.Get("/api/providers/{id}/connections", adminH.HandleListConnections)

@@ -14,7 +14,10 @@
 - A banned or temporarily blocked visitor waits 10 seconds for each refusal, so retrying in a burst gets them nowhere. These requests are not in the log, the history, or the success rate.
 - A bansos can ban misbehaving IP addresses on its own. Turn on auto ban in its settings and choose which share of the last 100 requests must keep to the limits per IP address, and how long a ban lasts. Provider errors do not count against a visitor.
 - A bansos visitor whose last 3 requests all failed while the same model answered others waits 5 minutes. Their retries no longer reach the provider or lower the success rate.
-- A request that two accounts refuse with `429` stops there when the provider answers other requests, also when an error rule handles `429`. Before, it went through 10 accounts. Rules with a text still try every account.
+- When a provider refuses a reasoning effort, such as `medium`, the router sends the request again with the nearest effort the provider has. It remembers this for that provider and model only. The `X-Zyrouter-Effort` header shows the change.
+- A request that several accounts refuse with `429` while the provider answers others stops early, also when an error rule handles `429`. After two accounts the router tries another effort if the request has one that never worked. Otherwise it stops after four accounts instead of ten.
+- A request the provider refuses with `400` now returns `400` and not `502`, so clients do not send it again.
+- The error list of a bansos shows the provider's error codes, the effort, the number of tools, and the size of a request. Prompts stay hidden.
 - The visitors table says why requests were over the limit: too fast, too many at once, or sent while blocked or banned.
 - The success rate covers the last 100 requests, not 24 hours, so it recovers soon after a problem is over.
 - A bansos created from `panel.<domain>` now suggests `api.<domain>` as its address. Before, visitors were given the dashboard address as the base URL.

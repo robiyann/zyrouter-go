@@ -20,8 +20,13 @@ type providerAttempt struct {
 	route           string // the pool entry: the provider, or one pinned account
 	accounts        int    // active accounts; 0 until it is needed
 	limited         []limitedAccount
-	ruled           int // 429s in a row that an error rule without a text handled
+	refused         bool // stopped because the provider refuses this request
+	adaptable       bool // its effort may be why, and another one can be tried
+	adapted         bool // it already runs with another effort
+	ruled           int  // 429s in a row that an error rule without a text handled
 }
+
+const maxRefusals = 4
 
 type limitedAccount struct {
 	id    string
@@ -30,6 +35,16 @@ type limitedAccount struct {
 
 func (h *ChatHandler) newAttempt(provider, model string) *providerAttempt {
 	return &providerAttempt{h: h, provider: provider, model: model, route: provider}
+}
+
+// refusalsAllowed is how many accounts may answer 429 before the request is the
+// suspect. Several accounts can be at their limit at once, so a request with
+// nothing else to change gets more of them.
+func (a *providerAttempt) refusalsAllowed() int {
+	if a.adaptable || a.adapted {
+		return 2
+	}
+	return maxRefusals
 }
 
 func (a *providerAttempt) accountCount() int {
@@ -101,6 +116,7 @@ func (a *providerAttempt) fail(id string, connData *ConnectionData, err error, s
 				}
 			}
 			h.pool.noteStatus(a.route, a.model, status)
+			a.refused = true
 			log.Warn("fallback", "two accounts in a row returned 429, stopping this request", "provider", a.provider, "model", a.model)
 			return false
 		}
@@ -116,10 +132,11 @@ func (a *providerAttempt) fail(id string, connData *ConnectionData, err error, s
 	if outage || !shared || cls.Action == providers.ActionIgnore {
 		h.pool.routeFailed(a.route, a.model, id, a.accountCount(), status, started)
 	}
-	if a.ruled >= 2 && more && h.pool.workedLately(a.route, a.model) {
+	if a.ruled >= a.refusalsAllowed() && more && h.pool.workedLately(a.route, a.model) {
+		a.refused = true
 		// Others get answers right now, so the provider refuses this request and
 		// not the accounts. More tries only make more accounts look bad.
-		log.Warn("fallback", "two accounts refused a request while others work, stopping it", "provider", a.provider, "model", a.model)
+		log.Warn("fallback", "accounts refuse a request while others work, stopping it", "accounts", a.ruled, "provider", a.provider, "model", a.model)
 		return false
 	}
 	return h.pool.paused(a.route, a.model) == nil

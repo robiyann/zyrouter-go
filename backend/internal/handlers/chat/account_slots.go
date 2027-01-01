@@ -130,6 +130,10 @@ func writeForwardError(w http.ResponseWriter, err error, write func(http.Respons
 		write(w, http.StatusRequestEntityTooLarge, "request is too large for the upstream; remove large images or start a new conversation")
 		return
 	}
+	if ue != nil && (ue.StatusCode == http.StatusBadRequest || ue.StatusCode == http.StatusUnprocessableEntity) {
+		write(w, http.StatusBadRequest, "the provider refused this request; check its parameters or start a new conversation")
+		return
+	}
 	if ue != nil && ue.StatusCode == http.StatusTooManyRequests {
 		seconds := max(1, int(time.Until(mustParseTime(extractRetryAfter(ue.Body))).Seconds()+1))
 		if extractRetryAfter(ue.Body) == "" {

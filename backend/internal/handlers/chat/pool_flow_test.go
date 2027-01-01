@@ -509,15 +509,15 @@ func TestPoolCustomProviderUsesPlainProxy(t *testing.T) {
 	}
 }
 
-// While others get answers, two accounts that refuse one request say something
+// While others get answers, several accounts that refuse one request say something
 // about the request, also when the owner's rule handles 429.
 func TestPoolStopsARefusedRequestWhileOthersWork(t *testing.T) {
-	for text, want := range map[string]string{"": "a1 a2", "nope": "a1 a2 a3 a4"} {
-		rig := newPoolRig(t, 5)
+	for text, want := range map[string]string{"": "a1 a2 a3 a4", "nope": "a1 a2 a3 a4 a5 a6"} {
+		rig := newPoolRig(t, 6)
 		rig.configure(t, "fallback", providers.ProviderErrorRule{ID: "r", Status: 429, Text: text, Action: providers.ActionCooldown, CooldownSec: 60, Enabled: true})
 		rig.send()
 		rig.took()
-		rig.answer(fails(429, "a1", "a2", "a3"))
+		rig.answer(fails(429, "*"))
 		rig.send()
 		if got := rig.took(); got != want {
 			t.Errorf("rule text %q: tried %q, want %q", text, got, want)

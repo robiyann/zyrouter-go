@@ -93,6 +93,8 @@ var (
 		"POST /api/providers/{id}/pauses/retry":        `{"model":"..."} ends a pause now`,
 		"POST /api/providers/{id}/health-check":        `{"connectionIds":["..."]} sends live requests`,
 		"POST /admin/health/reset":                     `?provider=&model= clears cooldowns; no body`,
+		"GET /api/providers/{id}/effort-rules":         `reasoning efforts replaced for this provider; the router learns them from refusals (manual: false)`,
+		"PUT /api/providers/{id}/effort-rules":         `{"model":"upstream model or * for all","from":"medium","to":"high"} sets one rule; an empty "to" removes it`,
 		"PUT /api/providers/{id}/error-rules":          `{"rules":[{"id":"...","status":429,"text":"...","action":"cooldown","cooldownSec":60,"enabled":true}]} replaces all rules; read them first. action: cooldown, disable, or delete`,
 		"PUT /api/settings":                            `only the keys to change; providerStrategies and other maps are replaced as a whole, so read them first`,
 		"POST /api/admin/bansos":                       `{"title","message","publicBaseUrl","accountTypeId","tokenBudget","expiresAt","requestsPerMinute","tokensPerDay","ipPerMinute","autoBan","autoBanPercent","autoBanHours","ipConcurrent"}`,

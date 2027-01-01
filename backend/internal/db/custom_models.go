@@ -119,6 +119,11 @@ func (r *Repo) SetKV(scope, key, value string) error {
 	return err
 }
 
+func (r *Repo) DeleteKV(scope, key string) error {
+	_, err := r.db.Exec(`DELETE FROM kv WHERE scope = ? AND key = ?`, scope, key)
+	return err
+}
+
 // GetProviderFetchedInventory returns persisted upstream model IDs for a provider.
 func (r *Repo) GetProviderFetchedInventory(provider string) ([]string, bool, error) {
 	key := strings.ToLower(strings.TrimSpace(provider))

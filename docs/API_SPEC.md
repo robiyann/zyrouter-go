@@ -86,7 +86,10 @@ Cline access tokens are normalized with the upstream-required `workos:` prefix a
 - Key milik bansos hanya bisa diubah lewat endpoint bansos; endpoint di atas menjawab `409`.
 - Kode penolakan: `403 key_expired`, `403 key_paused`, `403 budget_exhausted`, `429 accounts_busy`.
 - `429` karena semua akun kena limit dan `503 upstream_paused` karena provider tidak merespons selalu membawa `Retry-After`.
-- Request yang ditolak dua akun berturut-turut dengan `429` berhenti di situ bila provider masih menjawab request lain dalam semenit terakhir, termasuk bila ada aturan error untuk `429`. Aturan yang memakai teks tetap mencoba akun berikutnya.
+- Bila provider menjawab `429` ke beberapa akun berturut-turut padahal dalam semenit terakhir masih menjawab request lain, router mencurigai request-nya. Kalau ada effort yang belum pernah terbukti diterima, setelah dua akun router mencoba effort lain sekali. Tanpa effort yang bisa diganti, request berhenti setelah empat akun. Aturan error yang memakai teks tetap mencoba akun berikutnya.
+- `400` bila provider menolak isi request. Mengulang request yang sama tidak akan berhasil.
+- Header `X-Zyrouter-Effort: medium -> high` muncul bila router mengganti effort. Router mempelajarinya dari penolakan provider, hanya untuk provider dan model itu, dan memeriksanya lagi setelah 7 hari.
+- `GET /api/providers/{id}/effort-rules` menampilkan aturannya. `PUT` dengan `{"model","from","to"}` membuat aturan manual yang tidak kedaluwarsa (`model` `*` untuk semua model); `to` kosong menghapusnya.
 
 ### 3.3.0. Bansos (`/api/admin/bansos`)
 - `GET /api/admin/bansos` — Daftar bansos beserta pemakaian dan status (`active`, `paused`, `expired`, `exhausted`).

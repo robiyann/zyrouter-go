@@ -187,6 +187,30 @@ func (h *AdminHandler) HandleRetryPause(w http.ResponseWriter, r *http.Request) 
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
+// HandleEffortRules lists or changes the reasoning efforts that are replaced for
+// one provider. An empty "to" removes a rule.
+// GET, PUT /api/providers/{id}/effort-rules
+func (h *AdminHandler) HandleEffortRules(w http.ResponseWriter, r *http.Request) {
+	router, ok := h.chatTester.(*chat.ChatHandler)
+	if !ok {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "router is not available")
+		return
+	}
+	provider := providers.ResolveAlias(strings.TrimSpace(chi.URLParam(r, "id")))
+	if r.Method == http.MethodPut {
+		var in struct{ Model, From, To string }
+		if err := decodeJSON(r, &in); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid request body")
+			return
+		}
+		if err := router.SetEffortRule(provider, strings.TrimSpace(in.Model), in.From, in.To); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"rules": router.EffortRules(provider)})
+}
+
 // HandleConnectionAction applies one action to the selected accounts in one
 // transaction.
 // POST /api/providers/{id}/connections/actions

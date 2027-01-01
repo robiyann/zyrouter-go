@@ -22,6 +22,7 @@ type comboStickyState struct {
 // ChatHandler handles /v1/chat/completions (OpenAI) and /v1/messages (Claude) endpoints.
 type ChatHandler struct {
 	rejectedParams sync.Map // provider, model and field -> time.Time
+	efforts        effortBook
 	Repo           *db.Repo
 	Client         *http.Client
 	TokenSaver     *shared.TokenSaverConfig

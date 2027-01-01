@@ -177,6 +177,8 @@ func (h *ChatHandler) tryAccounts(
 	var lastErr error
 	attempts := 0
 	busy := false
+	var suspectBody []byte
+	var effortFrom, effortTo string
 	for i, c := range orderedConns {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
@@ -201,6 +203,9 @@ func (h *ChatHandler) tryAccounts(
 			}
 		}
 		err, started := forward(c.ID, connData)
+		if err == nil && attempt.adapted {
+			h.learnEffort(provider, model, effortFrom, effortTo, 1)
+		}
 		if errors.Is(err, errAccountsBusy) {
 			busy = true
 			attempts--
@@ -213,7 +218,22 @@ func (h *ChatHandler) tryAccounts(
 			h.pool.preferRecent(model, orderedConns[i+1:])
 		}
 		lastErr = err
+		if !attempt.adapted && suspectBody == nil && upstreamStatus(err) == http.StatusTooManyRequests {
+			suspectBody, effortFrom, effortTo, attempt.adaptable = h.suspectEffort(provider, model, body)
+		}
 		if !attempt.fail(c.ID, connData, err, started, i+1 < len(orderedConns)) {
+			if attempt.refused && attempt.adaptable {
+				// Two accounts refuse it while others work. Before giving up, ask
+				// whether the effort is why.
+				log.Info("effort", "trying another reasoning effort", "provider", provider, "model", model, "from", effortFrom, "to", effortTo)
+				w.Header().Set(effortHeader, effortFrom+" -> "+effortTo)
+				body, attempt.adaptable, attempt.adapted, attempt.refused = suspectBody, false, true, false
+				continue
+			}
+			if attempt.adapted {
+				w.Header().Del(effortHeader)
+				h.clearEffort(provider, model, effortFrom)
+			}
 			return h.routeError(provider, model, err)
 		}
 	}
@@ -224,6 +244,14 @@ func (h *ChatHandler) tryAccounts(
 		return h.routeError(provider, model, lastErr)
 	}
 	return fmt.Errorf("no available connections for provider: %s", provider)
+}
+
+func upstreamStatus(err error) int {
+	var ue *upstreamError
+	if errors.As(err, &ue) && ue != nil {
+		return ue.StatusCode
+	}
+	return 0
 }
 
 // isAccountError reports whether an error is handled on the account and moves on
@@ -444,9 +472,31 @@ func (h *ChatHandler) tryForwardWithConnection(
 		return h.forwardRequestWithClient(ctx, w, providerCfg, apiKey, nextBody, isStream, translateResponse, metrics, httpClient)
 	}
 	pipedBody, _ = dropParams(pipedBody, h.knownRejectedParams(provider, model))
+	pipedBody, askedEffort, newEffort := h.applyEffortRule(provider, model, pipedBody)
+	if newEffort != "" {
+		w.Header().Set(effortHeader, askedEffort+" -> "+newEffort)
+	}
 	fwdErr = forward(pipedBody)
 	var rejected []string
+	effortTried := false
 	for parameterRetry := 0; parameterRetry < 3; parameterRetry++ {
+		if fixed, from, to, votes := h.fixEffort(provider, model, fwdErr, pipedBody); votes > 0 && !effortTried {
+			effortTried = true
+			log.Info("effort", "trying another reasoning effort", "provider", provider, "model", model, "from", from, "to", to)
+			w.Header().Set(effortHeader, from+" -> "+to)
+			again := forward(fixed)
+			if again == nil {
+				pipedBody, fwdErr, newEffort = fixed, nil, to
+				h.learnEffort(provider, model, from, to, votes)
+				break
+			}
+			w.Header().Del(effortHeader)
+			h.clearEffort(provider, model, from)
+			if ctx.Err() != nil {
+				fwdErr = again
+				break
+			}
+		}
 		names, explicit := namedRejectedParams(fwdErr)
 		retryBody, dropped := dropParams(pipedBody, names)
 		if len(dropped) == 0 {
@@ -463,6 +513,9 @@ func (h *ChatHandler) tryForwardWithConnection(
 	}
 	if fwdErr == nil {
 		h.rememberRejectedParams(provider, model, rejected)
+		if newEffort == "" {
+			h.effortWorked(provider, model, bodyEffort(pipedBody))
+		}
 	}
 
 	var ue *upstreamError
@@ -546,7 +599,11 @@ func (h *ChatHandler) tryForwardWithConnection(
 		}
 		if auditMetadataFromContext(ctx).BansosID != "" {
 			// Upstream errors can quote the prompt.
-			detailedErrMsg, errBodyStr = fmt.Sprintf("HTTP %d", statusCode), ""
+			var answer []byte
+			if ue != nil {
+				answer = ue.Body
+			}
+			detailedErrMsg, errBodyStr = publicErrorDetail(statusCode, answer, pipedBody), ""
 		}
 
 		if projectProbeCached(connectionID) {
