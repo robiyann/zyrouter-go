@@ -92,7 +92,7 @@ Aturan hitung: **[usul]**
 
 ## Backend
 
-- Tabel baru berisi ringkasan per bansos, per jam, per model: request selesai, sukses, token input, output, cache, serta jumlah waktu untuk menghitung rata-rata. Tabel yang sudah ada tidak diubah, jadi data lama aman dan angka tidak hilang saat restart. **[usul]**
+- Tabel baru berisi ringkasan per bansos, per jam, per model: request selesai, sukses, token input, output, cache, serta jumlah waktu untuk menghitung rata-rata. Dihitung di memori dan disimpan sekali per menit, jadi server yang mati mendadak paling banyak kehilangan 1 menit statistik. Budget token tetap dicatat per request. Tabel yang sudah ada tidak diubah, jadi data lama aman dan angka tidak hilang saat restart. **[usul]**
 - Riwayat sebelum rilis tidak diisi mundur, karena kegagalan dan waktu token pertama tidak tersimpan lengkap. Total input, output, dan cache sebelum rilis diambil dari `usageHistory`.
 - Jumlah IP dihitung di server. Hanya angkanya yang dikirim.
 - Endpoint baru `GET /bansos/{id}/stats`, hasilnya disimpan 30 detik di memori supaya banyak pengunjung tidak membebani database. Halaman mengambilnya tiap 60 detik.
