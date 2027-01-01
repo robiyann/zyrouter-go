@@ -98,11 +98,28 @@ func isLocalRequest(r *http.Request) bool {
 	return true
 }
 
+type administratorKey struct{}
+
+// WithAdministrator marks a request the server makes itself on behalf of an
+// administrator. A client cannot set this, because it is not part of HTTP.
+func WithAdministrator(ctx context.Context, name string) context.Context {
+	return context.WithValue(ctx, administratorKey{}, name)
+}
+
 // RequireApiKey creates a middleware handler that authenticates requests using either
 // a Dashboard Session Token, a local loopback grant (100% 9router parity), or an API Key from SQLite.
 func RequireApiKey(repo *db.Repo) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if name, ok := r.Context().Value(administratorKey{}).(string); ok {
+				tier := "administrator"
+				key := &models.APIKey{ID: "session-admin", Name: &name, IsActive: 1, AccountTypeID: &tier}
+				ctx := context.WithValue(r.Context(), ApiKeyContextKey, key)
+				ctx = context.WithValue(ctx, ClientIPContextKey, requestClientIP(r))
+				ctx = context.WithValue(ctx, ClientSourceContextKey, "MCP")
+				next.ServeHTTP(w, r.WithContext(ctx))
+				return
+			}
 			tokenString := ExtractAuthToken(r)
 
 			// 1. If no token provided, check if request is local loopback (100% 9router parity)

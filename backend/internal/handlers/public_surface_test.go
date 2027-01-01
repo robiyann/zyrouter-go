@@ -25,6 +25,7 @@ func TestOnlyPublicRoutesAreReachableWithABansosKey(t *testing.T) {
 	open := map[string]bool{
 		"/health": true, "/api/hello": true, "/api/auth/login": true,
 		"/api/auth/logout": true, "/api/auth/status": true,
+		"/mcp":             true, // has its own keys, see mcp_test.go
 		"/bansos/_/{file}": true, "/bansos/{id}": true, "/bansos/{id}/data": true, "/bansos/{id}/live": true, "/bansos/{id}/stats": true,
 	}
 

@@ -94,6 +94,14 @@ func EnsureSchema(db *sql.DB) error {
 			updatedAt     TEXT NOT NULL,
 			FOREIGN KEY(apiKeyId) REFERENCES apiKeys(id) ON DELETE CASCADE
 		);`,
+		`CREATE TABLE IF NOT EXISTS mcpKeys (
+			id         TEXT PRIMARY KEY,
+			name       TEXT NOT NULL,
+			keyHash    TEXT UNIQUE NOT NULL,
+			hint       TEXT NOT NULL,
+			createdAt  TEXT NOT NULL,
+			lastUsedAt TEXT
+		);`,
 		`CREATE TABLE IF NOT EXISTS bansosStats (
 			bansosId  TEXT NOT NULL,
 			slot      INTEGER NOT NULL,

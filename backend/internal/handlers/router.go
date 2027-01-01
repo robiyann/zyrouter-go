@@ -13,6 +13,7 @@ import (
 	"zyrouter/backend/internal/handlers/bansos"
 	"zyrouter/backend/internal/handlers/chat"
 	"zyrouter/backend/internal/handlers/deployment"
+	"zyrouter/backend/internal/handlers/mcp"
 	"zyrouter/backend/internal/handlers/oauth"
 	"zyrouter/backend/internal/handlers/shared"
 	"zyrouter/backend/internal/handlerutil"
@@ -249,6 +250,8 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *admin
 		return out, err
 	}).Mount(r)
 
+	mcp.NewHandler(repo, chatH, r).Mount(r)
+
 	// API-key / Dashboard session protected domain routes
 	r.Group(func(r chi.Router) {
 		r.Use(middleware.RequireAdminAccess(repo))
@@ -270,6 +273,9 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *admin
 		r.Put("/api/admin/bansos/{id}", adminH.HandleUpdateBansos)
 		r.Delete("/api/admin/bansos/{id}", adminH.HandleDeleteBansos)
 		r.Post("/api/admin/bansos/{id}/rotate", adminH.HandleRotateBansosKey)
+		r.Get("/api/admin/mcp-keys", adminH.HandleListMcpKeys)
+		r.Post("/api/admin/mcp-keys", adminH.HandleCreateMcpKey)
+		r.Delete("/api/admin/mcp-keys/{id}", adminH.HandleDeleteMcpKey)
 		r.Get("/api/admin/security/summary", adminH.HandleSecuritySummary)
 		// Health reset endpoint for the admin dashboard.
 		r.Post("/admin/health/reset", func(w http.ResponseWriter, r *http.Request) {

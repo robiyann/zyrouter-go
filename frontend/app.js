@@ -7533,6 +7533,8 @@ function renderSettings(payload) {
         </div>
       </div>
 
+      ${renderMcpCard()}
+
       <!-- 2. Appearance & Branding Card -->
       <div class="card settings-surface appearance-surface" style="padding:18px;">
         <div class="card-top" style="border-bottom:1px solid var(--line); padding-bottom:10px; margin-bottom:14px;">
@@ -10945,7 +10947,7 @@ async function renderView(name, options = {}) {
     if (renderSeq !== activeRenderSeq) return;
     content.innerHTML = name === 'providers' ? renderProviders(payload) : name === 'orchestrator' ? renderCombos(payload) : name === 'keys' ? renderKeys(payload) : name === 'account-types' ? renderAccountTypes(payload) : name === 'bansos' ? renderBansos(payload) : name === 'topology' ? renderTopologyMap(payload) : name === 'labs' ? renderModelLabs(payload) : name === 'usage' ? renderUsage(payload) : name === 'logs' ? renderLogs(payload) : name === 'authlogs' ? renderAuthLogs(payload) : name === 'pools' ? renderPools(payload) : name === 'aliases' ? renderAliases(payload) : renderSettings(payload);
     
-    if (name === 'settings') bindSettings();
+    if (name === 'settings') { bindSettings(); bindMcpCard(); }
     if (name === 'pools') bindDeployButtons();
     if (name === 'usage') bindUsageFilters();
     if (name === 'labs') bindModelLabs(payload);

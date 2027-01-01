@@ -233,6 +233,31 @@ Production topology:
 
 ---
 
+### 3.11. MCP (`/mcp`)
+`POST /mcp` takes one JSON-RPC message (MCP Streamable HTTP, versions `2025-03-26` and `2025-06-18`) and answers with plain JSON. There are no sessions and no event stream: `GET` and `DELETE` return `405`. Send `Authorization: Bearer zymcp_...`. Requests with an `Origin` header are refused, and a key may make 120 calls per minute.
+
+| Tool | Purpose |
+|---|---|
+| `router_status` | Providers, paused models, last hour, and bansos. Send the last `rev` to get `changed:false` when nothing important happened |
+| `provider_errors` | Kinds of errors of a provider in the last 7 days |
+| `accounts` | Accounts of a provider with their status, 20 at a time |
+| `admin_routes` | Finds admin routes and shows common bodies |
+| `admin_read`, `admin_write` | Call any admin route as the administrator. `fields` and `max_bytes` shorten the answer, `reveal` shows secrets |
+
+Running numbers such as requests per hour do not change `rev`. It changes with the number of enabled accounts, all accounts resting, a pause, a new error status, a bansos status, and every 10% of a bansos budget.
+
+Keys: `GET /api/admin/mcp-keys`, `POST /api/admin/mcp-keys` with `{"name"}` (returns `secret` once), `DELETE /api/admin/mcp-keys/{id}`. Security history records `mcp_admin`, `mcp_denied`, `mcp_key_created`, and `mcp_key_revoked`.
+
+Hermes, in `~/.hermes/config.yaml`:
+```yaml
+mcp_servers:
+  zyrouter:
+    url: https://panel.example.com/mcp
+    headers:
+      Authorization: Bearer ${ZYROUTER_MCP_KEY}
+    enabled: true
+```
+
 ## 4. Real-Time Telemetry & SSE Streams
 
 ## 4.0. Audit Training Record

@@ -1,6 +1,6 @@
 # Smart AI: operator router
 
-Status: arah disetujui pemilik (pilihan B), detail ditinjau lagi sebelum dikerjakan
+Status: batal, diganti MCP (lihat `docs/API_SPEC.md` bagian 3.11). Pemilik memilih agent sendiri dengan hak admin penuh, tanpa batas wewenang di bawah ini.
 Tanggal: 2027-01-01
 Dikerjakan setelah [smart pool](2027-01-01-smart-pool-design.md) dan tampilan Bansos.
 
