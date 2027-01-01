@@ -36,23 +36,6 @@ func OpenDatabase(path string) (*sql.DB, error) {
 		return nil, fmt.Errorf("sql.Open(%s): %w", path, err)
 	}
 
-	// Configure PRAGMAs for performance, safety, and concurrency.
-	// busy_timeout is critical in WAL mode to prevent immediate "database is locked" errors during concurrent writes.
-	// foreign_keys is required to enforce relational database integrity.
-	pragmas := `
-PRAGMA journal_mode = WAL;
-PRAGMA synchronous = NORMAL;
-PRAGMA temp_store = MEMORY;
-PRAGMA mmap_size = 30000000;
-PRAGMA cache_size = -64000;
-PRAGMA foreign_keys = ON;
-PRAGMA busy_timeout = 5000;
-`
-	if _, err = db.Exec(pragmas); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("pragma exec: %w", err)
-	}
-
 	if err := EnsureSchema(db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("ensure schema: %w", err)
@@ -78,13 +61,17 @@ PRAGMA busy_timeout = 5000;
 	return db, nil
 }
 
-// sqliteDSN applies connection-local pragmas to every connection created by database/sql.
+// sqliteDSN applies the pragmas to every connection database/sql opens. Most of
+// them belong to one connection, so running them once after opening is not
+// enough. busy_timeout prevents "database is locked" during concurrent writes.
+// The cache is per connection: 16 connections use at most 128 MB.
 func sqliteDSN(path string) string {
 	separator := "?"
 	if strings.Contains(path, "?") {
 		separator = "&"
 	}
-	return path + separator + "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)"
+	return path + separator + "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)" +
+		"&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=mmap_size(30000000)&_pragma=cache_size(-8000)"
 }
 
 // InitGlobalDatabase initializes the global database connection instance.

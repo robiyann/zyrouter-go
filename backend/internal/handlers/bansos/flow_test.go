@@ -197,8 +197,13 @@ func TestBansosNeverStoresChatContent(t *testing.T) {
 			t.Errorf("chat content was stored: %s", data)
 		}
 	}
-	if count < 3 {
+	if count < 2 {
 		t.Fatalf("expected both requests to be logged, got %d rows", count)
+	}
+	var finished, failed int
+	_ = env.db.QueryRow(`SELECT COUNT(*) FILTER (WHERE status = '200'), COUNT(*) FILTER (WHERE status = 'error') FROM requestDetails`).Scan(&finished, &failed)
+	if finished != 0 || failed == 0 {
+		t.Errorf("details: %d finished, %d failed; only failures are worth a row", finished, failed)
 	}
 }
 
@@ -240,5 +245,47 @@ func TestInterruptedStreamUsesBudget(t *testing.T) {
 	}
 	if code, res := env.call(t, "POST", "/v1/chat/completions", chatBody); code != 403 {
 		t.Fatalf("budget must be exhausted now: %d %s", code, res)
+	}
+}
+
+func TestBansosLimitsEachVisitor(t *testing.T) {
+	env := newBansosEnv(t, answer)
+	in := env.bansos.BansosInput
+	in.IPPerMinute, in.IPConcurrent, in.TokenBudget = 2, 1, 0
+	in.ExpiresAt = time.Now().Add(time.Hour).Format(time.RFC3339)
+	saved, err := env.repo.UpdateBansos(env.bansos.ID, in, time.Now())
+	if err != nil || saved.IPPerMinute != 2 || saved.IPConcurrent != 1 {
+		t.Fatalf("limits not saved: %+v %v", saved, err)
+	}
+	post := func(path, ip string, body io.Reader, headers ...string) (int, string) {
+		req, _ := http.NewRequest("POST", env.server.URL+path, body)
+		req.Header.Set("Authorization", "Bearer "+bansosTestKey)
+		req.Header.Set("X-9r-Via-Proxy", "1")
+		req.Header.Set("X-Real-IP", ip)
+		for i := 0; i < len(headers); i += 2 {
+			req.Header.Set(headers[i], headers[i+1])
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		raw, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(raw)
+	}
+	for range 2 {
+		if code, res := post("/v1/chat/completions", "1.1.1.1", strings.NewReader(chatBody)); code != 200 {
+			t.Fatalf("inside the limit: %d %s", code, res)
+		}
+	}
+	if code, res := post("/v1/messages", "1.1.1.1", strings.NewReader(chatBody)); code != 429 || !strings.Contains(res, `"type":"error"`) {
+		t.Errorf("over the limit: %d %s", code, res)
+	}
+	// The body is not valid gzip: an answer of 400 would mean it was read.
+	if code, _ := post("/v1/chat/completions", "1.1.1.1", strings.NewReader("not gzip"), "Content-Encoding", "gzip"); code != 429 {
+		t.Errorf("gzip over the limit: %d, want 429 before the body is read", code)
+	}
+	if code, _ := post("/v1/chat/completions", "2.2.2.2", strings.NewReader(chatBody)); code != 200 {
+		t.Errorf("another visitor: %d", code)
 	}
 }

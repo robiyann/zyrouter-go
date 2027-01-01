@@ -577,54 +577,6 @@ func TestGetProxyPool_NotFound(t *testing.T) {
 
 // --- usage tests ---
 
-func TestGetUsageDaily_Exists(t *testing.T) {
-	db, cleanup := setupTestDB(t)
-	defer cleanup()
-
-	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS usageDaily (
-		dateKey TEXT PRIMARY KEY,
-		data TEXT NOT NULL
-	);`)
-	if err != nil {
-		t.Fatalf("failed to create usageDaily table: %v", err)
-	}
-
-	_, err = db.Exec(`INSERT INTO usageDaily (dateKey, data) VALUES (?, ?)`,
-		"2026-07-18", `{"requests":10,"tokens":5000}`,
-	)
-	if err != nil {
-		t.Fatalf("failed to insert usage: %v", err)
-	}
-
-	repo := NewRepo(db)
-	data, err := repo.GetUsageDaily("2026-07-18")
-	if err != nil {
-		t.Fatalf("GetUsageDaily failed: %v", err)
-	}
-	if data != `{"requests":10,"tokens":5000}` {
-		t.Errorf("unexpected data: '%s'", data)
-	}
-}
-
-func TestGetUsageDaily_NotFound(t *testing.T) {
-	db, cleanup := setupTestDB(t)
-	defer cleanup()
-
-	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS usageDaily (
-		dateKey TEXT PRIMARY KEY,
-		data TEXT NOT NULL
-	);`)
-	if err != nil {
-		t.Fatalf("failed to create usageDaily table: %v", err)
-	}
-
-	repo := NewRepo(db)
-	_, err = repo.GetUsageDaily("2099-01-01")
-	if err == nil {
-		t.Error("expected error for non-existent dateKey")
-	}
-}
-
 func TestInsertUsageHistory(t *testing.T) {
 	db, cleanup := setupTestDB(t)
 	defer cleanup()
@@ -662,68 +614,6 @@ func TestInsertUsageHistory(t *testing.T) {
 	}
 	if provider != "openai" || model != "gpt-4" || promptTokens != 100 || status != "success" {
 		t.Errorf("unexpected row: provider=%s model=%s promptTokens=%d status=%s", provider, model, promptTokens, status)
-	}
-}
-
-func TestUpsertUsageDaily_Insert(t *testing.T) {
-	db, cleanup := setupTestDB(t)
-	defer cleanup()
-
-	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS usageDaily (
-		dateKey TEXT PRIMARY KEY,
-		data TEXT NOT NULL
-	);`)
-	if err != nil {
-		t.Fatalf("failed to create usageDaily table: %v", err)
-	}
-
-	repo := NewRepo(db)
-	err = repo.UpsertUsageDaily("2026-07-18", `{"requests":5}`)
-	if err != nil {
-		t.Fatalf("UpsertUsageDaily insert failed: %v", err)
-	}
-
-	data, err := repo.GetUsageDaily("2026-07-18")
-	if err != nil {
-		t.Fatalf("GetUsageDaily after insert failed: %v", err)
-	}
-	if data != `{"requests":5}` {
-		t.Errorf("unexpected data: '%s'", data)
-	}
-}
-
-func TestUpsertUsageDaily_Update(t *testing.T) {
-	db, cleanup := setupTestDB(t)
-	defer cleanup()
-
-	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS usageDaily (
-		dateKey TEXT PRIMARY KEY,
-		data TEXT NOT NULL
-	);`)
-	if err != nil {
-		t.Fatalf("failed to create usageDaily table: %v", err)
-	}
-
-	repo := NewRepo(db)
-
-	// Insert first
-	err = repo.UpsertUsageDaily("2026-07-18", `{"requests":5}`)
-	if err != nil {
-		t.Fatalf("first upsert failed: %v", err)
-	}
-
-	// Replace
-	err = repo.UpsertUsageDaily("2026-07-18", `{"requests":15,"tokens":1000}`)
-	if err != nil {
-		t.Fatalf("second upsert failed: %v", err)
-	}
-
-	data, err := repo.GetUsageDaily("2026-07-18")
-	if err != nil {
-		t.Fatalf("GetUsageDaily after update failed: %v", err)
-	}
-	if data != `{"requests":15,"tokens":1000}` {
-		t.Errorf("expected replaced data, got '%s'", data)
 	}
 }
 

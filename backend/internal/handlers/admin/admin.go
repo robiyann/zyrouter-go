@@ -1513,6 +1513,8 @@ func (h *AdminHandler) HandleGetSettings(w http.ResponseWriter, r *http.Request)
 	if settings != nil {
 		copySettings := *settings
 		copySettings.Password = nil
+		// Hundreds of kilobytes that no dashboard view shows.
+		copySettings.BackgroundImage = ""
 		handlerutil.WriteJSON(w, http.StatusOK, &copySettings)
 		return
 	}
@@ -1534,8 +1536,14 @@ func (h *AdminHandler) HandleUpdateSettings(w http.ResponseWriter, r *http.Reque
 	}
 	// Preserve the stored password hash so settings updates cannot wipe or overwrite it raw.
 	delete(body, "password")
-	if existing, err := h.repo.GetSettings(); err == nil && existing != nil && existing.Password != nil && *existing.Password != "" {
-		body["password"] = *existing.Password
+	if existing, err := h.repo.GetSettings(); err == nil && existing != nil {
+		if existing.Password != nil && *existing.Password != "" {
+			body["password"] = *existing.Password
+		}
+		// The image is not part of the GET answer, so a save must not drop it.
+		if image, _ := body["backgroundImage"].(string); image == "" && existing.BackgroundImage != "" {
+			body["backgroundImage"] = existing.BackgroundImage
+		}
 	}
 	b, err := json.Marshal(body)
 	if err != nil {

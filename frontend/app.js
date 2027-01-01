@@ -14165,7 +14165,6 @@ function bindSettings() {
       try {
         const payload = JSON.parse(json.value || '{}');
         Object.assign(payload, normalizeDashboardAppearance(appearanceDraft));
-        payload.backgroundImage = '';
         const response = await fetch(`${apiBase}/api/settings`, {
           method: 'PUT',
           headers: { ...getHeaders(), 'Content-Type': 'application/json' },

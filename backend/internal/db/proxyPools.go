@@ -49,6 +49,11 @@ func (r *Repo) GetProxyPool(poolID string) (*ProxyPool, error) {
 		return nil, fmt.Errorf("proxy pool %s: %w", poolID, err)
 	}
 
+	return ParseProxyPool(poolID, data, isActive)
+}
+
+// ParseProxyPool reads the stored data of a pool that is already loaded.
+func ParseProxyPool(poolID, data string, isActive int) (*ProxyPool, error) {
 	var raw map[string]any
 	if err := json.Unmarshal([]byte(data), &raw); err != nil {
 		return nil, fmt.Errorf("parse pool data: %w", err)

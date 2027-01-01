@@ -257,7 +257,7 @@ func (h *ChatHandler) applyProviderProxyStrategy(provider string, connData *Conn
 			if p == nil || p.IsActive == 0 {
 				continue
 			}
-			pool, poolErr := h.Repo.GetProxyPool(p.ID)
+			pool, poolErr := db.ParseProxyPool(p.ID, p.Data, p.IsActive)
 			if poolErr == nil && pool != nil && len(pool.URLs) > 0 {
 				activeIDs = append(activeIDs, p.ID)
 			}
@@ -280,7 +280,7 @@ func (h *ChatHandler) applyProviderProxyStrategy(provider string, connData *Conn
 			var activeIDs []string
 			for _, p := range pools {
 				if p != nil && p.IsActive != 0 {
-					pool, poolErr := h.Repo.GetProxyPool(p.ID)
+					pool, poolErr := db.ParseProxyPool(p.ID, p.Data, p.IsActive)
 					if poolErr == nil && pool != nil && (pool.Type == "vercel" || pool.Type == "cloudflare" || pool.Type == "deno") && len(pool.URLs) > 0 {
 						activeIDs = append(activeIDs, p.ID)
 					}

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 	"zyrouter/backend/internal/log"
 
@@ -16,8 +15,6 @@ import (
 	"zyrouter/backend/internal/translator"
 	"zyrouter/backend/internal/usagetracker"
 )
-
-var dailyUsageMu sync.Mutex
 
 // LogUsage is the exported method to persist a usage record and update connection metadata.
 func (h *ChatHandler) LogUsage(info *UsageLogInfo, usage *translator.OpenAIUsage, latencyMs int64, requestBody []byte, metrics *streamMetrics) {
@@ -147,41 +144,41 @@ func (h *ChatHandler) logUsage(info *UsageLogInfo, usage *translator.OpenAIUsage
 		log.Error("usage", "insert failed", "error", err)
 	}
 
-	reqMsgs := extractRequestMessages(requestBody)
-	if info.BansosID != "" {
-		reqMsgs, respContent = nil, ""
-	}
+	// A finished bansos request has no chat content to show, and the usage
+	// history already has everything else.
+	if info.BansosID == "" || status != "200" {
+		reqMsgs := extractRequestMessages(requestBody)
+		if info.BansosID != "" {
+			reqMsgs, respContent = nil, ""
+		}
 
-	reqData, err := json.Marshal(map[string]any{
-		"id": reqID, "provider": providerLabel, "providerId": info.Provider, "model": modelLabel, "modelId": info.Model,
-		"connectionId": info.ConnectionID, "account": accountLabel,
-		"proxy": proxyLabel, "strategy": stratLabel, "status": status, "error": info.ErrorMessage,
-		"timestamp": now.Format("2006-01-02T15:04:05.000Z"),
-		"client": map[string]string{
-			"identity": info.ClientIdentity,
-			"user":     info.ClientUser,
-			"ip":       info.ClientIP,
-			"source":   info.ClientSource,
-			"apiKeyId": info.APIKeyID,
-		},
-		"latency": map[string]int64{"ttft": ttftMs, "total": latencyMs},
-		"tokens": map[string]int{
-			"prompt_tokens": usage.PromptTokens, "completion_tokens": usage.CompletionTokens,
-			"cached_tokens": cachedTokens, "cache_creation_input_tokens": cacheCreationTokens,
-			"reasoning_tokens": usage.ReasoningTokens(),
-		},
-		"request":  map[string]any{"messages": reqMsgs},
-		"response": map[string]any{"content": respContent},
-	})
-	if err != nil {
-		log.Error("usage", "marshal request detail failed", "error", err)
-		return
+		reqData, err := json.Marshal(map[string]any{
+			"id": reqID, "provider": providerLabel, "providerId": info.Provider, "model": modelLabel, "modelId": info.Model,
+			"connectionId": info.ConnectionID, "account": accountLabel,
+			"proxy": proxyLabel, "strategy": stratLabel, "status": status, "error": info.ErrorMessage,
+			"timestamp": now.Format("2006-01-02T15:04:05.000Z"),
+			"client": map[string]string{
+				"identity": info.ClientIdentity,
+				"user":     info.ClientUser,
+				"ip":       info.ClientIP,
+				"source":   info.ClientSource,
+				"apiKeyId": info.APIKeyID,
+			},
+			"latency": map[string]int64{"ttft": ttftMs, "total": latencyMs},
+			"tokens": map[string]int{
+				"prompt_tokens": usage.PromptTokens, "completion_tokens": usage.CompletionTokens,
+				"cached_tokens": cachedTokens, "cache_creation_input_tokens": cacheCreationTokens,
+				"reasoning_tokens": usage.ReasoningTokens(),
+			},
+			"request":  map[string]any{"messages": reqMsgs},
+			"response": map[string]any{"content": respContent},
+		})
+		if err != nil {
+			log.Error("usage", "marshal request detail failed", "error", err)
+		} else if err := h.Repo.InsertRequestDetail(reqID, info.Provider, info.Model, info.ConnectionID, status, string(reqData)); err != nil {
+			log.Error("usage", "insert request detail failed", "error", err)
+		}
 	}
-	if err := h.Repo.InsertRequestDetail(reqID, info.Provider, info.Model, info.ConnectionID, status, string(reqData)); err != nil {
-		log.Error("usage", "insert request detail failed", "error", err)
-	}
-
-	h.upsertDailyUsage(info.Provider, info.Model, info.Endpoint, info.ConnectionID, info.APIKey, usage.PromptTokens, usage.CompletionTokens, cachedTokens, cost)
 
 	if usage.CompletionTokens > 0 && (metrics == nil || metrics.ResponseBuf.LiveTokensEmitted() == 0) {
 		usagetracker.GetTracker().RecordLiveTokens(usage.CompletionTokens)
@@ -272,182 +269,6 @@ func extractContent(content any) string {
 	default:
 		return fmt.Sprintf("%v", content)
 	}
-}
-
-// upsertDailyUsage reads the existing daily aggregate, merges new tokens, and upserts.
-func (h *ChatHandler) upsertDailyUsage(provider, model, endpoint, connectionID, apiKey string, promptTokens, completionTokens, cachedTokens int, cost float64) {
-	dailyUsageMu.Lock()
-	defer dailyUsageMu.Unlock()
-
-	dateKey := time.Now().UTC().Format("2006-01-02")
-	existing, _ := h.Repo.GetUsageDaily(dateKey)
-
-	data := parseDailyData(existing)
-
-	data["requests"] = getJSONInt(data, "requests") + 1
-	data["promptTokens"] = getJSONInt(data, "promptTokens") + promptTokens
-	data["completionTokens"] = getJSONInt(data, "completionTokens") + completionTokens
-	data["cachedTokens"] = getJSONInt(data, "cachedTokens") + cachedTokens
-	data["cost"] = getJSONFloat(data, "cost") + cost
-
-	data["totalPromptTokens"] = getJSONInt(data, "totalPromptTokens") + promptTokens
-	data["totalCompletionTokens"] = getJSONInt(data, "totalCompletionTokens") + completionTokens
-	data["totalRequests"] = getJSONInt(data, "totalRequests") + 1
-
-	// byProvider
-	byProvider := getJSONMap(data, "byProvider")
-	pp := getJSONMap(byProvider, provider)
-	pp["requests"] = getJSONInt(pp, "requests") + 1
-	pp["promptTokens"] = getJSONInt(pp, "promptTokens") + promptTokens
-	pp["completionTokens"] = getJSONInt(pp, "completionTokens") + completionTokens
-	pp["cachedTokens"] = getJSONInt(pp, "cachedTokens") + cachedTokens
-	pp["cost"] = getJSONFloat(pp, "cost") + cost
-	byProvider[provider] = pp
-	data["byProvider"] = byProvider
-
-	// byModel
-	modelKey := model + "|" + provider
-	byModel := getJSONMap(data, "byModel")
-	mm := getJSONMap(byModel, modelKey)
-	mm["requests"] = getJSONInt(mm, "requests") + 1
-	mm["promptTokens"] = getJSONInt(mm, "promptTokens") + promptTokens
-	mm["completionTokens"] = getJSONInt(mm, "completionTokens") + completionTokens
-	mm["cachedTokens"] = getJSONInt(mm, "cachedTokens") + cachedTokens
-	mm["cost"] = getJSONFloat(mm, "cost") + cost
-	if mm["rawModel"] == nil {
-		mm["rawModel"] = model
-	}
-	if mm["provider"] == nil {
-		mm["provider"] = provider
-	}
-	byModel[modelKey] = mm
-	data["byModel"] = byModel
-
-	// byApiKey
-	apiKeyVal := maskAPIKey(apiKey)
-	if apiKeyVal == "" {
-		apiKeyVal = "local-no-key"
-	}
-	akKey := apiKeyVal + "|" + model + "|" + provider
-	byApiKey := getJSONMap(data, "byApiKey")
-	ak := getJSONMap(byApiKey, akKey)
-	ak["requests"] = getJSONInt(ak, "requests") + 1
-	ak["promptTokens"] = getJSONInt(ak, "promptTokens") + promptTokens
-	ak["completionTokens"] = getJSONInt(ak, "completionTokens") + completionTokens
-	ak["cachedTokens"] = getJSONInt(ak, "cachedTokens") + cachedTokens
-	ak["cost"] = getJSONFloat(ak, "cost") + cost
-	ak["rawModel"] = model
-	ak["provider"] = provider
-	ak["apiKey"] = apiKeyVal
-	byApiKey[akKey] = ak
-	data["byApiKey"] = byApiKey
-
-	// byEndpoint
-	epKey := endpoint + "|" + model + "|" + provider
-	byEndpoint := getJSONMap(data, "byEndpoint")
-	ep := getJSONMap(byEndpoint, epKey)
-	ep["requests"] = getJSONInt(ep, "requests") + 1
-	ep["promptTokens"] = getJSONInt(ep, "promptTokens") + promptTokens
-	ep["completionTokens"] = getJSONInt(ep, "completionTokens") + completionTokens
-	ep["cachedTokens"] = getJSONInt(ep, "cachedTokens") + cachedTokens
-	ep["cost"] = getJSONFloat(ep, "cost") + cost
-	if ep["endpoint"] == nil {
-		ep["endpoint"] = endpoint
-	}
-	if ep["rawModel"] == nil {
-		ep["rawModel"] = model
-	}
-	if ep["provider"] == nil {
-		ep["provider"] = provider
-	}
-	byEndpoint[epKey] = ep
-	data["byEndpoint"] = byEndpoint
-
-	// byAccount
-	if connectionID != "" {
-		byAccount := getJSONMap(data, "byAccount")
-		acc := getJSONMap(byAccount, connectionID)
-		acc["requests"] = getJSONInt(acc, "requests") + 1
-		acc["promptTokens"] = getJSONInt(acc, "promptTokens") + promptTokens
-		acc["completionTokens"] = getJSONInt(acc, "completionTokens") + completionTokens
-		acc["cachedTokens"] = getJSONInt(acc, "cachedTokens") + cachedTokens
-		acc["cost"] = getJSONFloat(acc, "cost") + cost
-		if acc["rawModel"] == nil {
-			acc["rawModel"] = model
-		}
-		if acc["provider"] == nil {
-			acc["provider"] = provider
-		}
-		byAccount[connectionID] = acc
-		data["byAccount"] = byAccount
-	}
-
-	// providers (legacy nested format)
-	providers := getJSONMap(data, "providers")
-	pd := getJSONMap(providers, provider)
-	pd["promptTokens"] = getJSONInt(pd, "promptTokens") + promptTokens
-	pd["completionTokens"] = getJSONInt(pd, "completionTokens") + completionTokens
-	pd["requests"] = getJSONInt(pd, "requests") + 1
-
-	models := getJSONMap(pd, "models")
-	md := getJSONMap(models, model)
-	md["promptTokens"] = getJSONInt(md, "promptTokens") + promptTokens
-	md["completionTokens"] = getJSONInt(md, "completionTokens") + completionTokens
-	md["requests"] = getJSONInt(md, "requests") + 1
-	models[model] = md
-	pd["models"] = models
-	providers[provider] = pd
-	data["providers"] = providers
-
-	dataJSON, err := json.Marshal(data)
-	if err != nil {
-		log.Error("usage", "marshal daily usage failed", "error", err)
-		return
-	}
-	if err := h.Repo.UpsertUsageDaily(dateKey, string(dataJSON)); err != nil {
-		log.Error("usage", "upsert daily usage failed", "error", err)
-	}
-}
-
-// parseDailyData parses an existing daily JSON string into a mutable map.
-func parseDailyData(raw string) map[string]any {
-	if raw == "" {
-		return make(map[string]any)
-	}
-	var m map[string]any
-	if err := json.Unmarshal([]byte(raw), &m); err != nil || m == nil {
-		return make(map[string]any)
-	}
-	return m
-}
-
-// getJSONInt extracts an int from a JSON map (stored as float64 after unmarshal).
-func getJSONInt(m map[string]any, key string) int {
-	if v, ok := m[key]; ok {
-		if n, ok := v.(float64); ok {
-			return int(n)
-		}
-	}
-	return 0
-}
-
-func getJSONFloat(m map[string]any, key string) float64 {
-	if v, ok := m[key]; ok {
-		if n, ok := v.(float64); ok {
-			return n
-		}
-	}
-	return 0
-}
-
-// getJSONMap extracts or creates a nested map from a JSON map.
-func getJSONMap(m map[string]any, key string) map[string]any {
-	if v, ok := m[key]; ok {
-		if sub, ok := v.(map[string]any); ok {
-			return sub
-		}
-	}
-	return make(map[string]any)
 }
 
 // maskAPIKey returns a masked version of an API key for storage.
