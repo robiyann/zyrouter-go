@@ -47,6 +47,9 @@ func decodeJSON(r *http.Request, dst any) error {
 const maxSystemPromptBytes = 1024 * 1024
 
 type AdminHandler struct {
+	bansosLimiter *middleware.BansosLimiter
+	bansMu        sync.Mutex // one change at a time
+
 	repo       *db.Repo
 	chatTester ChatTester
 	tokenSaver *shared.TokenSaverConfig

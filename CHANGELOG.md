@@ -10,6 +10,7 @@
 
 ### 2027-01-01 · New public bansos page
 
+- The Bansos page of the dashboard lists the busiest IP addresses and can ban one for a time or until you lift it. A banned address gets `403` on every bansos and never reaches a provider. Other API keys from that address keep working.
 - The success rate covers the last 100 requests, not 24 hours, so it recovers soon after a problem is over.
 - A bansos created from `panel.<domain>` now suggests `api.<domain>` as its address. Before, visitors were given the dashboard address as the base URL.
 - The nginx example serves AI requests on the API host only. The panel host answers them with `403` and the right address.

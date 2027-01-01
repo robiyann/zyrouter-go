@@ -137,7 +137,8 @@ function renderBansos(payload) {
             </div>
           </div>`;
       }).join('')}
-    </div>`;
+    </div>
+    ${renderBansosVisitorsCard()}`;
 }
 
 const bansosInput = (item) => Object.fromEntries(
@@ -152,6 +153,7 @@ function bindBansos(payload) {
   const items = payload.bansos || [];
   const create = document.querySelector('[data-create-bansos]');
   if (create) create.onclick = () => openBansosModal(null, items);
+  bindBansosVisitors();
 
   document.querySelectorAll('[data-bansos]').forEach((row) => {
     const item = items.find((entry) => entry.id === row.dataset.bansos);

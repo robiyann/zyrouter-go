@@ -25,6 +25,9 @@ type BansosLimiter struct {
 	clock    func() time.Time
 	visitors map[visitorKey]*visitor
 	swept    time.Time
+	began    time.Time
+	bans     map[string]time.Time
+	refused  map[string]*refusals
 }
 
 type visitorKey struct{ bansos, ip string }
@@ -37,13 +40,17 @@ type visitor struct {
 }
 
 func NewBansosLimiter() *BansosLimiter {
-	return &BansosLimiter{clock: time.Now, visitors: make(map[visitorKey]*visitor)}
+	return &BansosLimiter{clock: time.Now, visitors: make(map[visitorKey]*visitor), began: time.Now(), refused: map[string]*refusals{}}
 }
 
 // Limit refuses a request before its body is read. Other keys pass untouched.
 func (l *BansosLimiter) Limit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := GetAuthenticatedApiKey(r)
+		if key != nil && key.BansosID != "" && l.banned(VisitorIP(r)) {
+			writeBanned(w, r)
+			return
+		}
 		if key == nil || key.BansosID == "" || r.Method != http.MethodPost || strings.HasSuffix(r.URL.Path, "/count_tokens") ||
 			(key.BansosIPPerMinute <= 0 && key.BansosIPConcurrent <= 0) {
 			next.ServeHTTP(w, r)
@@ -78,6 +85,7 @@ func (l *BansosLimiter) enter(key *models.APIKey, ip string) (release func(), wa
 		l.visitors[id] = v
 	}
 	if now.Before(v.blocked) {
+		l.countRefused(ip, now)
 		return nil, v.blocked.Sub(now), "Your IP address sent too many requests over the limit and is blocked for a while."
 	}
 	v.started, v.rejected = lastMinute(v.started, now), lastMinute(v.rejected, now)
@@ -100,6 +108,7 @@ func (l *BansosLimiter) enter(key *models.APIKey, ip string) (release func(), wa
 			l.mu.Unlock()
 		}, 0, ""
 	}
+	l.countRefused(ip, now)
 	if v.rejected = append(v.rejected, now); len(v.rejected) >= bansosRejectLimit {
 		v.blocked, v.rejected = now.Add(bansosBlockTime), nil
 	}
@@ -120,6 +129,7 @@ func (l *BansosLimiter) sweep(now time.Time) {
 		return
 	}
 	l.swept = now
+	l.dropOldRefusals(now)
 	for id, v := range l.visitors {
 		if v.active == 0 && !now.Before(v.blocked) && len(lastMinute(v.started, now)) == 0 && len(lastMinute(v.rejected, now)) == 0 {
 			delete(l.visitors, id)

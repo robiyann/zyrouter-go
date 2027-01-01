@@ -17,6 +17,7 @@ import (
 	"zyrouter/backend/internal/handlers/oauth"
 	"zyrouter/backend/internal/handlers/shared"
 	"zyrouter/backend/internal/handlerutil"
+	"zyrouter/backend/internal/log"
 	"zyrouter/backend/internal/middleware"
 	"zyrouter/backend/internal/models"
 	"zyrouter/backend/internal/providers"
@@ -252,12 +253,17 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *admin
 
 	mcp.NewHandler(repo, chatH, r).Mount(r)
 
+	limiter := middleware.NewBansosLimiter()
+	if err := adminH.SetBansosLimiter(limiter); err != nil {
+		log.Error("bansos", "could not load the banned addresses", "error", err)
+	}
+
 	// API-key / Dashboard session protected domain routes
 	r.Group(func(r chi.Router) {
 		r.Use(middleware.RequireAdminAccess(repo))
 		r.Use(middleware.RequireBrowserCSRF)
 		// Before decompress, which reads the body.
-		r.Use(middleware.NewBansosLimiter().Limit)
+		r.Use(limiter.Limit)
 		r.Use(counts.Track)
 		r.Use(decompress)
 		r.Post("/api/auth/change-password", HandleAuthChangePassword(repo))
@@ -268,6 +274,9 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *admin
 		r.Get("/api/admin/account-types/{id}/models", adminH.HandleGetAccountTypeModels)
 		r.Post("/api/admin/account-types/{id}/models", adminH.HandleSetAccountTypeModels)
 		r.Post("/api/admin/model-policy/preview", adminH.HandlePreviewModelPolicy)
+		r.Get("/api/admin/bansos-visitors", adminH.HandleBansosVisitors)
+		r.Post("/api/admin/bansos-bans", adminH.HandleBanBansosIP)
+		r.Delete("/api/admin/bansos-bans", adminH.HandleUnbanBansosIP)
 		r.Get("/api/admin/bansos", adminH.HandleListBansos)
 		r.Post("/api/admin/bansos", adminH.HandleCreateBansos)
 		r.Put("/api/admin/bansos/{id}", adminH.HandleUpdateBansos)

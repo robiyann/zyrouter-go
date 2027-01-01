@@ -763,6 +763,27 @@ button:disabled, .solid-button:disabled, .secondary-button:disabled, .cancel-but
 .bansos-usage b { color: var(--text-bright); font-weight: 600; }
 .bansos-bar { flex-basis: 100%; order: 1; height: 4px; overflow: hidden; border-radius: 999px; background: var(--line); }
 .bansos-bar i { display: block; height: 100%; background: var(--accent); }
+.bansos-visitors { margin-top: 16px; padding: 16px 12px 8px; }
+.bansos-visitors-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 24px; padding: 0 4px 10px; }
+.bansos-visitors-head h3 { margin: 0 0 2px; color: var(--text-bright); font-size: 15px; }
+.bansos-visitors-head p, .bansos-note { max-width: 62ch; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.bansos-visitors-head form { display: flex; gap: 8px; }
+.bansos-visitors-head input { width: 190px; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-subtle); color: var(--text-bright); font: inherit; font-size: 13px; }
+.bansos-note { padding: 10px 4px; }
+.bansos-visitor { gap: 6px 24px; min-height: 52px; padding: 6px 4px; }
+.bansos-visitor .dense-actions { min-width: 62px; justify-content: flex-end; }
+.bansos-visitor-ip { flex: 1 1 200px; min-width: 0; }
+.bansos-visitor-ip strong { display: block; color: var(--text-bright); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.bansos-visitor-ip small { color: var(--muted); font-size: 12px; }
+.bansos-visitor-use { flex: 2 1 320px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px 12px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.bansos-visitor-use b { color: var(--text-bright); font-weight: 600; }
+.bansos-visitor-use span:only-child { grid-column: 1 / -1; }
+@media (max-width: 600px) {
+  .bansos-visitor-use { order: 1; flex-basis: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bansos-visitors-head form { width: 100%; }
+  .bansos-visitors-head input { flex: 1; height: 44px; font-size: 16px; }
+  .bansos-visitors .dense-btn { min-height: 44px; }
+}
 .bansos-empty { padding: 24px; }
 .bansos-empty h3 { margin: 0 0 6px; color: var(--text-bright); font-size: 16px; }
 .bansos-empty p, .bansos-empty ol { max-width: 62ch; margin: 0 0 14px; color: var(--text); font-size: 13px; line-height: 1.6; }
